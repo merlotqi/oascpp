@@ -19,6 +19,7 @@ add_executable(oascpp_tests
   test_value.cpp
   test_json_pointer.cpp
   test_error.cpp
+  test_formats_regex.cpp
   test_result.cpp
   test_nlohmann_json.cpp
   test_schema.cpp
