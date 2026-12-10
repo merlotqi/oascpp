@@ -90,9 +90,7 @@ class SchemaCompiler {
   // vocabularies that are declared as required.
   void load_meta_schema_vocabularies(std::string_view uri);
 
-  [[nodiscard]] bool vocabulary_active(std::uint16_t bit) const noexcept {
-    return (schema_.vocabularies_ & bit) != 0;
-  }
+  [[nodiscard]] bool vocabulary_active(std::uint16_t bit) const noexcept { return (schema_.vocabularies_ & bit) != 0; }
 
   // Walks the schema-valued keywords of one document, assigning every schema
   // object to a resource and recording `$id` / `$anchor` / `$dynamicAnchor`.

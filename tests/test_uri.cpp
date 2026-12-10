@@ -6,9 +6,9 @@
 
 namespace {
 
-using oascpp::schema::detail::ParsedUri;
 using oascpp::schema::detail::canonical_uri;
 using oascpp::schema::detail::parse_uri;
+using oascpp::schema::detail::ParsedUri;
 using oascpp::schema::detail::percent_decode;
 using oascpp::schema::detail::resolve_uri;
 

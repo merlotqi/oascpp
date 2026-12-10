@@ -24,12 +24,12 @@ TEST(Oascpp202012, resolves_embedded_id_and_relative_ref) {
   const auto doc = make_document(Json::object({
       {"$id", "https://example.com/root.json"},
       {"$defs", Json::object({
-          {"inner", Json::object({
-              {"$id", "nested/item.json"},
-              {"type", "integer"},
-              {"minimum", 10},
-          })},
-      })},
+                    {"inner", Json::object({
+                                  {"$id", "nested/item.json"},
+                                  {"type", "integer"},
+                                  {"minimum", 10},
+                              })},
+                })},
       {"$ref", "nested/item.json"},
   }));
   const auto schema = js::Schema::compile(doc);
@@ -57,9 +57,9 @@ TEST(Oascpp202012, resolves_external_ref_via_registry_and_loader) {
   const auto root = make_document(Json::object({
       {"type", "object"},
       {"properties", Json::object({
-          {"id", Json::object({{"$ref", "https://example.com/common.json#/$defs/pos"}})},
-          {"name", Json::object({{"$ref", "https://example.com/dynamic.json"}})},
-      })},
+                         {"id", Json::object({{"$ref", "https://example.com/common.json#/$defs/pos"}})},
+                         {"name", Json::object({{"$ref", "https://example.com/dynamic.json"}})},
+                     })},
   }));
   const auto schema = js::Schema::compile(root, options);
   ASSERT_TRUE(schema.has_value()) << schema.error().message;
@@ -72,22 +72,22 @@ TEST(Oascpp202012, resolves_dynamic_ref_from_outermost_dynamic_scope) {
   const auto doc = make_document(Json::object({
       {"$id", "https://example.com/extended-list.json"},
       {"$defs", Json::object({
-          {"meta", Json::object({
-              {"$dynamicAnchor", "item"},
-              {"type", "string"},
-          })},
-          {"base-list", Json::object({
-              {"$id", "https://example.com/base-list.json"},
-              {"type", "array"},
-              {"items", Json::object({{"$dynamicRef", "#item"}})},
-              {"$defs", Json::object({
-                  {"default-item", Json::object({
-                      {"$dynamicAnchor", "item"},
-                      {"type", "integer"},
-                  })},
-              })},
-          })},
-      })},
+                    {"meta", Json::object({
+                                 {"$dynamicAnchor", "item"},
+                                 {"type", "string"},
+                             })},
+                    {"base-list", Json::object({
+                                      {"$id", "https://example.com/base-list.json"},
+                                      {"type", "array"},
+                                      {"items", Json::object({{"$dynamicRef", "#item"}})},
+                                      {"$defs", Json::object({
+                                                    {"default-item", Json::object({
+                                                                         {"$dynamicAnchor", "item"},
+                                                                         {"type", "integer"},
+                                                                     })},
+                                                })},
+                                  })},
+                })},
       {"$ref", "https://example.com/base-list.json"},
   }));
 
@@ -104,9 +104,9 @@ TEST(Oascpp202012, collects_metadata_annotations_and_rolls_back_failed_branches)
   const auto doc = make_document(Json::object({
       {"title", "Root"},
       {"anyOf", Json::array({
-          Json::object({{"type", "integer"}, {"default", 1}}),
-          Json::object({{"type", "string"}, {"default", "hello"}}),
-      })},
+                    Json::object({{"type", "integer"}, {"default", 1}}),
+                    Json::object({{"type", "string"}, {"default", "hello"}}),
+                })},
   }));
   const auto schema = js::Schema::compile(doc);
   ASSERT_TRUE(schema.has_value());
@@ -157,12 +157,12 @@ TEST(Oascpp202012, builds_detailed_output_tree) {
 TEST(Oascpp202012, enforces_unevaluated_properties_across_allof_and_anyof) {
   const auto doc = make_document(Json::object({
       {"allOf", Json::array({
-          Json::object({{"properties", Json::object({{"a", Json::object({{"type", "integer"}})}})}}),
-      })},
+                    Json::object({{"properties", Json::object({{"a", Json::object({{"type", "integer"}})}})}}),
+                })},
       {"anyOf", Json::array({
-          Json::object({{"properties", Json::object({{"b", Json::object({{"type", "string"}})}})}}),
-          Json::object({{"properties", Json::object({{"c", Json::object({{"type", "boolean"}})}})}}),
-      })},
+                    Json::object({{"properties", Json::object({{"b", Json::object({{"type", "string"}})}})}}),
+                    Json::object({{"properties", Json::object({{"c", Json::object({{"type", "boolean"}})}})}}),
+                })},
       {"unevaluatedProperties", false},
   }));
   const auto schema = js::Schema::compile(doc);
@@ -209,9 +209,9 @@ TEST(Oascpp202012, rejects_unknown_required_vocabulary_in_meta_schema) {
   auto meta = std::make_shared<oascpp::ParsedDocument>(make_document(Json::object({
       {"$id", "https://example.com/custom-meta"},
       {"$vocabulary", Json::object({
-          {"https://json-schema.org/draft/2020-12/vocab/core", true},
-          {"https://example.com/vocab/unknown", true},
-      })},
+                          {"https://json-schema.org/draft/2020-12/vocab/core", true},
+                          {"https://example.com/vocab/unknown", true},
+                      })},
   })));
   ASSERT_TRUE(registry.add("https://example.com/custom-meta", meta).has_value());
 

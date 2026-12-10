@@ -41,9 +41,8 @@ enum VocabularyBit : std::uint16_t {
 
 // Every standard vocabulary except format-assertion: 2020-12 declares `format`
 // as an annotation by default.
-inline constexpr std::uint16_t vocab_standard =
-    vocab_core | vocab_applicator | vocab_unevaluated | vocab_validation | vocab_meta_data |
-    vocab_format_annotation | vocab_content;
+inline constexpr std::uint16_t vocab_standard = vocab_core | vocab_applicator | vocab_unevaluated | vocab_validation |
+                                                vocab_meta_data | vocab_format_annotation | vocab_content;
 
 [[nodiscard]] inline std::uint16_t vocabulary_bit(std::string_view uri) noexcept {
   if (uri == "https://json-schema.org/draft/2020-12/vocab/core") {

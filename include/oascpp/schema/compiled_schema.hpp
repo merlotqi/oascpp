@@ -245,8 +245,7 @@ class CompiledSchema {
   // Document a reference points into. Out-of-range refs fall back to document 0.
   [[nodiscard]] const ParsedDocument& document_at(std::uint32_t doc_index) const noexcept {
     static const ParsedDocument empty_document;
-    return doc_index < documents_.size() && documents_[doc_index] != nullptr ? *documents_[doc_index]
-                                                                             : empty_document;
+    return doc_index < documents_.size() && documents_[doc_index] != nullptr ? *documents_[doc_index] : empty_document;
   }
 
   [[nodiscard]] std::size_t document_count() const noexcept { return documents_.size(); }

@@ -7,3 +7,4 @@ compile_commands.json
 *.swp
 .DS_Store
 .vscode
+.workbuddy-ai

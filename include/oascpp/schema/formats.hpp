@@ -16,9 +16,7 @@
 namespace oascpp::schema {
 namespace format_detail {
 
-[[nodiscard]] constexpr bool is_digit(char character) noexcept {
-  return character >= '0' && character <= '9';
-}
+[[nodiscard]] constexpr bool is_digit(char character) noexcept { return character >= '0' && character <= '9'; }
 
 [[nodiscard]] constexpr bool is_hex(char character) noexcept {
   return is_digit(character) || (character >= 'a' && character <= 'f') || (character >= 'A' && character <= 'F');
@@ -262,7 +260,8 @@ namespace format_detail {
   std::size_t start = 0;
   while (true) {
     const std::size_t dot = value.find('.', start);
-    const std::string_view label = value.substr(start, dot == std::string_view::npos ? value.size() - start : dot - start);
+    const std::string_view label =
+        value.substr(start, dot == std::string_view::npos ? value.size() - start : dot - start);
     if (label.empty() || label.size() > 63 || label.front() == '-' || label.back() == '-') {
       return false;
     }

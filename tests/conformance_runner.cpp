@@ -9,23 +9,22 @@
 // precision arithmetic, IDN/IRI, cross-draft dialects, ECMAScript regex corners).
 
 #include <gtest/gtest.h>
-#include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <nlohmann/json.hpp>
+#include <oascpp/document_builder.hpp>
+#include <oascpp/schema/formats.hpp>
+#include <oascpp/schema/schema.hpp>
+#include <oascpp/schema/std_regex.hpp>
 #include <set>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
-
-#include <oascpp/document_builder.hpp>
-#include <oascpp/schema/formats.hpp>
-#include <oascpp/schema/schema.hpp>
-#include <oascpp/schema/std_regex.hpp>
 
 namespace fs = std::filesystem;
 using nlohmann::json;

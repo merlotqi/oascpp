@@ -14,8 +14,7 @@
 
 namespace oascpp::schema {
 
-using DocumentLoader =
-    std::function<Result<std::shared_ptr<const ParsedDocument>>(std::string_view canonical_uri)>;
+using DocumentLoader = std::function<Result<std::shared_ptr<const ParsedDocument>>(std::string_view canonical_uri)>;
 
 class SchemaRegistry {
  public:
