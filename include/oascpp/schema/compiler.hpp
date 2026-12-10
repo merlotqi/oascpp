@@ -19,6 +19,7 @@
 #include <oascpp/result.hpp>
 #include <oascpp/schema/compiled_schema.hpp>
 #include <oascpp/schema/dialect.hpp>
+#include <oascpp/schema/registry.hpp>
 #include <oascpp/value.hpp>
 #include <string>
 #include <string_view>
@@ -31,6 +32,13 @@ struct CompileOptions {
   Dialect dialect = Dialect::draft2020_12;
   std::size_t max_schemas = 4096;
   std::size_t max_depth = 256;
+
+  // Optional pre-registered documents, consulted before document_loader.
+  const SchemaRegistry* registry = nullptr;
+  // Synchronous, zero-I/O seam for external documents the compiler has not seen.
+  DocumentLoader document_loader;
+  // Base URI assumed for the root document when it has no absolute `$id`.
+  std::string base_uri;
 };
 
 class SchemaCompiler {

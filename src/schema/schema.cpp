@@ -6,8 +6,9 @@ namespace oascpp::schema {
 
 Result<Schema> Schema::compile(ParsedDocument document, const CompileOptions& options) {
   Schema schema;
-  schema.document_ = std::make_shared<ParsedDocument>(std::move(document));
-  Result<CompiledSchema> compiled = SchemaCompiler::compile(*schema.document_, schema.document_->root(), options);
+  schema.documents_.push_back(std::make_shared<const ParsedDocument>(std::move(document)));
+  const ParsedDocument& root_document = *schema.documents_.front();
+  Result<CompiledSchema> compiled = SchemaCompiler::compile(root_document, root_document.root(), options);
   if (!compiled) {
     return compiled.error();
   }
@@ -21,10 +22,12 @@ const CompiledSchema& Schema::compiled() const noexcept { return compiled_; }
 
 const ParsedDocument& Schema::document() const noexcept {
   static const ParsedDocument empty_document;
-  return document_ == nullptr ? empty_document : *document_;
+  return documents_.empty() || documents_.front() == nullptr ? empty_document : *documents_.front();
 }
 
-ValueView Schema::root() const noexcept { return document_ == nullptr ? ValueView() : document_->root(); }
+ValueView Schema::root() const noexcept {
+  return documents_.empty() || documents_.front() == nullptr ? ValueView() : documents_.front()->root();
+}
 
 ValidationResult Schema::validate(ValueView instance, ValidationOptions options) const {
   return schema::validate(compiled_, instance, std::move(options));

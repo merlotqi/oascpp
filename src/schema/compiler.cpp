@@ -15,7 +15,7 @@ Result<CompiledSchema> SchemaCompiler::compile(const ParsedDocument& document, V
 
 SchemaCompiler::SchemaCompiler(const ParsedDocument& document, const CompileOptions& options)
     : document_(document), options_(options) {
-  schema_.document_ = &document_;
+  schema_.documents_.push_back(&document_);
   schema_.profile_ = profile_for(options_.dialect);
   if (!schema_.profile_.supported) {
     fail(ErrorCode::unsupported_dialect, "this dialect is not supported yet");
@@ -121,7 +121,7 @@ SchemaId SchemaCompiler::compile_schema(ValueView view) {
   compiled_.emplace(source, id);
 
   SchemaNode node;
-  node.source = source;
+  node.source = DocumentRef{0, source};
   if (source < source_locations_.size()) {
     const std::string path = source_path(source);
     append_text(node.schema_path_off, node.schema_path_len, path);

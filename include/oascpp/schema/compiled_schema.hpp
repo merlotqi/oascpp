@@ -7,6 +7,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <oascpp/schema/dialect.hpp>
 #include <oascpp/value.hpp>
 #include <string_view>
@@ -88,6 +89,9 @@ enum SchemaFlags : std::uint8_t {
   schema_flag_none = 0,
   // The boolean schema `false`: every instance is rejected.
   schema_flag_false = 1u << 0,
+  // $dynamicRef whose target declares a matching $dynamicAnchor, so resolution
+  // has to consult the runtime dynamic scope instead of jumping statically.
+  schema_flag_dynamic_dispatch = 1u << 1,
 };
 
 // A slice into one of CompiledSchema's pools.
@@ -117,13 +121,44 @@ struct DependentEntry {
   SchemaRun run;
 };
 
+// A schema node may live in any document the compiler loaded, so every index
+// into the source document carries its document as well.
+struct DocumentRef {
+  std::uint32_t doc_index = 0;
+  std::uint32_t node_index = 0;
+
+  friend bool operator==(const DocumentRef& lhs, const DocumentRef& rhs) noexcept {
+    return lhs.doc_index == rhs.doc_index && lhs.node_index == rhs.node_index;
+  }
+  friend bool operator!=(const DocumentRef& lhs, const DocumentRef& rhs) noexcept { return !(lhs == rhs); }
+};
+
+using ResourceId = std::uint32_t;
+
+inline constexpr ResourceId no_resource = static_cast<ResourceId>(-1);
+
+// A schema resource: a schema object that establishes its own base URI through
+// `$id`, or the document root when there is no `$id` at all.
+struct SchemaResource {
+  ResourceId id = 0;
+  std::uint32_t doc_index = 0;
+  std::uint32_t root_node_index = 0;
+  std::uint32_t uri_off = 0;
+  std::uint32_t uri_len = 0;
+  // Anchor name -> schema node, scoped to this resource.
+  SchemaRun anchors;
+  SchemaRun dynamic_anchors;
+};
+
 struct SchemaNode {
   std::uint64_t present = 0;
   std::uint8_t types = 0;
   std::uint8_t flags = 0;
 
-  // Index of the node this schema was compiled from, in the schema document.
-  std::uint32_t source = 0;
+  // Location of the schema object this node was compiled from.
+  DocumentRef source;
+  // Resource this node belongs to; its base URI resolves relative references.
+  ResourceId resource_id = 0;
   std::uint32_t schema_path_off = 0;
   std::uint32_t schema_path_len = 0;
 
@@ -157,7 +192,7 @@ struct SchemaNode {
   SchemaRun dependent_schemas;
   SchemaRun enum_values;
 
-  std::uint32_t const_value = 0;
+  DocumentRef const_value;
   std::uint64_t min_length = 0;
   std::uint64_t max_length = 0;
   std::uint64_t min_items = 0;
@@ -171,10 +206,13 @@ struct SchemaNode {
   std::uint32_t pattern_len = 0;
   std::uint32_t format_off = 0;
   std::uint32_t format_len = 0;
+  std::uint32_t dynamic_anchor_off = 0;
+  std::uint32_t dynamic_anchor_len = 0;
 };
 
-// A compiled schema graph. It borrows the source document: the document must
-// outlive both the schema and every validation run that uses it.
+// A compiled schema graph. It borrows the root document and owns any documents
+// it had to load itself: every document must outlive both the schema and every
+// validation run that uses it.
 class CompiledSchema {
  public:
   CompiledSchema() = default;
@@ -190,7 +228,25 @@ class CompiledSchema {
   // Invalid default-constructed schemas expose an empty document.
   [[nodiscard]] const ParsedDocument& document() const noexcept {
     static const ParsedDocument empty_document;
-    return document_ == nullptr ? empty_document : *document_;
+    return documents_.empty() || documents_.front() == nullptr ? empty_document : *documents_.front();
+  }
+
+  // Document a reference points into. Out-of-range refs fall back to document 0.
+  [[nodiscard]] const ParsedDocument& document_at(std::uint32_t doc_index) const noexcept {
+    static const ParsedDocument empty_document;
+    return doc_index < documents_.size() && documents_[doc_index] != nullptr ? *documents_[doc_index]
+                                                                             : empty_document;
+  }
+
+  [[nodiscard]] std::size_t document_count() const noexcept { return documents_.size(); }
+
+  [[nodiscard]] std::size_t resource_count() const noexcept { return resources_.size(); }
+
+  // Throws std::out_of_range when id is not part of this compiled graph.
+  [[nodiscard]] const SchemaResource& resource(ResourceId id) const { return resources_.at(id); }
+
+  [[nodiscard]] std::string_view resource_uri(const SchemaResource& entry) const noexcept {
+    return text(entry.uri_off, entry.uri_len);
   }
 
   [[nodiscard]] std::string_view text(std::uint32_t off, std::uint32_t len) const noexcept {
@@ -223,28 +279,37 @@ class CompiledSchema {
     return dependents_[static_cast<std::size_t>(run.off) + index];
   }
 
-  // enum and const values are materialised views into the schema document.
-  [[nodiscard]] ValueView value_at(const SchemaRun& run, std::uint32_t index) const noexcept {
-    return ValueView(document_, values_[static_cast<std::size_t>(run.off) + index]);
+  // Materialises a document location as a view. Zero-copy: the document is
+  // borrowed, never copied.
+  [[nodiscard]] ValueView value_view(const DocumentRef& ref) const noexcept {
+    return ValueView(&document_at(ref.doc_index), ref.node_index);
   }
 
-  [[nodiscard]] ValueView const_value(const SchemaNode& node) const noexcept {
-    return ValueView(document_, node.const_value);
+  // enum and const values are materialised views into their source document.
+  [[nodiscard]] ValueView value_at(const SchemaRun& run, std::uint32_t index) const noexcept {
+    return value_view(values_[static_cast<std::size_t>(run.off) + index]);
   }
+
+  [[nodiscard]] ValueView const_value(const SchemaNode& node) const noexcept { return value_view(node.const_value); }
 
  private:
   friend class SchemaCompiler;
 
-  const ParsedDocument* document_ = nullptr;
+  // Index 0 is always the caller's root document, which stays borrowed.
+  std::vector<const ParsedDocument*> documents_;
+  // Documents fetched through a DocumentLoader, retained so the raw pointers in
+  // documents_ never dangle after the compiler is destroyed.
+  std::vector<std::shared_ptr<const ParsedDocument>> owned_external_documents_;
   SchemaId root_ = no_schema;
   DialectProfile profile_;
 
   std::vector<SchemaNode> nodes_;
+  std::vector<SchemaResource> resources_;
   std::vector<SchemaId> subschemas_;
   std::vector<MemberEntry> members_;
   std::vector<NameEntry> names_;
   std::vector<DependentEntry> dependents_;
-  std::vector<std::uint32_t> values_;
+  std::vector<DocumentRef> values_;
   std::vector<char> text_;
 };
 

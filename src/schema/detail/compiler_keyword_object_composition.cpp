@@ -181,20 +181,20 @@ void SchemaCompiler::read_value_keywords(SchemaNode& node, ValueView view) {
       fail(ErrorCode::schema_invalid, "enum must contain at least one value");
       return;
     }
-    std::vector<std::uint32_t> indices;
-    indices.reserve(enum_values.size());
+    std::vector<DocumentRef> refs;
+    refs.reserve(enum_values.size());
     for (const ValueView element : enum_values) {
-      indices.push_back(element.index());
+      refs.push_back(DocumentRef{0, element.index()});
     }
     node.enum_values.off = static_cast<std::uint32_t>(schema_.values_.size());
-    node.enum_values.count = static_cast<std::uint32_t>(indices.size());
-    schema_.values_.insert(schema_.values_.end(), indices.begin(), indices.end());
+    node.enum_values.count = static_cast<std::uint32_t>(refs.size());
+    schema_.values_.insert(schema_.values_.end(), refs.begin(), refs.end());
     node.present |= keyword_bit(Keyword::enum_values);
   }
 
   const ValueView const_value = view.find("const");
   if (const_value.valid()) {
-    node.const_value = const_value.index();
+    node.const_value = DocumentRef{0, const_value.index()};
     node.present |= keyword_bit(Keyword::const_value);
   }
 }

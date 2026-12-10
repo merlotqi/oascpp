@@ -8,12 +8,14 @@
 #include <oascpp/schema/compiled_schema.hpp>
 #include <oascpp/schema/compiler.hpp>
 #include <oascpp/schema/dialect.hpp>
+#include <oascpp/schema/registry.hpp>
 #include <oascpp/schema/validator.hpp>
+#include <vector>
 
 namespace oascpp::schema {
 
-// Owns the schema document together with its compiled graph, so a compiled
-// schema outlives the document it was built from.
+// Owns the schema documents together with their compiled graph, so a compiled
+// schema outlives every document it was built from.
 class Schema {
  public:
   Schema() = default;
@@ -31,7 +33,9 @@ class Schema {
   [[nodiscard]] ValidationResult validate(ValueView instance, ValidationOptions options = ValidationOptions()) const;
 
  private:
-  std::shared_ptr<ParsedDocument> document_;
+  // Index 0 is the root document; the rest were loaded through the compiler's
+  // registry or DocumentLoader.
+  std::vector<std::shared_ptr<const ParsedDocument>> documents_;
   CompiledSchema compiled_;
 };
 

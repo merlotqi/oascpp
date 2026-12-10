@@ -24,6 +24,7 @@ add_library(oascpp STATIC
   src/schema/detail/validator_helpers.cpp
   src/schema/detail/validator_number_string_array.cpp
   src/schema/detail/validator_object.cpp
+  src/schema/registry.cpp
   src/schema/schema.cpp)
 add_library(oascpp::oascpp ALIAS oascpp)
 
