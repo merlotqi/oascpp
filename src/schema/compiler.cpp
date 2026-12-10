@@ -187,6 +187,7 @@ void SchemaCompiler::fill_node(SchemaNode& node, ValueView view) {
   read_object_keywords(node, view);
   read_composition(node, view);
   read_value_keywords(node, view);
+  read_metadata(node, view);
 }
 
 Result<CompiledSchema> compile_schema(const ParsedDocument& document, ValueView root, const CompileOptions& options) {

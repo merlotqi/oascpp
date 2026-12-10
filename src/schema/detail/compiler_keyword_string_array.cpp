@@ -153,6 +153,7 @@ void SchemaCompiler::read_array_keywords(SchemaNode& node, ValueView view) {
       return;
     }
     node.present |= keyword_bit(Keyword::unevaluated_items);
+    schema_.has_unevaluated_keywords_ = true;
   }
 }
 

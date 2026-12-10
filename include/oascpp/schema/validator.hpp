@@ -4,6 +4,7 @@
 #include <functional>
 #include <oascpp/error.hpp>
 #include <oascpp/schema/compiled_schema.hpp>
+#include <oascpp/schema/output.hpp>
 #include <oascpp/value.hpp>
 #include <string_view>
 
@@ -17,6 +18,9 @@ struct ValidationOptions {
   std::size_t max_errors = 100;
   PatternMatcher pattern_matcher;
   FormatChecker format_checker;
+  // Which output to build. `flag` keeps the hot path free of annotation
+  // bookkeeping unless the schema uses unevaluated* keywords.
+  OutputFormat output_format = OutputFormat::flag;
 };
 
 class Validator {
@@ -25,12 +29,19 @@ class Validator {
 
   [[nodiscard]] ValidationResult validate(ValueView instance) const;
 
+  // Same validation pass, plus the annotation log and optional Standard Output
+  // Format tree selected by options.output_format.
+  [[nodiscard]] EvaluationResult evaluate(ValueView instance) const;
+
  private:
   const CompiledSchema& schema_;
   ValidationOptions options_;
 };
 
 [[nodiscard]] ValidationResult validate(const CompiledSchema& schema, ValueView instance,
+                                        ValidationOptions options = ValidationOptions());
+
+[[nodiscard]] EvaluationResult evaluate(const CompiledSchema& schema, ValueView instance,
                                         ValidationOptions options = ValidationOptions());
 
 }  // namespace oascpp::schema

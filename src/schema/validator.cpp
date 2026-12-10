@@ -1,5 +1,7 @@
 #include <cmath>
+#include <oascpp/json_pointer.hpp>
 #include <oascpp/schema/validator.hpp>
+#include <string>
 #include <utility>
 
 #include "detail/validation_run.hpp"
@@ -41,6 +43,54 @@ ValidationResult ValidationRun::execute(ValueView instance) {
   return std::move(result_);
 }
 
+EvaluationResult ValidationRun::execute_evaluate(ValueView instance) {
+  EvaluationResult evaluation;
+  evaluation.validation = execute(instance);
+  evaluation.annotations = std::move(annotations_);
+  if (options_.output_format == OutputFormat::detailed) {
+    evaluation.output = build_output_tree(evaluation.validation, evaluation.annotations);
+  }
+  return evaluation;
+}
+
+bool ValidationRun::collect_annotations() const noexcept {
+  return options_.output_format != OutputFormat::flag || schema_.has_unevaluated_keywords();
+}
+
+void ValidationRun::emit(std::string_view keyword, ValueView instance, AnnotationValue value) {
+  Annotation annotation;
+  annotation.keyword = keyword;
+  annotation.instance_index = instance.index();
+  if (options_.output_format != OutputFormat::flag) {
+    annotation.instance_location = current_instance_location();
+    if (!schema_stack_.empty()) {
+      annotation.keyword_location = std::string(schema_.schema_path(schema_.node(schema_stack_.back())));
+    }
+  }
+  annotation.value = std::move(value);
+  annotations_.push_back(std::move(annotation));
+}
+
+void ValidationRun::emit_node_annotations(const SchemaNode& node, ValueView instance) {
+  for (std::uint32_t index = 0; index < node.annotations.count; ++index) {
+    const AnnotationEntry& entry = schema_.annotation_at(node.annotations, index);
+    emit(schema_.text(entry.key_off, entry.key_len), instance, AnnotationValue(entry.value));
+  }
+}
+
+std::string ValidationRun::current_instance_location() const {
+  std::string path;
+  for (const LocationToken& token : instance_tokens_) {
+    path.push_back('/');
+    if (token.is_index) {
+      path += std::to_string(token.index);
+    } else {
+      oascpp::append_escaped_pointer_token(path, token.key);
+    }
+  }
+  return path;
+}
+
 bool ValidationRun::check(SchemaId id, ValueView instance, ErrorPath* path) {
   if (id == no_schema || !instance.valid()) {
     return true;
@@ -49,6 +99,7 @@ bool ValidationRun::check(SchemaId id, ValueView instance, ErrorPath* path) {
     add(path, ErrorCode::schema_invalid, "compiled schema reference is out of range");
     return false;
   }
+  const std::size_t checkpoint = annotations_.size();
   const SchemaNode& node = schema_.node(id);
   schema_stack_.push_back(id);
   const bool entered_resource = dynamic_scope_.empty() || dynamic_scope_.back() != node.resource_id;
@@ -61,6 +112,7 @@ bool ValidationRun::check(SchemaId id, ValueView instance, ErrorPath* path) {
       dynamic_scope_.pop_back();
     }
     schema_stack_.pop_back();
+    annotations_.resize(checkpoint);
     return false;
   }
 
@@ -92,6 +144,10 @@ bool ValidationRun::check(SchemaId id, ValueView instance, ErrorPath* path) {
     dynamic_scope_.pop_back();
   }
   schema_stack_.pop_back();
+  if (!ok) {
+    // A failing schema contributes no annotations to its parent.
+    annotations_.resize(checkpoint);
+  }
   return ok;
 }
 
@@ -133,6 +189,9 @@ ErrorPath ValidationRun::make_schema_path(std::string_view pointer) {
 
 bool ValidationRun::check_node(const SchemaNode& node, ValueView instance, ErrorPath* path) {
   bool ok = true;
+  if (collect_annotations()) {
+    emit_node_annotations(node, instance);
+  }
   if (has_keyword(node.present, Keyword::ref)) {
     ok = check(node.ref, instance, path) && ok;
     if (!schema_.profile().ref_siblings_apply) {
@@ -195,9 +254,19 @@ ValidationResult Validator::validate(ValueView instance) const {
   return run.execute(instance);
 }
 
+EvaluationResult Validator::evaluate(ValueView instance) const {
+  detail::ValidationRun run(schema_, options_);
+  return run.execute_evaluate(instance);
+}
+
 ValidationResult validate(const CompiledSchema& schema, ValueView instance, ValidationOptions options) {
   Validator validator(schema, std::move(options));
   return validator.validate(instance);
+}
+
+EvaluationResult evaluate(const CompiledSchema& schema, ValueView instance, ValidationOptions options) {
+  Validator validator(schema, std::move(options));
+  return validator.evaluate(instance);
 }
 
 }  // namespace oascpp::schema

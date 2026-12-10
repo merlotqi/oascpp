@@ -1,3 +1,6 @@
+#include <algorithm>
+#include <vector>
+
 #include "validation_run.hpp"
 
 namespace oascpp::schema {
@@ -71,6 +74,9 @@ bool ValidationRun::check_string(const SchemaNode& node, ValueView instance, Err
     } else {
       result_.mark_incomplete();
     }
+    if (collect_annotations()) {
+      emit("format", instance, AnnotationValue(true));
+    }
   }
   return ok;
 }
@@ -82,6 +88,7 @@ bool ValidationRun::check_array(const SchemaNode& node, ValueView instance, Erro
   if (has_keyword(node.present, Keyword::unevaluated_items)) {
     result_.mark_incomplete();
   }
+  const bool collecting = collect_annotations();
   const std::size_t size = instance.size();
   bool ok = true;
   if (has_keyword(node.present, Keyword::min_items) && size < node.min_items) {
@@ -112,18 +119,30 @@ bool ValidationRun::check_array(const SchemaNode& node, ValueView instance, Erro
                          index, path) &&
            ok;
     }
+    if (collecting && limit != 0) {
+      emit("prefixItems", instance, AnnotationValue(static_cast<std::size_t>(limit)));
+    }
   }
   if (has_keyword(node.present, Keyword::items)) {
     for (std::size_t index = prefix_count; index < size; ++index) {
       ok = check_element(node.items, instance.at(index), index, path) && ok;
     }
+    if (collecting) {
+      emit("items", instance, AnnotationValue(true));
+    }
   }
   if (has_keyword(node.present, Keyword::contains)) {
     std::size_t matches = 0;
+    std::vector<std::size_t> matched_indices;
     for (std::size_t index = 0; index < size; ++index) {
+      // Annotations produced inside `contains` are not visible to
+      // unevaluatedItems; only the matched indices are.
+      const std::size_t contains_checkpoint = annotations_.size();
       if (check(node.contains, instance.at(index), nullptr)) {
         ++matches;
+        matched_indices.push_back(index);
       }
+      annotations_.resize(contains_checkpoint);
     }
     const std::size_t minimum = has_keyword(node.present, Keyword::min_contains) ? node.min_contains : 1;
     if (matches < minimum) {
@@ -133,6 +152,9 @@ bool ValidationRun::check_array(const SchemaNode& node, ValueView instance, Erro
     if (has_keyword(node.present, Keyword::max_contains) && matches > node.max_contains) {
       add(path, ErrorCode::array_contains, "array contains too many matching items");
       ok = false;
+    }
+    if (collecting && !matched_indices.empty()) {
+      emit("contains", instance, AnnotationValue(std::move(matched_indices)));
     }
   }
   return ok;

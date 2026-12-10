@@ -31,6 +31,7 @@ class Schema {
   [[nodiscard]] const ParsedDocument& document() const noexcept;
   [[nodiscard]] ValueView root() const noexcept;
   [[nodiscard]] ValidationResult validate(ValueView instance, ValidationOptions options = ValidationOptions()) const;
+  [[nodiscard]] EvaluationResult evaluate(ValueView instance, ValidationOptions options = ValidationOptions()) const;
 
  private:
   // Index 0 is the root document; the rest were loaded through the compiler's

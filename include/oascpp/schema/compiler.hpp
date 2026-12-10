@@ -77,6 +77,9 @@ class SchemaCompiler {
 
   void read_value_keywords(SchemaNode& node, ValueView view);
 
+  // Captures title/description/default/... as zero-copy annotation entries.
+  void read_metadata(SchemaNode& node, ValueView view);
+
   // --- schema resources ---------------------------------------------------
 
   // Walks the schema-valued keywords of one document, assigning every schema

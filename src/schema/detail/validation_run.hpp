@@ -3,7 +3,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <oascpp/schema/output.hpp>
 #include <oascpp/schema/validator.hpp>
+#include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -13,12 +15,25 @@ namespace detail {
 
 [[nodiscard]] std::size_t utf8_length(std::string_view text) noexcept;
 
+// Builds the Standard Output Format tree from one evaluation pass.
+[[nodiscard]] OutputNode build_output_tree(const ValidationResult& result, const std::vector<Annotation>& annotations);
+
 class ValidationRun {
  public:
   ValidationRun(const CompiledSchema& schema, const ValidationOptions& options);
   ValidationResult execute(ValueView instance);
+  EvaluationResult execute_evaluate(ValueView instance);
 
  private:
+  // One step of the instance location. Kept as a view into the instance document
+  // so tracking the path allocates nothing; the pointer string is only built
+  // when an annotation actually needs it.
+  struct LocationToken {
+    std::string_view key;
+    std::size_t index = 0;
+    bool is_index = false;
+  };
+
   bool check(SchemaId id, ValueView instance, ErrorPath* path);
   bool check_node(const SchemaNode& node, ValueView instance, ErrorPath* path);
   bool type_matches(std::uint8_t types, ValueView instance) const;
@@ -39,6 +54,18 @@ class ValidationRun {
   // $dynamicRef dispatch: outermost resource first, then inward.
   [[nodiscard]] SchemaId resolve_dynamic_ref(const SchemaNode& node) const;
 
+  // --- annotations --------------------------------------------------------
+
+  // False only for the flag format on schemas without unevaluated* keywords.
+  [[nodiscard]] bool collect_annotations() const noexcept;
+
+  void emit(std::string_view keyword, ValueView instance, AnnotationValue value);
+
+  // Metadata / content keywords captured at compile time for this node.
+  void emit_node_annotations(const SchemaNode& node, ValueView instance);
+
+  [[nodiscard]] std::string current_instance_location() const;
+
   // Error paths are cold: the pointer is only walked when an error is actually
   // emitted, so the hot path never allocates for a schema location.
   [[nodiscard]] static ErrorPath make_schema_path(std::string_view pointer);
@@ -49,6 +76,8 @@ class ValidationRun {
   std::vector<std::pair<SchemaId, std::uint32_t>> active_;
   std::vector<SchemaId> schema_stack_;
   std::vector<ResourceId> dynamic_scope_;
+  std::vector<LocationToken> instance_tokens_;
+  std::vector<Annotation> annotations_;
   std::vector<std::unique_ptr<ParsedDocument>> scratch_;
   std::size_t depth_ = 0;
 };

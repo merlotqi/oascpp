@@ -150,6 +150,14 @@ struct SchemaResource {
   SchemaRun dynamic_anchors;
 };
 
+// One metadata or content keyword captured verbatim: the value stays a view into
+// the schema document so annotation output costs nothing at compile time.
+struct AnnotationEntry {
+  std::uint32_t key_off = 0;
+  std::uint32_t key_len = 0;
+  DocumentRef value;
+};
+
 struct SchemaNode {
   std::uint64_t present = 0;
   std::uint8_t types = 0;
@@ -208,6 +216,9 @@ struct SchemaNode {
   std::uint32_t format_len = 0;
   std::uint32_t dynamic_anchor_off = 0;
   std::uint32_t dynamic_anchor_len = 0;
+
+  // Metadata / content keywords carried as annotations.
+  SchemaRun annotations;
 };
 
 // A compiled schema graph. It borrows the root document and owns any documents
@@ -241,6 +252,10 @@ class CompiledSchema {
   [[nodiscard]] std::size_t document_count() const noexcept { return documents_.size(); }
 
   [[nodiscard]] std::size_t resource_count() const noexcept { return resources_.size(); }
+
+  // True when any compiled node carries unevaluatedProperties / unevaluatedItems,
+  // which forces annotation collection even in the flag output format.
+  [[nodiscard]] bool has_unevaluated_keywords() const noexcept { return has_unevaluated_keywords_; }
 
   // Throws std::out_of_range when id is not part of this compiled graph.
   [[nodiscard]] const SchemaResource& resource(ResourceId id) const { return resources_.at(id); }
@@ -279,6 +294,10 @@ class CompiledSchema {
     return dependents_[static_cast<std::size_t>(run.off) + index];
   }
 
+  [[nodiscard]] const AnnotationEntry& annotation_at(const SchemaRun& run, std::uint32_t index) const noexcept {
+    return annotation_pool_[static_cast<std::size_t>(run.off) + index];
+  }
+
   // Materialises a document location as a view. Zero-copy: the document is
   // borrowed, never copied.
   [[nodiscard]] ValueView value_view(const DocumentRef& ref) const noexcept {
@@ -309,8 +328,10 @@ class CompiledSchema {
   std::vector<MemberEntry> members_;
   std::vector<NameEntry> names_;
   std::vector<DependentEntry> dependents_;
+  std::vector<AnnotationEntry> annotation_pool_;
   std::vector<DocumentRef> values_;
   std::vector<char> text_;
+  bool has_unevaluated_keywords_ = false;
 };
 
 }  // namespace oascpp::schema

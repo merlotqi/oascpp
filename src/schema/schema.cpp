@@ -33,4 +33,8 @@ ValidationResult Schema::validate(ValueView instance, ValidationOptions options)
   return schema::validate(compiled_, instance, std::move(options));
 }
 
+EvaluationResult Schema::evaluate(ValueView instance, ValidationOptions options) const {
+  return schema::evaluate(compiled_, instance, std::move(options));
+}
+
 }  // namespace oascpp::schema

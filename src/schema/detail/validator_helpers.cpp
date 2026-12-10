@@ -78,7 +78,16 @@ bool ValidationRun::check_member(SchemaId id, ValueView value, std::string_view 
   if (path != nullptr) {
     path->push_key(name);
   }
+  const bool track = collect_annotations();
+  if (track) {
+    LocationToken token;
+    token.key = name;
+    instance_tokens_.push_back(token);
+  }
   const bool ok = check(id, value, path);
+  if (track) {
+    instance_tokens_.pop_back();
+  }
   if (path != nullptr) {
     path->pop_back();
   }
@@ -89,7 +98,17 @@ bool ValidationRun::check_element(SchemaId id, ValueView value, std::size_t inde
   if (path != nullptr) {
     path->push_index(index);
   }
+  const bool track = collect_annotations();
+  if (track) {
+    LocationToken token;
+    token.index = index;
+    token.is_index = true;
+    instance_tokens_.push_back(token);
+  }
   const bool ok = check(id, value, path);
+  if (track) {
+    instance_tokens_.pop_back();
+  }
   if (path != nullptr) {
     path->pop_back();
   }

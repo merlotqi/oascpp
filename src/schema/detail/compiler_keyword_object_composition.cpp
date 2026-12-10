@@ -92,6 +92,7 @@ void SchemaCompiler::read_object_keywords(SchemaNode& node, ValueView view) {
       return;
     }
     node.present |= keyword_bit(Keyword::unevaluated_properties);
+    schema_.has_unevaluated_keywords_ = true;
   }
 }
 
@@ -197,6 +198,36 @@ void SchemaCompiler::read_value_keywords(SchemaNode& node, ValueView view) {
     node.const_value = DocumentRef{0, const_value.index()};
     node.present |= keyword_bit(Keyword::const_value);
   }
+}
+
+void SchemaCompiler::read_metadata(SchemaNode& node, ValueView view) {
+  if (failed_) {
+    return;
+  }
+  // Annotations only: captured verbatim so evaluation can hand out zero-copy
+  // views instead of copying metadata into the compiled graph.
+  static constexpr const char* kMetadataKeywords[] = {
+      "title",   "description", "default",        "deprecated",       "readOnly",
+      "writeOnly", "examples",  "contentEncoding", "contentMediaType", "contentSchema",
+  };
+
+  std::vector<AnnotationEntry> entries;
+  for (const char* keyword : kMetadataKeywords) {
+    const ValueView value = view.find(keyword);
+    if (!value.valid()) {
+      continue;
+    }
+    AnnotationEntry entry;
+    append_text(entry.key_off, entry.key_len, keyword);
+    entry.value = DocumentRef{active_doc_, value.index()};
+    entries.push_back(entry);
+  }
+  if (entries.empty()) {
+    return;
+  }
+  node.annotations.off = static_cast<std::uint32_t>(schema_.annotation_pool_.size());
+  node.annotations.count = static_cast<std::uint32_t>(entries.size());
+  schema_.annotation_pool_.insert(schema_.annotation_pool_.end(), entries.begin(), entries.end());
 }
 
 }  // namespace oascpp::schema

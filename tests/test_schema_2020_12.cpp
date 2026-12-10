@@ -100,4 +100,58 @@ TEST(Oascpp202012, resolves_dynamic_ref_from_outermost_dynamic_scope) {
   EXPECT_FALSE(schema.value().validate(ints.root()).ok());
 }
 
+TEST(Oascpp202012, collects_metadata_annotations_and_rolls_back_failed_branches) {
+  const auto doc = make_document(Json::object({
+      {"title", "Root"},
+      {"anyOf", Json::array({
+          Json::object({{"type", "integer"}, {"default", 1}}),
+          Json::object({{"type", "string"}, {"default", "hello"}}),
+      })},
+  }));
+  const auto schema = js::Schema::compile(doc);
+  ASSERT_TRUE(schema.has_value());
+
+  js::ValidationOptions opts;
+  opts.output_format = js::OutputFormat::basic;
+  const auto eval = schema.value().evaluate(make_document(Json("world")).root(), opts);
+  ASSERT_TRUE(eval.ok());
+
+  bool saw_root_title = false;
+  bool saw_string_default = false;
+  bool saw_int_default = false;
+  for (const auto& ann : eval.annotations) {
+    if (ann.keyword == "title") {
+      saw_root_title = true;
+    } else if (ann.keyword == "default") {
+      const auto ref = std::get<js::DocumentRef>(ann.value.data);
+      const auto view = schema.value().compiled().value_view(ref);
+      if (view.is_string() && view.as_string() == "hello") {
+        saw_string_default = true;
+      }
+      if (view.is_integer()) {
+        saw_int_default = true;
+      }
+    }
+  }
+  EXPECT_TRUE(saw_root_title);
+  EXPECT_TRUE(saw_string_default);
+  EXPECT_FALSE(saw_int_default);
+}
+
+TEST(Oascpp202012, builds_detailed_output_tree) {
+  const auto doc = make_document(Json::object({
+      {"type", "object"},
+      {"properties", Json::object({{"name", Json::object({{"type", "string"}, {"title", "Name"}})}})},
+  }));
+  const auto schema = js::Schema::compile(doc);
+  ASSERT_TRUE(schema.has_value());
+
+  js::ValidationOptions opts;
+  opts.output_format = js::OutputFormat::detailed;
+  const auto eval = schema.value().evaluate(make_document(Json::object({{"name", "pet"}})).root(), opts);
+  ASSERT_TRUE(eval.ok());
+  ASSERT_TRUE(eval.output.has_value());
+  EXPECT_TRUE(eval.output->valid);
+}
+
 }  // namespace

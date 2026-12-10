@@ -1,3 +1,6 @@
+#include <string_view>
+#include <vector>
+
 #include "validation_run.hpp"
 
 namespace oascpp::schema {
@@ -10,6 +13,7 @@ bool ValidationRun::check_object(const SchemaNode& node, ValueView instance, Err
   if (has_keyword(node.present, Keyword::unevaluated_properties)) {
     result_.mark_incomplete();
   }
+  const bool collecting = collect_annotations();
   const std::size_t size = instance.size();
   bool ok = true;
   if (has_keyword(node.present, Keyword::min_properties) && size < node.min_properties) {
@@ -44,6 +48,11 @@ bool ValidationRun::check_object(const SchemaNode& node, ValueView instance, Err
   if (patterns_unavailable) {
     result_.mark_incomplete();
   }
+
+  std::vector<std::string_view> declared_names;
+  std::vector<std::string_view> pattern_names;
+  std::vector<std::string_view> additional_names;
+
   for (const ValueView member : instance) {
     const std::string_view name = member.key();
     bool covered = false;
@@ -51,6 +60,7 @@ bool ValidationRun::check_object(const SchemaNode& node, ValueView instance, Err
       const SchemaId declared = find_property(node.properties, name);
       if (declared != no_schema) {
         covered = true;
+        declared_names.push_back(name);
         ok = check_member(declared, member, name, path) && ok;
       }
     }
@@ -59,12 +69,26 @@ bool ValidationRun::check_object(const SchemaNode& node, ValueView instance, Err
         const MemberEntry& entry = schema_.member_at(node.pattern_properties, index);
         if (options_.pattern_matcher(schema_.key(entry), name)) {
           covered = true;
+          pattern_names.push_back(name);
           ok = check_member(entry.schema, member, name, path) && ok;
         }
       }
     }
     if (!covered && !patterns_unavailable && has_keyword(node.present, Keyword::additional_properties)) {
+      additional_names.push_back(name);
       ok = check_member(node.additional_properties, member, name, path) && ok;
+    }
+  }
+
+  if (collecting) {
+    if (!declared_names.empty()) {
+      emit("properties", instance, AnnotationValue(std::move(declared_names)));
+    }
+    if (!pattern_names.empty()) {
+      emit("patternProperties", instance, AnnotationValue(std::move(pattern_names)));
+    }
+    if (!additional_names.empty()) {
+      emit("additionalProperties", instance, AnnotationValue(std::move(additional_names)));
     }
   }
 

@@ -11,11 +11,15 @@ bool ValidationRun::check_composition(const SchemaNode& node, ValueView instance
     }
   }
   if (has_keyword(node.present, Keyword::any_of)) {
+    // Every branch is evaluated: a later branch may still annotate properties
+    // that a failing branch did not, and unevaluatedProperties depends on it.
     bool matched = false;
     for (std::uint32_t index = 0; index < node.any_of.count; ++index) {
+      const std::size_t branch_checkpoint = annotations_.size();
       if (check(schema_.subschema_at(node.any_of, index), instance, nullptr)) {
         matched = true;
-        break;
+      } else {
+        annotations_.resize(branch_checkpoint);
       }
     }
     if (!matched) {
@@ -24,31 +28,45 @@ bool ValidationRun::check_composition(const SchemaNode& node, ValueView instance
     }
   }
   if (has_keyword(node.present, Keyword::one_of)) {
+    const std::size_t one_of_checkpoint = annotations_.size();
     std::size_t matched = 0;
     for (std::uint32_t index = 0; index < node.one_of.count; ++index) {
+      const std::size_t branch_checkpoint = annotations_.size();
       if (check(schema_.subschema_at(node.one_of, index), instance, nullptr)) {
         ++matched;
+      } else {
+        annotations_.resize(branch_checkpoint);
       }
     }
     if (matched != 1) {
+      annotations_.resize(one_of_checkpoint);
       add(path, ErrorCode::composition_one_of, "exactly one oneOf branch must match");
       ok = false;
     }
   }
   if (has_keyword(node.present, Keyword::not_schema)) {
-    if (check(node.not_schema, instance, nullptr)) {
+    const std::size_t not_checkpoint = annotations_.size();
+    const bool inner = check(node.not_schema, instance, nullptr);
+    // `not` never contributes annotations, whichever way it resolves.
+    annotations_.resize(not_checkpoint);
+    if (inner) {
       add(path, ErrorCode::composition_not, "not branch matched");
       ok = false;
     }
   }
   if (has_keyword(node.present, Keyword::if_schema)) {
+    const std::size_t if_checkpoint = annotations_.size();
     const bool condition = check(node.if_schema, instance, nullptr);
     if (condition) {
       if (has_keyword(node.present, Keyword::then_schema)) {
         ok = check(node.then_schema, instance, path) && ok;
       }
-    } else if (has_keyword(node.present, Keyword::else_schema)) {
-      ok = check(node.else_schema, instance, path) && ok;
+    } else {
+      // A failing `if` leaves nothing behind for unevaluated* to see.
+      annotations_.resize(if_checkpoint);
+      if (has_keyword(node.present, Keyword::else_schema)) {
+        ok = check(node.else_schema, instance, path) && ok;
+      }
     }
   }
   return ok;
