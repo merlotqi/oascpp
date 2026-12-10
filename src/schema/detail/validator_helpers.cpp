@@ -159,7 +159,10 @@ bool ValidationRun::check_element(SchemaId id, ValueView value, std::size_t inde
   }
   const double quotient = numeric_value / numeric_divisor;
   if (!std::isfinite(quotient)) {
-    return false;
+    // The quotient overflowed, but the value can still be an exact multiple
+    // (1e308 is a multiple of 0.5). fmod stays finite, so test the remainder
+    // directly instead of reporting a false failure.
+    return std::fmod(numeric_value, numeric_divisor) == 0.0;
   }
   const double nearest = std::round(quotient);
   const double tolerance = 4.0 * std::numeric_limits<double>::epsilon() * std::max(1.0, std::fabs(quotient));

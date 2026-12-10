@@ -21,6 +21,9 @@ struct ValidationOptions {
   // Which output to build. `flag` keeps the hot path free of annotation
   // bookkeeping unless the schema uses unevaluated* keywords.
   OutputFormat output_format = OutputFormat::flag;
+  // 2020-12 makes `format` an annotation by default. Set this to assert it, or
+  // let the dialect's format-assertion vocabulary turn it on.
+  bool format_assertion = false;
 };
 
 class Validator {

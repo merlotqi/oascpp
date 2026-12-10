@@ -82,6 +82,18 @@ class SchemaCompiler {
 
   // --- schema resources ---------------------------------------------------
 
+  // Resolves Dialect::auto_detect from the root `$schema` and reads `$vocabulary`
+  // from a custom meta-schema. Also fixes the active vocabulary bitmask.
+  void resolve_dialect(ValueView root);
+
+  // Reads `$vocabulary` from the meta-schema at `uri`, rejecting unknown
+  // vocabularies that are declared as required.
+  void load_meta_schema_vocabularies(std::string_view uri);
+
+  [[nodiscard]] bool vocabulary_active(std::uint16_t bit) const noexcept {
+    return (schema_.vocabularies_ & bit) != 0;
+  }
+
   // Walks the schema-valued keywords of one document, assigning every schema
   // object to a resource and recording `$id` / `$anchor` / `$dynamicAnchor`.
   void discover_resources(std::uint32_t doc_index, ValueView root, std::string_view base_uri);

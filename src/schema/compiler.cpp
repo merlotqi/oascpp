@@ -17,9 +17,12 @@ SchemaCompiler::SchemaCompiler(const ParsedDocument& document, const CompileOpti
     : root_document_(&document), options_(options) {
   schema_.documents_.push_back(&document);
   schema_.profile_ = profile_for(options_.dialect);
-  if (!schema_.profile_.supported) {
+  // auto_detect has no profile of its own; the dialect is fixed once the root
+  // `$schema` has been read.
+  if (options_.dialect != Dialect::auto_detect && !schema_.profile_.supported) {
     fail(ErrorCode::unsupported_dialect, "this dialect is not supported yet");
   }
+  schema_.vocabularies_ = default_vocabularies(options_.dialect);
 }
 
 void SchemaCompiler::compile_root(ValueView root) {
@@ -31,6 +34,10 @@ void SchemaCompiler::compile_root(ValueView root) {
     return;
   }
   active_doc_ = 0;
+  resolve_dialect(root);
+  if (failed_) {
+    return;
+  }
   build_source_locations(0, root);
   discover_resources(0, root, options_.base_uri);
   if (failed_) {

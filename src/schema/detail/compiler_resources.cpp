@@ -34,6 +34,84 @@ constexpr const char* kSchemaMapKeywords[] = {
 
 }  // namespace
 
+void SchemaCompiler::resolve_dialect(ValueView root) {
+  const ValueView schema_keyword = root.is_object() ? root.find("$schema") : ValueView();
+
+  if (options_.dialect != Dialect::auto_detect) {
+    // An explicit dialect keeps its default vocabulary set: the caller already
+    // decided what to interpret.
+    return;
+  }
+
+  Dialect detected = Dialect::draft2020_12;
+  bool custom_meta = false;
+  if (schema_keyword.valid() && schema_keyword.is_string()) {
+    const std::string_view uri = schema_keyword.as_string();
+    if (uri == "https://json-schema.org/draft/2020-12/schema" ||
+        uri == "http://json-schema.org/draft/2020-12/schema") {
+      detected = Dialect::draft2020_12;
+    } else if (uri == "https://spec.openapis.org/oas/3.1/dialect/base") {
+      detected = Dialect::openapi31;
+    } else if (uri == "https://json-schema.org/draft/2019-09/schema") {
+      detected = Dialect::draft2019_09;
+    } else if (uri == "http://json-schema.org/draft-07/schema#") {
+      detected = Dialect::draft7;
+    } else {
+      custom_meta = true;
+    }
+  }
+
+  schema_.profile_ = profile_for(detected);
+  if (!schema_.profile_.supported) {
+    fail(ErrorCode::unsupported_dialect, "this dialect is not supported yet");
+    return;
+  }
+  schema_.vocabularies_ = default_vocabularies(detected);
+
+  if (custom_meta) {
+    load_meta_schema_vocabularies(schema_keyword.as_string());
+  }
+}
+
+void SchemaCompiler::load_meta_schema_vocabularies(std::string_view uri) {
+  const std::string canonical = detail::canonical_uri(uri);
+  std::shared_ptr<const ParsedDocument> meta;
+  if (options_.registry != nullptr) {
+    meta = options_.registry->find(canonical);
+  }
+  if (meta == nullptr && options_.document_loader) {
+    Result<std::shared_ptr<const ParsedDocument>> loaded = options_.document_loader(canonical);
+    if (loaded) {
+      meta = std::move(loaded.value());
+    }
+  }
+  if (meta == nullptr) {
+    fail(ErrorCode::unsupported_dialect, "cannot resolve $schema: " + std::string(uri));
+    return;
+  }
+
+  const ValueView meta_root = meta->root();
+  const ValueView vocabulary = meta_root.is_object() ? meta_root.find("$vocabulary") : ValueView();
+  if (!vocabulary.valid() || !vocabulary.is_object()) {
+    return;
+  }
+
+  std::uint16_t active = 0;
+  for (const ValueView member : vocabulary) {
+    const std::uint16_t bit = vocabulary_bit(member.key());
+    const bool required = member.is_boolean() && member.as_boolean();
+    if (bit == vocab_none) {
+      if (required) {
+        fail(ErrorCode::unsupported_dialect, "unknown required vocabulary: " + std::string(member.key()));
+        return;
+      }
+      continue;
+    }
+    active |= bit;
+  }
+  schema_.vocabularies_ = active;
+}
+
 ResourceId SchemaCompiler::add_resource(std::uint32_t doc_index, std::uint32_t root_node_index, std::string uri) {
   SchemaResource resource;
   resource.id = static_cast<ResourceId>(schema_.resources_.size());

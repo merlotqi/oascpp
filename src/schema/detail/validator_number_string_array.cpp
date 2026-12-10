@@ -66,13 +66,18 @@ bool ValidationRun::check_string(const SchemaNode& node, ValueView instance, Err
     }
   }
   if (has_keyword(node.present, Keyword::format)) {
-    if (options_.format_checker) {
-      if (!options_.format_checker(schema_.text(node.format_off, node.format_len), value)) {
-        add(path, ErrorCode::string_format, "string does not match the format");
-        ok = false;
+    // 2020-12 makes `format` an annotation unless the dialect enables the
+    // format-assertion vocabulary or the caller asks for assertions.
+    const bool assert_format = options_.format_assertion || schema_.has_vocabulary(vocab_format_assertion);
+    if (assert_format) {
+      if (options_.format_checker) {
+        if (!options_.format_checker(schema_.text(node.format_off, node.format_len), value)) {
+          add(path, ErrorCode::string_format, "string does not match the format");
+          ok = false;
+        }
+      } else {
+        result_.mark_incomplete();
       }
-    } else {
-      result_.mark_incomplete();
     }
     if (collect_annotations()) {
       emit("format", instance, AnnotationValue(true));

@@ -185,4 +185,62 @@ TEST(Oascpp202012, enforces_unevaluated_items_with_prefix_items_and_contains) {
   EXPECT_FALSE(schema.value().validate(make_document(Json::array({"first", "special", "extra"})).root()).ok());
 }
 
+TEST(Oascpp202012, format_is_annotation_by_default_and_asserts_when_enabled) {
+  const auto doc = make_document(Json::object({{"type", "string"}, {"format", "email"}}));
+  const auto schema = js::Schema::compile(doc);
+  ASSERT_TRUE(schema.has_value());
+
+  const auto bad_email = make_document(Json("not-an-email"));
+  EXPECT_TRUE(schema.value().validate(bad_email.root()).ok());
+
+  js::ValidationOptions assert_opts;
+  assert_opts.format_assertion = true;
+  EXPECT_FALSE(schema.value().validate(bad_email.root(), assert_opts).complete());
+
+  assert_opts.format_checker = [](std::string_view fmt, std::string_view val) {
+    return fmt == "email" && val.find('@') != std::string_view::npos;
+  };
+  EXPECT_FALSE(schema.value().validate(bad_email.root(), assert_opts).ok());
+  EXPECT_TRUE(schema.value().validate(make_document(Json("a@b.com")).root(), assert_opts).ok());
+}
+
+TEST(Oascpp202012, rejects_unknown_required_vocabulary_in_meta_schema) {
+  js::SchemaRegistry registry;
+  auto meta = std::make_shared<oascpp::ParsedDocument>(make_document(Json::object({
+      {"$id", "https://example.com/custom-meta"},
+      {"$vocabulary", Json::object({
+          {"https://json-schema.org/draft/2020-12/vocab/core", true},
+          {"https://example.com/vocab/unknown", true},
+      })},
+  })));
+  ASSERT_TRUE(registry.add("https://example.com/custom-meta", meta).has_value());
+
+  js::CompileOptions opts;
+  opts.dialect = js::Dialect::auto_detect;
+  opts.registry = &registry;
+  const auto root = make_document(Json::object({
+      {"$schema", "https://example.com/custom-meta"},
+      {"type", "string"},
+  }));
+  const auto compiled = js::Schema::compile(root, opts);
+  EXPECT_FALSE(compiled.has_value());
+  EXPECT_EQ(compiled.error().code, oascpp::ErrorCode::unsupported_dialect);
+}
+
+TEST(Oascpp202012, multiple_of_handles_small_decimals_and_large_doubles) {
+  const auto dec_schema = js::Schema::compile(make_document(Json::object({{"multipleOf", 0.0001}})));
+  ASSERT_TRUE(dec_schema.has_value());
+  EXPECT_TRUE(dec_schema.value().validate(make_document(Json(0.0075)).root()).ok());
+  EXPECT_FALSE(dec_schema.value().validate(make_document(Json(0.00751)).root()).ok());
+
+  const auto big_schema = js::Schema::compile(make_document(Json::object({{"multipleOf", 0.123456789}})));
+  ASSERT_TRUE(big_schema.has_value());
+  EXPECT_FALSE(big_schema.value().validate(make_document(Json(1e308)).root()).ok());
+
+  // An overflowing quotient must not turn a genuine multiple into a failure.
+  const auto half_schema = js::Schema::compile(make_document(Json::object({{"multipleOf", 0.5}})));
+  ASSERT_TRUE(half_schema.has_value());
+  EXPECT_TRUE(half_schema.value().validate(make_document(Json(1e308)).root()).ok());
+}
+
 }  // namespace

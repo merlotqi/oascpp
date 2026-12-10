@@ -6,98 +6,108 @@ void SchemaCompiler::read_object_keywords(SchemaNode& node, ValueView view) {
   if (failed_) {
     return;
   }
-  const ValueView min_properties = view.find("minProperties");
-  if (min_properties.valid()) {
-    if (!read_unsigned(min_properties, "minProperties", node.min_properties)) {
-      return;
+  const bool validation = vocabulary_active(vocab_validation);
+  const bool applicator = vocabulary_active(vocab_applicator);
+  const bool unevaluated = vocabulary_active(vocab_unevaluated) && schema_.profile_.has_unevaluated;
+
+  if (validation) {
+    const ValueView min_properties = view.find("minProperties");
+    if (min_properties.valid()) {
+      if (!read_unsigned(min_properties, "minProperties", node.min_properties)) {
+        return;
+      }
+      node.present |= keyword_bit(Keyword::min_properties);
     }
-    node.present |= keyword_bit(Keyword::min_properties);
+
+    const ValueView max_properties = view.find("maxProperties");
+    if (max_properties.valid()) {
+      if (!read_unsigned(max_properties, "maxProperties", node.max_properties)) {
+        return;
+      }
+      node.present |= keyword_bit(Keyword::max_properties);
+    }
+
+    const ValueView required = view.find("required");
+    if (required.valid()) {
+      node.required = compile_name_run(required, "required");
+      if (failed_) {
+        return;
+      }
+      node.present |= keyword_bit(Keyword::required);
+    }
+
+    const ValueView dependent_required = view.find("dependentRequired");
+    if (dependent_required.valid()) {
+      node.dependent_required = compile_dependent_names(dependent_required, "dependentRequired");
+      if (failed_) {
+        return;
+      }
+      node.present |= keyword_bit(Keyword::dependent_required);
+    }
   }
 
-  const ValueView max_properties = view.find("maxProperties");
-  if (max_properties.valid()) {
-    if (!read_unsigned(max_properties, "maxProperties", node.max_properties)) {
-      return;
+  if (applicator) {
+    const ValueView properties = view.find("properties");
+    if (properties.valid()) {
+      node.properties = compile_member_map(properties, "properties");
+      if (failed_) {
+        return;
+      }
+      node.present |= keyword_bit(Keyword::properties);
     }
-    node.present |= keyword_bit(Keyword::max_properties);
+
+    const ValueView pattern_properties = view.find("patternProperties");
+    if (pattern_properties.valid()) {
+      node.pattern_properties = compile_member_map(pattern_properties, "patternProperties");
+      if (failed_) {
+        return;
+      }
+      node.present |= keyword_bit(Keyword::pattern_properties);
+    }
+
+    const ValueView additional_properties = view.find("additionalProperties");
+    if (additional_properties.valid()) {
+      node.additional_properties = compile_schema(additional_properties);
+      if (failed_) {
+        return;
+      }
+      node.present |= keyword_bit(Keyword::additional_properties);
+    }
+
+    const ValueView property_names = view.find("propertyNames");
+    if (property_names.valid()) {
+      node.property_names = compile_schema(property_names);
+      if (failed_) {
+        return;
+      }
+      node.present |= keyword_bit(Keyword::property_names);
+    }
+
+    const ValueView dependent_schemas = view.find("dependentSchemas");
+    if (dependent_schemas.valid()) {
+      node.dependent_schemas = compile_dependent_schemas(dependent_schemas, "dependentSchemas");
+      if (failed_) {
+        return;
+      }
+      node.present |= keyword_bit(Keyword::dependent_schemas);
+    }
   }
 
-  const ValueView required = view.find("required");
-  if (required.valid()) {
-    node.required = compile_name_run(required, "required");
-    if (failed_) {
-      return;
+  if (unevaluated) {
+    const ValueView unevaluated_properties = view.find("unevaluatedProperties");
+    if (unevaluated_properties.valid()) {
+      node.unevaluated_properties = compile_schema(unevaluated_properties);
+      if (failed_) {
+        return;
+      }
+      node.present |= keyword_bit(Keyword::unevaluated_properties);
+      schema_.has_unevaluated_keywords_ = true;
     }
-    node.present |= keyword_bit(Keyword::required);
-  }
-
-  const ValueView properties = view.find("properties");
-  if (properties.valid()) {
-    node.properties = compile_member_map(properties, "properties");
-    if (failed_) {
-      return;
-    }
-    node.present |= keyword_bit(Keyword::properties);
-  }
-
-  const ValueView pattern_properties = view.find("patternProperties");
-  if (pattern_properties.valid()) {
-    node.pattern_properties = compile_member_map(pattern_properties, "patternProperties");
-    if (failed_) {
-      return;
-    }
-    node.present |= keyword_bit(Keyword::pattern_properties);
-  }
-
-  const ValueView additional_properties = view.find("additionalProperties");
-  if (additional_properties.valid()) {
-    node.additional_properties = compile_schema(additional_properties);
-    if (failed_) {
-      return;
-    }
-    node.present |= keyword_bit(Keyword::additional_properties);
-  }
-
-  const ValueView property_names = view.find("propertyNames");
-  if (property_names.valid()) {
-    node.property_names = compile_schema(property_names);
-    if (failed_) {
-      return;
-    }
-    node.present |= keyword_bit(Keyword::property_names);
-  }
-
-  const ValueView dependent_required = view.find("dependentRequired");
-  if (dependent_required.valid()) {
-    node.dependent_required = compile_dependent_names(dependent_required, "dependentRequired");
-    if (failed_) {
-      return;
-    }
-    node.present |= keyword_bit(Keyword::dependent_required);
-  }
-
-  const ValueView dependent_schemas = view.find("dependentSchemas");
-  if (dependent_schemas.valid()) {
-    node.dependent_schemas = compile_dependent_schemas(dependent_schemas, "dependentSchemas");
-    if (failed_) {
-      return;
-    }
-    node.present |= keyword_bit(Keyword::dependent_schemas);
-  }
-
-  const ValueView unevaluated_properties = view.find("unevaluatedProperties");
-  if (unevaluated_properties.valid() && schema_.profile_.has_unevaluated) {
-    node.unevaluated_properties = compile_schema(unevaluated_properties);
-    if (failed_) {
-      return;
-    }
-    node.present |= keyword_bit(Keyword::unevaluated_properties);
-    schema_.has_unevaluated_keywords_ = true;
   }
 }
 
 void SchemaCompiler::read_composition(SchemaNode& node, ValueView view) {
-  if (failed_) {
+  if (failed_ || !vocabulary_active(vocab_applicator)) {
     return;
   }
   const ValueView all_of = view.find("allOf");
@@ -169,7 +179,7 @@ void SchemaCompiler::read_composition(SchemaNode& node, ValueView view) {
 }
 
 void SchemaCompiler::read_value_keywords(SchemaNode& node, ValueView view) {
-  if (failed_) {
+  if (failed_ || !vocabulary_active(vocab_validation)) {
     return;
   }
   const ValueView enum_values = view.find("enum");
@@ -204,24 +214,43 @@ void SchemaCompiler::read_metadata(SchemaNode& node, ValueView view) {
   if (failed_) {
     return;
   }
+  const bool meta_data = vocabulary_active(vocab_meta_data);
+  const bool content = vocabulary_active(vocab_content);
+
   // Annotations only: captured verbatim so evaluation can hand out zero-copy
   // views instead of copying metadata into the compiled graph.
-  static constexpr const char* kMetadataKeywords[] = {
-      "title",   "description", "default",        "deprecated",       "readOnly",
-      "writeOnly", "examples",  "contentEncoding", "contentMediaType", "contentSchema",
+  static constexpr const char* kMetaDataKeywords[] = {
+      "title", "description", "default", "deprecated", "readOnly", "writeOnly", "examples",
+  };
+  static constexpr const char* kContentKeywords[] = {
+      "contentEncoding",
+      "contentMediaType",
+      "contentSchema",
   };
 
   std::vector<AnnotationEntry> entries;
-  for (const char* keyword : kMetadataKeywords) {
+  const auto capture = [&](const char* keyword) {
     const ValueView value = view.find(keyword);
     if (!value.valid()) {
-      continue;
+      return;
     }
     AnnotationEntry entry;
     append_text(entry.key_off, entry.key_len, keyword);
     entry.value = DocumentRef{active_doc_, value.index()};
     entries.push_back(entry);
+  };
+
+  if (meta_data) {
+    for (const char* keyword : kMetaDataKeywords) {
+      capture(keyword);
+    }
   }
+  if (content) {
+    for (const char* keyword : kContentKeywords) {
+      capture(keyword);
+    }
+  }
+
   if (entries.empty()) {
     return;
   }

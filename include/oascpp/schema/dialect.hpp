@@ -19,7 +19,70 @@ enum class Dialect : std::uint8_t {
   draft4,
   openapi30,
   openapi31,
+  // Inspect the root `$schema` instead of trusting the caller. Resolved by the
+  // compiler before any keyword is read; never a profile of its own.
+  auto_detect,
 };
+
+// One bit per standard 2020-12 vocabulary. A meta-schema's `$vocabulary` object
+// decides which of them are active, which is what lets a dialect drop whole
+// keyword families.
+enum VocabularyBit : std::uint16_t {
+  vocab_none = 0,
+  vocab_core = 1u << 0,
+  vocab_applicator = 1u << 1,
+  vocab_unevaluated = 1u << 2,
+  vocab_validation = 1u << 3,
+  vocab_meta_data = 1u << 4,
+  vocab_format_annotation = 1u << 5,
+  vocab_format_assertion = 1u << 6,
+  vocab_content = 1u << 7,
+};
+
+// Every standard vocabulary except format-assertion: 2020-12 declares `format`
+// as an annotation by default.
+inline constexpr std::uint16_t vocab_standard =
+    vocab_core | vocab_applicator | vocab_unevaluated | vocab_validation | vocab_meta_data |
+    vocab_format_annotation | vocab_content;
+
+[[nodiscard]] inline std::uint16_t vocabulary_bit(std::string_view uri) noexcept {
+  if (uri == "https://json-schema.org/draft/2020-12/vocab/core") {
+    return vocab_core;
+  }
+  if (uri == "https://json-schema.org/draft/2020-12/vocab/applicator") {
+    return vocab_applicator;
+  }
+  if (uri == "https://json-schema.org/draft/2020-12/vocab/unevaluated") {
+    return vocab_unevaluated;
+  }
+  if (uri == "https://json-schema.org/draft/2020-12/vocab/validation") {
+    return vocab_validation;
+  }
+  if (uri == "https://json-schema.org/draft/2020-12/vocab/meta-data") {
+    return vocab_meta_data;
+  }
+  if (uri == "https://json-schema.org/draft/2020-12/vocab/format-annotation") {
+    return vocab_format_annotation;
+  }
+  if (uri == "https://json-schema.org/draft/2020-12/vocab/format-assertion") {
+    return vocab_format_assertion;
+  }
+  if (uri == "https://json-schema.org/draft/2020-12/vocab/content") {
+    return vocab_content;
+  }
+  return vocab_none;
+}
+
+// Vocabulary set assumed when no meta-schema narrows it down.
+[[nodiscard]] inline std::uint16_t default_vocabularies(Dialect dialect) noexcept {
+  switch (dialect) {
+    case Dialect::draft2020_12:
+    case Dialect::openapi31:
+      return vocab_standard;
+    default:
+      return 0;
+  }
+}
 
 // Every flag below is something the interpreter has to branch on at runtime, so
 // the profile is plain data that can be selected per compiled schema.
@@ -108,6 +171,9 @@ struct DialectProfile {
       profile.has_unevaluated = true;
       profile.has_dynamic_ref = true;
       profile.defs_keyword = "$defs";
+      break;
+    case Dialect::auto_detect:
+      // Resolved to a concrete dialect before profile_for() is consulted.
       break;
   }
   return profile;

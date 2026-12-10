@@ -40,7 +40,7 @@ void SchemaCompiler::read_refs(SchemaNode& node, ValueView view) {
 }
 
 void SchemaCompiler::read_type(SchemaNode& node, ValueView view) {
-  if (failed_) {
+  if (failed_ || !vocabulary_active(vocab_validation)) {
     return;
   }
   const ValueView type = view.find("type");
@@ -88,7 +88,7 @@ void SchemaCompiler::read_type(SchemaNode& node, ValueView view) {
 }
 
 void SchemaCompiler::read_numeric(SchemaNode& node, ValueView view) {
-  if (failed_) {
+  if (failed_ || !vocabulary_active(vocab_validation)) {
     return;
   }
   const ValueView multiple_of = view.find("multipleOf");

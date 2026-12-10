@@ -257,6 +257,11 @@ class CompiledSchema {
   // which forces annotation collection even in the flag output format.
   [[nodiscard]] bool has_unevaluated_keywords() const noexcept { return has_unevaluated_keywords_; }
 
+  // Active standard vocabularies, as declared by the dialect's meta-schema.
+  [[nodiscard]] std::uint16_t vocabularies() const noexcept { return vocabularies_; }
+
+  [[nodiscard]] bool has_vocabulary(std::uint16_t bit) const noexcept { return (vocabularies_ & bit) != 0; }
+
   // Throws std::out_of_range when id is not part of this compiled graph.
   [[nodiscard]] const SchemaResource& resource(ResourceId id) const { return resources_.at(id); }
 
@@ -332,6 +337,7 @@ class CompiledSchema {
   std::vector<DocumentRef> values_;
   std::vector<char> text_;
   bool has_unevaluated_keywords_ = false;
+  std::uint16_t vocabularies_ = 0;
 };
 
 }  // namespace oascpp::schema
