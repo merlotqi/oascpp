@@ -91,19 +91,38 @@ namespace format_detail {
   if (position >= value.size()) {
     return false;
   }
+
+  int offset_minutes = 0;
   if (value[position] == 'Z' || value[position] == 'z') {
-    return position + 1 == value.size();
+    if (position + 1 != value.size()) {
+      return false;
+    }
+  } else {
+    if (value[position] != '+' && value[position] != '-') {
+      return false;
+    }
+    if (position + 6 != value.size() || value[position + 3] != ':') {
+      return false;
+    }
+    bool zone_ok = true;
+    const unsigned zone_hour = read_digits(value, position + 1, 2, zone_ok);
+    const unsigned zone_minute = read_digits(value, position + 4, 2, zone_ok);
+    if (!zone_ok || zone_hour > 23 || zone_minute > 59) {
+      return false;
+    }
+    offset_minutes = static_cast<int>(zone_hour) * 60 + static_cast<int>(zone_minute);
+    if (value[position] == '-') {
+      offset_minutes = -offset_minutes;
+    }
   }
-  if (value[position] != '+' && value[position] != '-') {
-    return false;
+
+  if (second == 60) {
+    // Leap seconds only exist at 23:59:60 UTC.
+    int utc = static_cast<int>(hour) * 60 + static_cast<int>(minute) - offset_minutes;
+    utc = ((utc % 1440) + 1440) % 1440;
+    return utc == 23 * 60 + 59;
   }
-  if (position + 6 != value.size() || value[position + 3] != ':') {
-    return false;
-  }
-  bool zone_ok = true;
-  const unsigned zone_hour = read_digits(value, position + 1, 2, zone_ok);
-  const unsigned zone_minute = read_digits(value, position + 4, 2, zone_ok);
-  return zone_ok && zone_hour <= 23 && zone_minute <= 59;
+  return true;
 }
 
 [[nodiscard]] inline bool valid_date_time(std::string_view value) {
@@ -117,10 +136,17 @@ namespace format_detail {
   if (value.size() < 2 || value[0] != 'P') {
     return false;
   }
-  std::size_t position = 1;
-  bool any_unit = false;
 
-  // Date part, terminated by 'T' or the end of the string.
+  std::size_t position = 1;
+  bool has_year = false;
+  bool has_month = false;
+  bool has_week = false;
+  bool has_day = false;
+  bool has_hour = false;
+  bool has_minute = false;
+  bool has_second = false;
+
+  // Date part: Y, M, W, D in that order, each at most once.
   while (position < value.size() && value[position] != 'T') {
     const std::size_t start = position;
     while (position < value.size() && is_digit(value[position])) {
@@ -130,16 +156,41 @@ namespace format_detail {
       return false;
     }
     const char unit = value[position];
-    if (unit != 'Y' && unit != 'M' && unit != 'D' && unit != 'W') {
-      return false;
-    }
     ++position;
-    any_unit = true;
+    switch (unit) {
+      case 'Y':
+        if (has_year || has_month || has_week || has_day) {
+          return false;
+        }
+        has_year = true;
+        break;
+      case 'M':
+        if (has_month || has_week || has_day) {
+          return false;
+        }
+        has_month = true;
+        break;
+      case 'W':
+        if (has_year || has_month || has_week || has_day) {
+          return false;
+        }
+        has_week = true;
+        break;
+      case 'D':
+        if (has_week || has_day) {
+          return false;
+        }
+        has_day = true;
+        break;
+      default:
+        return false;
+    }
   }
 
+  bool saw_time_separator = false;
   if (position < value.size()) {
+    saw_time_separator = true;
     ++position;  // consume 'T'
-    bool time_unit = false;
     while (position < value.size()) {
       const std::size_t start = position;
       while (position < value.size() && is_digit(value[position])) {
@@ -149,17 +200,52 @@ namespace format_detail {
         return false;
       }
       const char unit = value[position];
-      if (unit != 'H' && unit != 'M' && unit != 'S') {
-        return false;
-      }
       ++position;
-      time_unit = true;
-    }
-    if (!time_unit) {
-      return false;
+      switch (unit) {
+        case 'H':
+          if (has_hour || has_minute || has_second) {
+            return false;
+          }
+          has_hour = true;
+          break;
+        case 'M':
+          if (has_minute || has_second) {
+            return false;
+          }
+          has_minute = true;
+          break;
+        case 'S':
+          if (has_second) {
+            return false;
+          }
+          has_second = true;
+          break;
+        default:
+          return false;
+      }
     }
   }
-  return any_unit;
+
+  const bool has_date = has_year || has_month || has_week || has_day;
+  const bool has_time = has_hour || has_minute || has_second;
+  if (!has_date && !has_time) {
+    return false;
+  }
+  if (saw_time_separator && !has_time) {
+    return false;
+  }
+  // Weeks are a standalone unit.
+  if (has_week && (has_year || has_month || has_day || has_time)) {
+    return false;
+  }
+  // A middle component may not be skipped between two present ones.
+  if (has_year && has_day && !has_month) {
+    return false;
+  }
+  if (has_hour && has_second && !has_minute) {
+    return false;
+  }
+  return true;
 }
 
 [[nodiscard]] inline bool valid_hostname(std::string_view value) {
@@ -192,28 +278,109 @@ namespace format_detail {
   }
 }
 
+[[nodiscard]] inline bool valid_ipv4(std::string_view value);
+[[nodiscard]] inline bool valid_ipv6(std::string_view value);
+
+// RFC 5322 dot-atom, or a quoted string with backslash escapes.
+[[nodiscard]] inline bool valid_email_local(std::string_view local) {
+  if (local.empty() || local.size() > 64) {
+    return false;
+  }
+  if (local.front() == '"') {
+    if (local.size() < 2 || local.back() != '"') {
+      return false;
+    }
+    const std::size_t end = local.size() - 1;
+    std::size_t index = 1;
+    while (index < end) {
+      const char character = local[index];
+      if (character == '\\') {
+        ++index;
+        if (index >= end) {
+          return false;
+        }
+        const unsigned char escaped = static_cast<unsigned char>(local[index]);
+        if (escaped <= 0x1F || escaped >= 0x7F) {
+          return false;
+        }
+        ++index;
+        continue;
+      }
+      if (character == '"') {
+        return false;
+      }
+      const unsigned char byte = static_cast<unsigned char>(character);
+      if (byte <= 0x1F || byte >= 0x7F) {
+        return false;
+      }
+      ++index;
+    }
+    return true;
+  }
+
+  if (local.front() == '.' || local.back() == '.' || local.find("..") != std::string_view::npos) {
+    return false;
+  }
+  for (const char character : local) {
+    const bool atext = is_alpha(character) || is_digit(character) || character == '!' || character == '#' ||
+                       character == '$' || character == '%' || character == '&' || character == '\'' ||
+                       character == '*' || character == '+' || character == '-' || character == '/' ||
+                       character == '=' || character == '?' || character == '^' || character == '_' ||
+                       character == '`' || character == '{' || character == '|' || character == '}' ||
+                       character == '~' || character == '.';
+    if (!atext) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// A host name, or an address literal in square brackets. Unlike a bare hostname,
+// an email domain may not end with a dot.
+[[nodiscard]] inline bool valid_email_domain(std::string_view domain) {
+  if (domain.empty()) {
+    return false;
+  }
+  if (domain.front() == '[') {
+    if (domain.size() < 3 || domain.back() != ']') {
+      return false;
+    }
+    const std::string_view inner = domain.substr(1, domain.size() - 2);
+    if (inner.size() > 5) {
+      std::string_view tag = inner.substr(0, 5);
+      char lowered[6] = {};
+      for (std::size_t index = 0; index < 5; ++index) {
+        const char character = tag[index];
+        lowered[index] = (character >= 'A' && character <= 'Z') ? static_cast<char>(character - 'A' + 'a') : character;
+      }
+      tag = std::string_view(lowered, 5);
+      if (tag == "ipv6:") {
+        return valid_ipv6(inner.substr(5));
+      }
+    }
+    return valid_ipv4(inner);
+  }
+  if (domain.back() == '.') {
+    return false;
+  }
+  return valid_hostname(domain);
+}
+
 [[nodiscard]] inline bool valid_email(std::string_view value) {
   if (value.size() > 254) {
     return false;
   }
   const std::size_t at = value.rfind('@');
-  if (at == std::string_view::npos || at == 0 || at + 1 >= value.size() || value.find('@') != at) {
+  if (at == std::string_view::npos || at == 0 || at + 1 >= value.size()) {
     return false;
   }
   const std::string_view local = value.substr(0, at);
-  if (local.size() > 64 || local.front() == '.' || local.back() == '.') {
+  // A quoted local part may contain '@', so only unquoted forms must have a
+  // single separator.
+  if (local.front() != '"' && value.find('@') != at) {
     return false;
   }
-  if (local.find("..") != std::string_view::npos) {
-    return false;
-  }
-  for (const char character : local) {
-    const unsigned char byte = static_cast<unsigned char>(character);
-    if (byte <= 0x20 || byte == 0x7F) {
-      return false;
-    }
-  }
-  return valid_hostname(value.substr(at + 1));
+  return valid_email_local(local) && valid_email_domain(value.substr(at + 1));
 }
 
 [[nodiscard]] inline bool valid_ipv4(std::string_view value) {

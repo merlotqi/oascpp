@@ -46,6 +46,8 @@ if(OASCPP_ENABLE_WARNINGS)
 endif()
 
 option(OASCPP_BUILD_TESTS "Build the oascpp test suite" ON)
+option(OASCPP_BUILD_CONFORMANCE_TESTS "Build the official JSON Schema 2020-12 conformance test runner" OFF)
+set(OASCPP_CONFORMANCE_SUITE_DIR "" CACHE PATH "Optional local path to JSON-Schema-Test-Suite")
 
 if(OASCPP_BUILD_TESTS)
   enable_testing()

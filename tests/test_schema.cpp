@@ -168,9 +168,13 @@ TEST(Oascpp, schema_respects_zero_error_limit_without_reporting_success) {
   EXPECT_TRUE(result.error_count() == 0);
 }
 
-TEST(Oascpp, schema_rejects_empty_enum_and_invalid_compiled_schema) {
-  const auto empty_enum = js::Schema::compile(make_document(Json::object({{"enum", Json::array({})}})));
-  EXPECT_TRUE(!empty_enum.has_value());
+TEST(Oascpp, schema_empty_enum_matches_nothing_and_invalid_compiled_schema) {
+  // An empty enum is a valid schema that rejects every instance.
+  const js::Schema empty_enum = compile_or_fail(Json::object({{"enum", Json::array({})}}));
+  const auto any_value = make_document(Json(1));
+  const auto enum_result = empty_enum.validate(any_value.root());
+  EXPECT_TRUE(!enum_result.ok());
+  EXPECT_TRUE(enum_result.first_error_code() == ErrorCode::enum_mismatch);
 
   const js::Schema invalid;
   EXPECT_TRUE(invalid.document().empty());

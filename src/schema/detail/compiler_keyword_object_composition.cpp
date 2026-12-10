@@ -188,14 +188,11 @@ void SchemaCompiler::read_value_keywords(SchemaNode& node, ValueView view) {
       fail(ErrorCode::schema_invalid, "enum must be an array");
       return;
     }
-    if (enum_values.empty()) {
-      fail(ErrorCode::schema_invalid, "enum must contain at least one value");
-      return;
-    }
+    // An empty enum is a legal schema that no instance can satisfy.
     std::vector<DocumentRef> refs;
     refs.reserve(enum_values.size());
     for (const ValueView element : enum_values) {
-      refs.push_back(DocumentRef{0, element.index()});
+      refs.push_back(DocumentRef{active_doc_, element.index()});
     }
     node.enum_values.off = static_cast<std::uint32_t>(schema_.values_.size());
     node.enum_values.count = static_cast<std::uint32_t>(refs.size());
@@ -205,7 +202,7 @@ void SchemaCompiler::read_value_keywords(SchemaNode& node, ValueView view) {
 
   const ValueView const_value = view.find("const");
   if (const_value.valid()) {
-    node.const_value = DocumentRef{0, const_value.index()};
+    node.const_value = DocumentRef{active_doc_, const_value.index()};
     node.present |= keyword_bit(Keyword::const_value);
   }
 }

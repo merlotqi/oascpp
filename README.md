@@ -12,7 +12,8 @@ a specific parser.
 
 ## Status
 
-Pre-alpha (library version 0.3.0). Available today:
+Pre-alpha (library version 0.3.0). The JSON Schema 2020-12 engine passes the
+official `draft2020-12` validation suite in full. Available today:
 
 - `oascpp/value.hpp` — arena value model (`ParsedDocument`, `ValueView`, `deep_equal`)
 - `oascpp/document_builder.hpp` — arena builder used by adapters and tests
@@ -22,28 +23,45 @@ Pre-alpha (library version 0.3.0). Available today:
 - `oascpp/schema/schema.hpp` — JSON Schema compiler and validator, plus the
   owning `schema::Schema` wrapper; components live in
   `oascpp/schema/{dialect,compiled_schema,compiler,validator}.hpp`.
+- `oascpp/schema/registry.hpp` — `SchemaRegistry` and the `DocumentLoader` seam for
+  multi-document compilation
+- `oascpp/schema/output.hpp` — `OutputFormat`, `Annotation`, `EvaluationResult`
+- `oascpp/schema/std_regex.hpp` — opt-in `<regex>` `PatternMatcher`
+- `oascpp/schema/formats.hpp` — opt-in pure C++17 `FormatChecker`
 - `oascpp/adapters/nlohmann_json.hpp` — optional nlohmann/json adapter
 
-Not implemented yet: `unevaluatedProperties` / `unevaluatedItems` (needs
-annotation tracking), dynamic scope for `$dynamicRef`, external `$ref` loading,
-`pattern` and `format` engines (both are injectable seams), the OpenAPI document
-model, path matching, parameter serialization, request/response pipelines.
+Not implemented yet: the OpenAPI document model, path matching, parameter
+serialization, request/response pipelines, and arbitrary-precision arithmetic.
 
 ### Schema engine notes
 
 - One interpreter serves every dialect; `DialectProfile` is data, not a second
   compiler. 2020-12 and OpenAPI 3.1 are supported today, other dialects report
   `unsupported_dialect` instead of silently mis-validating.
+- `Dialect::auto_detect` reads the root `$schema` and, for a custom meta-schema,
+  reads `$vocabulary` to decide which keyword families are active. An unknown
+  vocabulary declared as required fails compilation with `unsupported_dialect`.
 - `$ref` is resolved at compile time and cycles are legal. External references
-  are a compile error until a loader seam lands.
-- `unevaluatedProperties` / `unevaluatedItems` and `$dynamicRef` dynamic scope
-  are not enforced yet; applicable validations are reported as incomplete.
+  resolve through embedded `$id` resources, a caller-supplied `SchemaRegistry`,
+  or a synchronous `DocumentLoader`; anything unresolved is a compile error.
+- `$anchor`, `$dynamicAnchor` and `$dynamicRef` are implemented, including the
+  runtime dynamic scope (outermost resource first) and the static fallback.
+- `unevaluatedProperties` and `unevaluatedItems` are enforced through a flat,
+  transactionally rolled-back annotation log. `anyOf` evaluates every branch so
+  later branches can still annotate properties.
+- `EvaluationResult` exposes that log plus the Standard Output Format:
+  `OutputFormat::flag` (fastest), `basic` (flat list) and `detailed` (tree).
+  `OutputFormat::flag` skips annotation bookkeeping entirely unless the schema
+  uses `unevaluated*`.
 - Integer constraints and integer equality preserve the stored 64-bit value.
-  Real-number arithmetic, including `multipleOf`, still uses IEEE 754 `double`.
-- `pattern` and `format` require callbacks in `schema::ValidationOptions`; when
-  an applicable keyword has no callback, `ValidationResult::complete()` and
-  `ok()` are false rather than reporting a successful validation. The core stays
-  free of `<regex>`.
+  `multipleOf` uses exact integer arithmetic when both operands are integers and
+  falls back to `fmod` when the floating-point quotient would overflow.
+- `format` is an annotation by default, per 2020-12. Set
+  `ValidationOptions::format_assertion`, or use a dialect whose meta-schema
+  enables the `format-assertion` vocabulary, to turn it into an assertion.
+- `pattern` needs `ValidationOptions::pattern_matcher`; without one an applicable
+  keyword leaves `ValidationResult::complete()` false rather than reporting a
+  successful validation. The core stays free of `<regex>`.
 - `propertyNames` validates names through a scratch document so there is exactly
   one interpretation path.
 - `ValidationOptions::max_errors` limits stored diagnostics without changing
@@ -54,7 +72,8 @@ model, path matching, parameter serialization, request/response pipelines.
 - a C++17 compiler
 - CMake 3.16 or newer to build the tests
 - Git and network access on the first test configure; CMake FetchContent downloads
-  GoogleTest 1.16.0
+  GoogleTest 1.16.0, plus nlohmann/json and the JSON Schema test suite when the
+  conformance runner is enabled
 - link applications against the exported `oascpp::oascpp` static-library target
 - optionally [nlohmann/json](https://github.com/nlohmann/json); without it the
   adapter header compiles to nothing
@@ -70,6 +89,30 @@ ctest --test-dir build --output-on-failure
 The build produces a static `oascpp` library. Installed CMake consumers link
 against `oascpp::oascpp`, which also provides the public include directory and
 C++17 requirement.
+
+## Conformance tests
+
+The official [JSON Schema Test Suite](https://github.com/json-schema-org/JSON-Schema-Test-Suite)
+is wired in as an optional second test target. It is off by default because it
+adds two FetchContent downloads.
+
+```sh
+cmake -S . -B build -DOASCPP_BUILD_TESTS=ON -DOASCPP_BUILD_CONFORMANCE_TESTS=ON
+cmake --build build
+ctest --test-dir build --output-on-failure
+```
+
+Point `-DOASCPP_CONFORMANCE_SUITE_DIR=<path>` at an existing checkout to skip the
+suite download. The runner pins the last upstream revision that still ships the
+classic `tests/draft2020-12/` layout.
+
+Every required `draft2020-12` file must pass with no skips. Optional suites are
+run as well; the runner holds an explicit, documented `GTEST_SKIP` list for
+behaviour that is out of scope: arbitrary-precision `bignum`, IDN/IRI Unicode
+domain formats, IDNA punycode host-name labels, full RFC 3986 authority grammar
+for `uri`/`uri-reference`, RFC 6570 `uri-template`, and ECMAScript regex features
+`std::regex` does not implement. Individual cases can be isolated with
+`--gtest_filter='Draft202012/ConformanceTest.validates/unevaluatedProperties_*'`.
 
 ## Usage
 
@@ -129,6 +172,10 @@ members writable.
 | `oascpp/json_pointer.hpp` | pointer token escaping |
 | `oascpp/error.hpp` | error codes, paths, results |
 | `oascpp/result.hpp` | `Result<T>` |
+| `oascpp/schema/registry.hpp` | `SchemaRegistry`, `DocumentLoader` |
+| `oascpp/schema/output.hpp` | annotations, `OutputFormat`, `EvaluationResult` |
+| `oascpp/schema/std_regex.hpp` | opt-in `<regex>` matcher |
+| `oascpp/schema/formats.hpp` | opt-in format checker |
 | `oascpp/adapters/*.hpp` | JSON backends |
 
 ## Conventions
@@ -143,7 +190,7 @@ members writable.
 
 ## Roadmap
 
-1. Complete JSON Schema 2020-12 conformance using the official test suite
+1. ~~Complete JSON Schema 2020-12 conformance using the official test suite~~
 2. Add OpenAPI dialect handling and document structural validation
 3. Add path matching, parameter serialization, and request validation
 4. Add response validation, content negotiation, and security requirements
