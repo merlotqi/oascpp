@@ -1,23 +1,48 @@
 #include <oascpp/schema/compiler.hpp>
 
+#include "uri.hpp"
+
 namespace oascpp::schema {
 
-[[nodiscard]] SchemaId SchemaCompiler::resolve_reference(std::string_view ref) {
+[[nodiscard]] SchemaId SchemaCompiler::resolve_reference(std::string_view ref, ResourceId current_resource) {
   if (ref.empty()) {
     fail(ErrorCode::unresolved_reference, "empty $ref");
     return no_schema;
   }
-  if (ref.front() != '#') {
-    fail(ErrorCode::unresolved_reference, "external references are not supported yet: " + std::string(ref));
+
+  const std::string base(resource_base(current_resource));
+  const std::string resolved = detail::resolve_uri(base, ref);
+  const std::string target_base = detail::canonical_uri(resolved);
+  const std::string_view fragment = detail::uri_fragment(resolved);
+
+  // An empty base means the reference stays inside the current resource.
+  ResourceId target_resource = current_resource;
+  if (!target_base.empty()) {
+    const auto known = resource_by_uri_.find(target_base);
+    if (known != resource_by_uri_.end()) {
+      target_resource = known->second;
+    } else {
+      target_resource = load_document(target_base);
+      if (target_resource == no_resource) {
+        fail(ErrorCode::unresolved_reference, "cannot resolve external reference: " + std::string(ref));
+        return no_schema;
+      }
+    }
+  }
+  if (target_resource >= schema_.resources_.size()) {
+    fail(ErrorCode::unresolved_reference, "reference target resource is missing: " + std::string(ref));
     return no_schema;
   }
-  if (ref.size() == 1) {
-    return compile_schema(document_.root());
+
+  const SchemaResource& resource = schema_.resources_[target_resource];
+  const ValueView resource_root = schema_.value_view(DocumentRef{resource.doc_index, resource.root_node_index});
+
+  if (fragment.empty()) {
+    return compile_schema_in(resource.doc_index, resource_root);
   }
 
-  const std::string_view fragment = ref.substr(1);
   if (fragment.front() == '/') {
-    ValueView target = document_.root();
+    ValueView target = resource_root;
     std::size_t position = 0;
     while (position < fragment.size()) {
       const std::size_t start = position + 1;
@@ -25,7 +50,8 @@ namespace oascpp::schema {
       if (end == std::string_view::npos) {
         end = fragment.size();
       }
-      const std::string token = unescape_pointer_token(fragment.substr(start, end - start));
+      const std::string token =
+          oascpp::unescape_pointer_token(detail::percent_decode(fragment.substr(start, end - start)));
       target = descend(target, token);
       if (!target.valid()) {
         fail(ErrorCode::unresolved_reference, "cannot resolve reference: " + std::string(ref));
@@ -33,16 +59,15 @@ namespace oascpp::schema {
       }
       position = end;
     }
-    return compile_schema(target);
+    return compile_schema_in(resource.doc_index, target);
   }
 
-  build_anchor_index();
-  const auto found = anchors_.find(std::string(fragment));
-  if (found == anchors_.end()) {
+  DocumentRef anchor_target;
+  if (!find_anchor(target_resource, detail::percent_decode(fragment), anchor_target)) {
     fail(ErrorCode::unresolved_reference, "unknown anchor: " + std::string(ref));
     return no_schema;
   }
-  return compile_schema(ValueView(&document_, found->second));
+  return compile_schema_in(anchor_target.doc_index, schema_.value_view(anchor_target));
 }
 
 [[nodiscard]] ValueView SchemaCompiler::descend(ValueView container, const std::string& token) {
@@ -63,37 +88,6 @@ namespace oascpp::schema {
     return container.at(index);
   }
   return ValueView();
-}
-
-void SchemaCompiler::build_anchor_index() {
-  if (anchors_built_) {
-    return;
-  }
-  anchors_built_ = true;
-  std::vector<ValueView> pending;
-  pending.push_back(document_.root());
-  while (!pending.empty()) {
-    const ValueView current = pending.back();
-    pending.pop_back();
-    if (!current.valid()) {
-      continue;
-    }
-    if (current.is_object()) {
-      const ValueView anchor = current.find("$anchor");
-      if (anchor.valid() && anchor.is_string()) {
-        anchors_.emplace(std::string(anchor.as_string()), current.index());
-      }
-      const ValueView dynamic_anchor = current.find("$dynamicAnchor");
-      if (dynamic_anchor.valid() && dynamic_anchor.is_string()) {
-        anchors_.emplace(std::string(dynamic_anchor.as_string()), current.index());
-      }
-    }
-    if (current.is_container()) {
-      for (const ValueView child : current) {
-        pending.push_back(child);
-      }
-    }
-  }
 }
 
 }  // namespace oascpp::schema

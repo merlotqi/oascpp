@@ -52,9 +52,11 @@ class SchemaCompiler {
   // --- driver -------------------------------------------------------------
 
   void compile_root(ValueView root);
-  void build_source_locations(ValueView root);
-  [[nodiscard]] std::string source_path(std::uint32_t source) const;
+  void build_source_locations(std::uint32_t doc_index, ValueView root);
+  [[nodiscard]] std::string source_path(std::uint32_t doc_index, std::uint32_t source) const;
   [[nodiscard]] SchemaId compile_schema(ValueView view);
+  // Compiles a view that lives in another document than the one being walked.
+  [[nodiscard]] SchemaId compile_schema_in(std::uint32_t doc_index, ValueView view);
   void fill_node(SchemaNode& node, ValueView view);
 
   // --- keyword readers ----------------------------------------------------
@@ -75,13 +77,33 @@ class SchemaCompiler {
 
   void read_value_keywords(SchemaNode& node, ValueView view);
 
+  // --- schema resources ---------------------------------------------------
+
+  // Walks the schema-valued keywords of one document, assigning every schema
+  // object to a resource and recording `$id` / `$anchor` / `$dynamicAnchor`.
+  void discover_resources(std::uint32_t doc_index, ValueView root, std::string_view base_uri);
+
+  [[nodiscard]] ResourceId add_resource(std::uint32_t doc_index, std::uint32_t root_node_index, std::string uri);
+
+  [[nodiscard]] ResourceId resource_for(std::uint32_t doc_index, std::uint32_t node_index) const;
+
+  [[nodiscard]] std::string_view resource_base(ResourceId id) const;
+
+  // Loads an unknown document through the registry or the document loader and
+  // registers its resources. Returns no_resource when neither can supply it.
+  [[nodiscard]] ResourceId load_document(const std::string& canonical_uri);
+
+  [[nodiscard]] bool find_anchor(ResourceId resource, std::string_view name, DocumentRef& out_target) const;
+
+  // Resolves every recorded anchor to a compiled SchemaId so the validator can
+  // consult resource anchor tables at runtime.
+  void finalize_resources();
+
   // --- reference resolution ----------------------------------------------
 
-  [[nodiscard]] SchemaId resolve_reference(std::string_view ref);
+  [[nodiscard]] SchemaId resolve_reference(std::string_view ref, ResourceId current_resource);
 
   [[nodiscard]] ValueView descend(ValueView container, const std::string& token);
-
-  void build_anchor_index();
 
   // --- pools --------------------------------------------------------------
 
@@ -107,18 +129,35 @@ class SchemaCompiler {
 
   void fail(ErrorCode code, std::string message);
 
-  const ParsedDocument& document_;
-  CompileOptions options_;
-  CompiledSchema schema_;
-
-  std::unordered_map<std::uint32_t, SchemaId> compiled_;
-  std::unordered_map<std::string, std::uint32_t> anchors_;
   struct SourceLocation {
     std::uint32_t parent = no_schema;
     std::uint32_t position = 0;
   };
-  std::vector<SourceLocation> source_locations_;
-  bool anchors_built_ = false;
+
+  // An anchor discovered during the resource pass; resolved to a SchemaId once
+  // compilation has produced the node it points at.
+  struct PendingAnchor {
+    ResourceId resource = 0;
+    std::string name;
+    DocumentRef target;
+  };
+
+  const ParsedDocument* root_document_ = nullptr;
+  CompileOptions options_;
+  CompiledSchema schema_;
+
+  // Document whose schema objects are currently being compiled. Reference
+  // resolution switches this while descending into another document.
+  std::uint32_t active_doc_ = 0;
+
+  std::unordered_map<std::uint64_t, SchemaId> compiled_;
+  std::vector<std::vector<SourceLocation>> source_locations_;
+  std::vector<std::vector<ResourceId>> resource_of_node_;
+  std::vector<ResourceId> document_root_resource_;
+  std::vector<std::string> resource_uris_;
+  std::unordered_map<std::string, ResourceId> resource_by_uri_;
+  std::vector<PendingAnchor> pending_anchors_;
+  std::vector<PendingAnchor> pending_dynamic_anchors_;
 
   bool failed_ = false;
   ErrorCode error_code_ = ErrorCode::none;

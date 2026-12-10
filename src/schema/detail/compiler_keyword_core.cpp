@@ -12,7 +12,7 @@ void SchemaCompiler::read_refs(SchemaNode& node, ValueView view) {
       fail(ErrorCode::schema_invalid, "$ref must be a string");
       return;
     }
-    node.ref = resolve_reference(ref.as_string());
+    node.ref = resolve_reference(ref.as_string(), node.resource_id);
     if (failed_) {
       return;
     }
@@ -25,7 +25,7 @@ void SchemaCompiler::read_refs(SchemaNode& node, ValueView view) {
       fail(ErrorCode::schema_invalid, "$dynamicRef must be a string");
       return;
     }
-    node.dynamic_ref = resolve_reference(dynamic_ref.as_string());
+    node.dynamic_ref = resolve_reference(dynamic_ref.as_string(), node.resource_id);
     if (failed_) {
       return;
     }

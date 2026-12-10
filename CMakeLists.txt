@@ -17,6 +17,7 @@ add_library(oascpp STATIC
   src/schema/detail/compiler_keyword_object_composition.cpp
   src/schema/detail/compiler_keyword_string_array.cpp
   src/schema/detail/compiler_references.cpp
+  src/schema/detail/compiler_resources.cpp
   src/schema/detail/compiler_storage.cpp
   src/schema/detail/uri.cpp
   src/schema/validator.cpp

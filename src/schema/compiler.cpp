@@ -14,8 +14,8 @@ Result<CompiledSchema> SchemaCompiler::compile(const ParsedDocument& document, V
 }
 
 SchemaCompiler::SchemaCompiler(const ParsedDocument& document, const CompileOptions& options)
-    : document_(document), options_(options) {
-  schema_.documents_.push_back(&document_);
+    : root_document_(&document), options_(options) {
+  schema_.documents_.push_back(&document);
   schema_.profile_ = profile_for(options_.dialect);
   if (!schema_.profile_.supported) {
     fail(ErrorCode::unsupported_dialect, "this dialect is not supported yet");
@@ -30,8 +30,17 @@ void SchemaCompiler::compile_root(ValueView root) {
     fail(ErrorCode::schema_invalid, "schema document is empty");
     return;
   }
-  build_source_locations(root);
+  active_doc_ = 0;
+  build_source_locations(0, root);
+  discover_resources(0, root, options_.base_uri);
+  if (failed_) {
+    return;
+  }
   const SchemaId root_id = compile_schema(root);
+  if (failed_) {
+    return;
+  }
+  finalize_resources();
   if (failed_) {
     return;
   }
@@ -40,20 +49,26 @@ void SchemaCompiler::compile_root(ValueView root) {
   schema_.text_.push_back('\0');
 }
 
-void SchemaCompiler::build_source_locations(ValueView root) {
+void SchemaCompiler::build_source_locations(std::uint32_t doc_index, ValueView root) {
+  if (source_locations_.size() <= doc_index) {
+    source_locations_.resize(doc_index + 1);
+  }
+
   struct Pending {
     ValueView view;
     std::uint32_t parent;
     std::uint32_t position;
   };
 
-  source_locations_.resize(document_.node_count());
+  std::vector<SourceLocation>& locations = source_locations_[doc_index];
+  locations.assign(schema_.document_at(doc_index).node_count(), SourceLocation{});
+
   std::vector<Pending> pending;
   pending.push_back({root, no_schema, 0});
   while (!pending.empty()) {
     Pending current = std::move(pending.back());
     pending.pop_back();
-    source_locations_[current.view.index()] = {current.parent, current.position};
+    locations[current.view.index()] = {current.parent, current.position};
 
     if (current.view.is_object()) {
       std::uint32_t position = 0;
@@ -68,16 +83,22 @@ void SchemaCompiler::build_source_locations(ValueView root) {
   }
 }
 
-std::string SchemaCompiler::source_path(std::uint32_t source) const {
+std::string SchemaCompiler::source_path(std::uint32_t doc_index, std::uint32_t source) const {
+  if (doc_index >= source_locations_.size()) {
+    return std::string();
+  }
+  const std::vector<SourceLocation>& locations = source_locations_[doc_index];
+  const ParsedDocument& document = schema_.document_at(doc_index);
+
   std::vector<std::string> tokens;
-  while (source < source_locations_.size()) {
-    const SourceLocation& location = source_locations_[source];
+  while (source < locations.size()) {
+    const SourceLocation& location = locations[source];
     if (location.parent == no_schema) {
       break;
     }
-    const ValueView parent(&document_, location.parent);
+    const ValueView parent(&document, location.parent);
     if (parent.is_object()) {
-      tokens.emplace_back(ValueView(&document_, source).key());
+      tokens.emplace_back(ValueView(&document, source).key());
     } else {
       tokens.push_back(std::to_string(location.position));
     }
@@ -92,6 +113,14 @@ std::string SchemaCompiler::source_path(std::uint32_t source) const {
   return path;
 }
 
+SchemaId SchemaCompiler::compile_schema_in(std::uint32_t doc_index, ValueView view) {
+  const std::uint32_t saved = active_doc_;
+  active_doc_ = doc_index;
+  const SchemaId id = compile_schema(view);
+  active_doc_ = saved;
+  return id;
+}
+
 SchemaId SchemaCompiler::compile_schema(ValueView view) {
   if (failed_) {
     return no_schema;
@@ -102,7 +131,8 @@ SchemaId SchemaCompiler::compile_schema(ValueView view) {
   }
 
   const std::uint32_t source = view.index();
-  const auto existing = compiled_.find(source);
+  const std::uint64_t key = (static_cast<std::uint64_t>(active_doc_) << 32) | source;
+  const auto existing = compiled_.find(key);
   if (existing != compiled_.end()) {
     return existing->second;
   }
@@ -118,12 +148,13 @@ SchemaId SchemaCompiler::compile_schema(ValueView view) {
   // Allocate before descending so recursive references can find this node.
   const SchemaId id = static_cast<SchemaId>(schema_.nodes_.size());
   schema_.nodes_.push_back(SchemaNode{});
-  compiled_.emplace(source, id);
+  compiled_.emplace(key, id);
 
   SchemaNode node;
-  node.source = DocumentRef{0, source};
-  if (source < source_locations_.size()) {
-    const std::string path = source_path(source);
+  node.source = DocumentRef{active_doc_, source};
+  node.resource_id = resource_for(active_doc_, source);
+  if (active_doc_ < source_locations_.size() && source < source_locations_[active_doc_].size()) {
+    const std::string path = source_path(active_doc_, source);
     append_text(node.schema_path_off, node.schema_path_len, path);
   }
   ++depth_;
