@@ -1,8 +1,18 @@
 # Multi-Specification API Architecture Design
 
 **Date:** 2026-12-10  
-**Status:** Proposed  
+**Status:** ~~Proposed~~ **DEPRECATED (2026-12-11)**  
 **Target:** Post-0.3.0 architecture foundation
+
+> [!CAUTION]
+> **This document is deprecated and must not be used to plan or implement work.**
+> It is retained unmodified for historical reference only. It was found to omit
+> prerequisites in the schema subsystem (multi-entry compilation, per-resource
+> dialects, discovery inside non-schema documents, type introspection) and to
+> order phases incorrectly.
+>
+> Superseded by:
+> [`docs/superpowers/specs/2026-12-11-schema-foundations-for-api-backends-design.md`](../superpowers/specs/2026-12-11-schema-foundations-for-api-backends-design.md)
 
 ---
 
