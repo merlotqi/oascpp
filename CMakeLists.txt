@@ -31,6 +31,15 @@ target_include_directories(oascpp PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
 
+option(OASCPP_ENABLE_WARNINGS "Enable strict compiler warnings" ON)
+if(OASCPP_ENABLE_WARNINGS)
+  if(MSVC)
+    target_compile_options(oascpp PRIVATE /W4)
+  else()
+    target_compile_options(oascpp PRIVATE -Wall -Wextra -Wpedantic)
+  endif()
+endif()
+
 option(OASCPP_BUILD_TESTS "Build the oascpp test suite" ON)
 
 if(OASCPP_BUILD_TESTS)

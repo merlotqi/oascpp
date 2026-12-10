@@ -159,8 +159,9 @@ void ValidationRun::add(ErrorPath* path, ErrorCode code, const char* message) {
   error.code = code;
   error.message = message;
   error.instance_path = *path;
-  if (!schema_paths_.empty()) {
-    error.schema_path = schema_paths_.back();
+  if (!schema_stack_.empty()) {
+    const SchemaNode& current_node = schema_.node(schema_stack_.back());
+    error.schema_path = make_schema_path(schema_.schema_path(current_node));
     const std::string_view keyword = keyword_for_error(code);
     if (!keyword.empty()) {
       error.schema_path.push_key(keyword);

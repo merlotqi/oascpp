@@ -6,25 +6,6 @@
 
 namespace oascpp::schema {
 namespace detail {
-namespace {
-
-ErrorPath make_schema_path(std::string_view pointer) {
-  ErrorPath path;
-  std::size_t position = 0;
-  while (position < pointer.size()) {
-    if (pointer[position] != '/') {
-      break;
-    }
-    const std::size_t start = position + 1;
-    const std::size_t end = pointer.find('/', start);
-    path.push_key(oascpp::unescape_pointer_token(
-        pointer.substr(start, end == std::string_view::npos ? pointer.size() - start : end - start)));
-    position = end == std::string_view::npos ? pointer.size() : end;
-  }
-  return path;
-}
-
-}  // namespace
 
 std::size_t utf8_length(std::string_view text) noexcept {
   std::size_t count = 0;
@@ -69,10 +50,10 @@ bool ValidationRun::check(SchemaId id, ValueView instance, ErrorPath* path) {
     return false;
   }
   const SchemaNode& node = schema_.node(id);
-  schema_paths_.push_back(make_schema_path(schema_.schema_path(node)));
+  schema_stack_.push_back(id);
   if (depth_ >= options_.max_depth) {
     add(path, ErrorCode::schema_invalid, "validation nesting is too deep");
-    schema_paths_.pop_back();
+    schema_stack_.pop_back();
     return false;
   }
 
@@ -80,7 +61,7 @@ bool ValidationRun::check(SchemaId id, ValueView instance, ErrorPath* path) {
   const std::pair<SchemaId, std::uint32_t> visit(id, instance.index());
   for (const auto& active : active_) {
     if (active == visit) {
-      schema_paths_.pop_back();
+      schema_stack_.pop_back();
       return true;
     }
   }
@@ -97,8 +78,24 @@ bool ValidationRun::check(SchemaId id, ValueView instance, ErrorPath* path) {
 
   --depth_;
   active_.pop_back();
-  schema_paths_.pop_back();
+  schema_stack_.pop_back();
   return ok;
+}
+
+ErrorPath ValidationRun::make_schema_path(std::string_view pointer) {
+  ErrorPath path;
+  std::size_t position = 0;
+  while (position < pointer.size()) {
+    if (pointer[position] != '/') {
+      break;
+    }
+    const std::size_t start = position + 1;
+    const std::size_t end = pointer.find('/', start);
+    path.push_key(oascpp::unescape_pointer_token(
+        pointer.substr(start, end == std::string_view::npos ? pointer.size() - start : end - start)));
+    position = end == std::string_view::npos ? pointer.size() : end;
+  }
+  return path;
 }
 
 bool ValidationRun::check_node(const SchemaNode& node, ValueView instance, ErrorPath* path) {
