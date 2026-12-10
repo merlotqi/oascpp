@@ -36,6 +36,9 @@ class ValidationRun {
   [[nodiscard]] bool is_multiple_of(NumberView value, NumberView divisor) const;
   void add(ErrorPath* path, ErrorCode code, const char* message);
 
+  // $dynamicRef dispatch: outermost resource first, then inward.
+  [[nodiscard]] SchemaId resolve_dynamic_ref(const SchemaNode& node) const;
+
   // Error paths are cold: the pointer is only walked when an error is actually
   // emitted, so the hot path never allocates for a schema location.
   [[nodiscard]] static ErrorPath make_schema_path(std::string_view pointer);
@@ -45,6 +48,7 @@ class ValidationRun {
   ValidationResult result_;
   std::vector<std::pair<SchemaId, std::uint32_t>> active_;
   std::vector<SchemaId> schema_stack_;
+  std::vector<ResourceId> dynamic_scope_;
   std::vector<std::unique_ptr<ParsedDocument>> scratch_;
   std::size_t depth_ = 0;
 };

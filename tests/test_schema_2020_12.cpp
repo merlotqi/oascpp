@@ -68,4 +68,36 @@ TEST(Oascpp202012, resolves_external_ref_via_registry_and_loader) {
   EXPECT_FALSE(schema.value().validate(make_document(Json::object({{"id", 1}, {"name", 42}})).root()).ok());
 }
 
+TEST(Oascpp202012, resolves_dynamic_ref_from_outermost_dynamic_scope) {
+  const auto doc = make_document(Json::object({
+      {"$id", "https://example.com/extended-list.json"},
+      {"$defs", Json::object({
+          {"meta", Json::object({
+              {"$dynamicAnchor", "item"},
+              {"type", "string"},
+          })},
+          {"base-list", Json::object({
+              {"$id", "https://example.com/base-list.json"},
+              {"type", "array"},
+              {"items", Json::object({{"$dynamicRef", "#item"}})},
+              {"$defs", Json::object({
+                  {"default-item", Json::object({
+                      {"$dynamicAnchor", "item"},
+                      {"type", "integer"},
+                  })},
+              })},
+          })},
+      })},
+      {"$ref", "https://example.com/base-list.json"},
+  }));
+
+  const auto schema = js::Schema::compile(doc);
+  ASSERT_TRUE(schema.has_value()) << schema.error().message;
+
+  const auto strings = make_document(Json::array({"a", "b"}));
+  const auto ints = make_document(Json::array({1, 2}));
+  EXPECT_TRUE(schema.value().validate(strings.root()).ok());
+  EXPECT_FALSE(schema.value().validate(ints.root()).ok());
+}
+
 }  // namespace

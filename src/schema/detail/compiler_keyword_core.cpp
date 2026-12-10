@@ -25,9 +25,15 @@ void SchemaCompiler::read_refs(SchemaNode& node, ValueView view) {
       fail(ErrorCode::schema_invalid, "$dynamicRef must be a string");
       return;
     }
-    node.dynamic_ref = resolve_reference(dynamic_ref.as_string(), node.resource_id);
+    std::string dynamic_anchor;
+    bool dispatch = false;
+    node.dynamic_ref = resolve_dynamic_reference(dynamic_ref.as_string(), node.resource_id, dynamic_anchor, dispatch);
     if (failed_) {
       return;
+    }
+    if (dispatch) {
+      node.flags |= schema_flag_dynamic_dispatch;
+      append_text(node.dynamic_anchor_off, node.dynamic_anchor_len, dynamic_anchor);
     }
     node.present |= keyword_bit(Keyword::dynamic_ref);
   }

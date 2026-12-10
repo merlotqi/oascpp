@@ -70,6 +70,48 @@ namespace oascpp::schema {
   return compile_schema_in(anchor_target.doc_index, schema_.value_view(anchor_target));
 }
 
+[[nodiscard]] SchemaId SchemaCompiler::resolve_dynamic_reference(std::string_view ref, ResourceId current_resource,
+                                                               std::string& out_dynamic_anchor, bool& out_dispatch) {
+  out_dispatch = false;
+  out_dynamic_anchor.clear();
+  if (ref.empty()) {
+    fail(ErrorCode::unresolved_reference, "empty $dynamicRef");
+    return no_schema;
+  }
+
+  const std::string base(resource_base(current_resource));
+  const std::string resolved = detail::resolve_uri(base, ref);
+  const std::string target_base = detail::canonical_uri(resolved);
+  const std::string_view fragment = detail::uri_fragment(resolved);
+
+  // A JSON Pointer fragment, or an empty one, never dispatches dynamically: the
+  // reference behaves exactly like $ref.
+  if (!fragment.empty() && fragment.front() != '/') {
+    ResourceId target_resource = current_resource;
+    if (!target_base.empty()) {
+      const auto known = resource_by_uri_.find(target_base);
+      if (known != resource_by_uri_.end()) {
+        target_resource = known->second;
+      } else {
+        target_resource = load_document(target_base);
+      }
+    }
+    if (!failed_ && target_resource != no_resource && target_resource < schema_.resources_.size()) {
+      const std::string name = detail::percent_decode(fragment);
+      DocumentRef anchor_target;
+      if (find_dynamic_anchor(target_resource, name, anchor_target)) {
+        out_dispatch = true;
+        out_dynamic_anchor = name;
+      }
+    }
+    if (failed_) {
+      return no_schema;
+    }
+  }
+
+  return resolve_reference(ref, current_resource);
+}
+
 [[nodiscard]] ValueView SchemaCompiler::descend(ValueView container, const std::string& token) {
   if (container.is_object()) {
     return container.find(token);

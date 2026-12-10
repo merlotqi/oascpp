@@ -95,6 +95,8 @@ class SchemaCompiler {
 
   [[nodiscard]] bool find_anchor(ResourceId resource, std::string_view name, DocumentRef& out_target) const;
 
+  [[nodiscard]] bool find_dynamic_anchor(ResourceId resource, std::string_view name, DocumentRef& out_target) const;
+
   // Resolves every recorded anchor to a compiled SchemaId so the validator can
   // consult resource anchor tables at runtime.
   void finalize_resources();
@@ -102,6 +104,12 @@ class SchemaCompiler {
   // --- reference resolution ----------------------------------------------
 
   [[nodiscard]] SchemaId resolve_reference(std::string_view ref, ResourceId current_resource);
+
+  // Resolves a $dynamicRef. Sets out_dynamic_anchor when the target resource
+  // declares a matching $dynamicAnchor, which makes the reference dispatch on
+  // the runtime dynamic scope instead of resolving statically.
+  [[nodiscard]] SchemaId resolve_dynamic_reference(std::string_view ref, ResourceId current_resource,
+                                                   std::string& out_dynamic_anchor, bool& out_dispatch);
 
   [[nodiscard]] ValueView descend(ValueView container, const std::string& token);
 

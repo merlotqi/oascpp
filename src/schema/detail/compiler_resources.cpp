@@ -173,6 +173,16 @@ bool SchemaCompiler::find_anchor(ResourceId resource, std::string_view name, Doc
   return false;
 }
 
+bool SchemaCompiler::find_dynamic_anchor(ResourceId resource, std::string_view name, DocumentRef& out_target) const {
+  for (const PendingAnchor& anchor : pending_dynamic_anchors_) {
+    if (anchor.resource == resource && anchor.name == name) {
+      out_target = anchor.target;
+      return true;
+    }
+  }
+  return false;
+}
+
 ResourceId SchemaCompiler::load_document(const std::string& canonical_uri) {
   const auto known = resource_by_uri_.find(canonical_uri);
   if (known != resource_by_uri_.end()) {

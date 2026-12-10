@@ -51,8 +51,15 @@ bool ValidationRun::check(SchemaId id, ValueView instance, ErrorPath* path) {
   }
   const SchemaNode& node = schema_.node(id);
   schema_stack_.push_back(id);
+  const bool entered_resource = dynamic_scope_.empty() || dynamic_scope_.back() != node.resource_id;
+  if (entered_resource) {
+    dynamic_scope_.push_back(node.resource_id);
+  }
   if (depth_ >= options_.max_depth) {
     add(path, ErrorCode::schema_invalid, "validation nesting is too deep");
+    if (entered_resource) {
+      dynamic_scope_.pop_back();
+    }
     schema_stack_.pop_back();
     return false;
   }
@@ -61,6 +68,9 @@ bool ValidationRun::check(SchemaId id, ValueView instance, ErrorPath* path) {
   const std::pair<SchemaId, std::uint32_t> visit(id, instance.index());
   for (const auto& active : active_) {
     if (active == visit) {
+      if (entered_resource) {
+        dynamic_scope_.pop_back();
+      }
       schema_stack_.pop_back();
       return true;
     }
@@ -78,8 +88,31 @@ bool ValidationRun::check(SchemaId id, ValueView instance, ErrorPath* path) {
 
   --depth_;
   active_.pop_back();
+  if (entered_resource) {
+    dynamic_scope_.pop_back();
+  }
   schema_stack_.pop_back();
   return ok;
+}
+
+SchemaId ValidationRun::resolve_dynamic_ref(const SchemaNode& node) const {
+  if ((node.flags & schema_flag_dynamic_dispatch) == 0) {
+    return node.dynamic_ref;
+  }
+  const std::string_view anchor = schema_.text(node.dynamic_anchor_off, node.dynamic_anchor_len);
+  for (const ResourceId resource_id : dynamic_scope_) {
+    if (resource_id >= schema_.resource_count()) {
+      continue;
+    }
+    const SchemaResource& resource = schema_.resource(resource_id);
+    for (std::uint32_t index = 0; index < resource.dynamic_anchors.count; ++index) {
+      const MemberEntry& entry = schema_.member_at(resource.dynamic_anchors, index);
+      if (schema_.key(entry) == anchor) {
+        return entry.schema;
+      }
+    }
+  }
+  return node.dynamic_ref;
 }
 
 ErrorPath ValidationRun::make_schema_path(std::string_view pointer) {
@@ -107,7 +140,10 @@ bool ValidationRun::check_node(const SchemaNode& node, ValueView instance, Error
     }
   }
   if (has_keyword(node.present, Keyword::dynamic_ref)) {
-    result_.mark_incomplete();
+    ok = check(resolve_dynamic_ref(node), instance, path) && ok;
+    if (!schema_.profile().ref_siblings_apply) {
+      return ok;
+    }
   }
 
   if (node.types != 0 && !type_matches(node.types, instance)) {

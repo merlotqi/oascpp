@@ -329,7 +329,7 @@ TEST(Oascpp, schema_marks_unavailable_pattern_properties_incomplete) {
   EXPECT_TRUE(with_matcher.complete());
 }
 
-TEST(Oascpp, schema_marks_unimplemented_unevaluated_and_dynamic_keywords_incomplete) {
+TEST(Oascpp, schema_marks_unimplemented_unevaluated_keywords_incomplete) {
   const js::Schema properties_schema = compile_or_fail(Json::object({{"unevaluatedProperties", false}}));
   const auto object = make_document(Json::object({{"extra", 1}}));
   const auto properties_result = properties_schema.validate(object.root());
@@ -343,18 +343,6 @@ TEST(Oascpp, schema_marks_unimplemented_unevaluated_and_dynamic_keywords_incompl
   EXPECT_TRUE(!items_result.ok());
   EXPECT_TRUE(!items_result.complete());
   EXPECT_TRUE(items_result.empty());
-
-  const js::Schema dynamic_schema = compile_or_fail(Json::object({
-      {"$defs", Json::object({{"node", Json::object({
-                                           {"$dynamicAnchor", "node"},
-                                           {"type", "string"},
-                                       })}})},
-      {"$dynamicRef", "#node"},
-  }));
-  const auto string = make_document(Json("value"));
-  const auto dynamic_result = dynamic_schema.validate(string.root());
-  EXPECT_TRUE(!dynamic_result.ok());
-  EXPECT_TRUE(!dynamic_result.complete());
 }
 
 TEST(Oascpp, schema_compile_rejects_bad_input) {
