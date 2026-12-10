@@ -154,4 +154,35 @@ TEST(Oascpp202012, builds_detailed_output_tree) {
   EXPECT_TRUE(eval.output->valid);
 }
 
+TEST(Oascpp202012, enforces_unevaluated_properties_across_allof_and_anyof) {
+  const auto doc = make_document(Json::object({
+      {"allOf", Json::array({
+          Json::object({{"properties", Json::object({{"a", Json::object({{"type", "integer"}})}})}}),
+      })},
+      {"anyOf", Json::array({
+          Json::object({{"properties", Json::object({{"b", Json::object({{"type", "string"}})}})}}),
+          Json::object({{"properties", Json::object({{"c", Json::object({{"type", "boolean"}})}})}}),
+      })},
+      {"unevaluatedProperties", false},
+  }));
+  const auto schema = js::Schema::compile(doc);
+  ASSERT_TRUE(schema.has_value());
+
+  EXPECT_TRUE(schema.value().validate(make_document(Json::object({{"a", 1}, {"b", "ok"}, {"c", true}})).root()).ok());
+  EXPECT_FALSE(schema.value().validate(make_document(Json::object({{"a", 1}, {"b", "ok"}, {"extra", 9}})).root()).ok());
+}
+
+TEST(Oascpp202012, enforces_unevaluated_items_with_prefix_items_and_contains) {
+  const auto doc = make_document(Json::object({
+      {"prefixItems", Json::array({Json::object({{"type", "string"}})})},
+      {"contains", Json::object({{"const", "special"}})},
+      {"unevaluatedItems", false},
+  }));
+  const auto schema = js::Schema::compile(doc);
+  ASSERT_TRUE(schema.has_value());
+
+  EXPECT_TRUE(schema.value().validate(make_document(Json::array({"first", "special"})).root()).ok());
+  EXPECT_FALSE(schema.value().validate(make_document(Json::array({"first", "special", "extra"})).root()).ok());
+}
+
 }  // namespace

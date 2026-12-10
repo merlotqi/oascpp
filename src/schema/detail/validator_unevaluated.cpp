@@ -1,0 +1,138 @@
+#include <string_view>
+#include <vector>
+
+#include "validation_run.hpp"
+
+namespace oascpp::schema {
+namespace detail {
+namespace {
+
+// Collects the names an object-applicator annotation says it evaluated.
+void append_names(const Annotation& annotation, std::vector<std::string_view>& out) {
+  const auto* names = std::get_if<std::vector<std::string_view>>(&annotation.value.data);
+  if (names == nullptr) {
+    return;
+  }
+  out.insert(out.end(), names->begin(), names->end());
+}
+
+}  // namespace
+
+bool ValidationRun::check_unevaluated(const SchemaNode& node, ValueView instance, ErrorPath* path,
+                                      std::size_t checkpoint) {
+  bool ok = true;
+  ok = check_unevaluated_properties(node, instance, path, checkpoint) && ok;
+  ok = check_unevaluated_items(node, instance, path, checkpoint) && ok;
+  return ok;
+}
+
+bool ValidationRun::check_unevaluated_properties(const SchemaNode& node, ValueView instance, ErrorPath* path,
+                                                std::size_t checkpoint) {
+  if (!instance.is_object() || !has_keyword(node.present, Keyword::unevaluated_properties)) {
+    return true;
+  }
+  // Without a matcher we cannot tell which properties patternProperties covered,
+  // so claiming they are unevaluated would be a false failure.
+  if (has_keyword(node.present, Keyword::pattern_properties) && !options_.pattern_matcher) {
+    result_.mark_incomplete();
+    return true;
+  }
+
+  std::vector<std::string_view> evaluated;
+  for (std::size_t index = checkpoint; index < annotations_.size(); ++index) {
+    const Annotation& annotation = annotations_[index];
+    if (annotation.instance_index != instance.index()) {
+      continue;
+    }
+    if (annotation.keyword == "properties" || annotation.keyword == "patternProperties" ||
+        annotation.keyword == "additionalProperties" || annotation.keyword == "unevaluatedProperties") {
+      append_names(annotation, evaluated);
+    }
+  }
+
+  bool ok = true;
+  std::vector<std::string_view> newly_evaluated;
+  for (const ValueView member : instance) {
+    const std::string_view name = member.key();
+    bool covered = false;
+    for (const std::string_view& existing : evaluated) {
+      if (existing == name) {
+        covered = true;
+        break;
+      }
+    }
+    if (covered) {
+      continue;
+    }
+    ok = check_member(node.unevaluated_properties, member, name, path) && ok;
+    newly_evaluated.push_back(name);
+  }
+
+  if (collect_annotations() && !newly_evaluated.empty()) {
+    emit("unevaluatedProperties", instance, AnnotationValue(std::move(newly_evaluated)));
+  }
+  return ok;
+}
+
+bool ValidationRun::check_unevaluated_items(const SchemaNode& node, ValueView instance, ErrorPath* path,
+                                           std::size_t checkpoint) {
+  if (!instance.is_array() || !has_keyword(node.present, Keyword::unevaluated_items)) {
+    return true;
+  }
+
+  bool all_evaluated = false;
+  std::size_t prefix_count = 0;
+  std::vector<std::size_t> contains_indices;
+  for (std::size_t index = checkpoint; index < annotations_.size(); ++index) {
+    const Annotation& annotation = annotations_[index];
+    if (annotation.instance_index != instance.index()) {
+      continue;
+    }
+    if (annotation.keyword == "items" || annotation.keyword == "unevaluatedItems") {
+      const auto* flag = std::get_if<bool>(&annotation.value.data);
+      if (flag != nullptr && *flag) {
+        all_evaluated = true;
+      }
+    } else if (annotation.keyword == "prefixItems") {
+      const auto* count = std::get_if<std::size_t>(&annotation.value.data);
+      if (count != nullptr && *count > prefix_count) {
+        prefix_count = *count;
+      }
+    } else if (annotation.keyword == "contains") {
+      const auto* indices = std::get_if<std::vector<std::size_t>>(&annotation.value.data);
+      if (indices != nullptr) {
+        contains_indices.insert(contains_indices.end(), indices->begin(), indices->end());
+      }
+    }
+  }
+  if (all_evaluated) {
+    return true;
+  }
+
+  const std::size_t size = instance.size();
+  bool ok = true;
+  for (std::size_t index = 0; index < size; ++index) {
+    if (index < prefix_count) {
+      continue;
+    }
+    bool covered = false;
+    for (const std::size_t matched : contains_indices) {
+      if (matched == index) {
+        covered = true;
+        break;
+      }
+    }
+    if (covered) {
+      continue;
+    }
+    ok = check_element(node.unevaluated_items, instance.at(index), index, path) && ok;
+  }
+
+  if (collect_annotations()) {
+    emit("unevaluatedItems", instance, AnnotationValue(true));
+  }
+  return ok;
+}
+
+}  // namespace detail
+}  // namespace oascpp::schema

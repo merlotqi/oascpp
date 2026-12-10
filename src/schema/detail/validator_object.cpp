@@ -10,9 +10,6 @@ bool ValidationRun::check_object(const SchemaNode& node, ValueView instance, Err
   if (!instance.is_object()) {
     return true;
   }
-  if (has_keyword(node.present, Keyword::unevaluated_properties)) {
-    result_.mark_incomplete();
-  }
   const bool collecting = collect_annotations();
   const std::size_t size = instance.size();
   bool ok = true;

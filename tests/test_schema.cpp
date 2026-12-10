@@ -329,20 +329,20 @@ TEST(Oascpp, schema_marks_unavailable_pattern_properties_incomplete) {
   EXPECT_TRUE(with_matcher.complete());
 }
 
-TEST(Oascpp, schema_marks_unimplemented_unevaluated_keywords_incomplete) {
+TEST(Oascpp, schema_enforces_unevaluated_keywords) {
   const js::Schema properties_schema = compile_or_fail(Json::object({{"unevaluatedProperties", false}}));
   const auto object = make_document(Json::object({{"extra", 1}}));
   const auto properties_result = properties_schema.validate(object.root());
   EXPECT_TRUE(!properties_result.ok());
-  EXPECT_TRUE(!properties_result.complete());
-  EXPECT_TRUE(properties_result.empty());
+  EXPECT_TRUE(properties_result.complete());
+  EXPECT_FALSE(properties_result.empty());
 
   const js::Schema items_schema = compile_or_fail(Json::object({{"unevaluatedItems", false}}));
   const auto array = make_document(Json::array({1}));
   const auto items_result = items_schema.validate(array.root());
   EXPECT_TRUE(!items_result.ok());
-  EXPECT_TRUE(!items_result.complete());
-  EXPECT_TRUE(items_result.empty());
+  EXPECT_TRUE(items_result.complete());
+  EXPECT_FALSE(items_result.empty());
 }
 
 TEST(Oascpp, schema_compile_rejects_bad_input) {

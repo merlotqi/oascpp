@@ -188,6 +188,7 @@ ErrorPath ValidationRun::make_schema_path(std::string_view pointer) {
 }
 
 bool ValidationRun::check_node(const SchemaNode& node, ValueView instance, ErrorPath* path) {
+  const std::size_t node_checkpoint = annotations_.size();
   bool ok = true;
   if (collect_annotations()) {
     emit_node_annotations(node, instance);
@@ -216,6 +217,7 @@ bool ValidationRun::check_node(const SchemaNode& node, ValueView instance, Error
   ok = check_object(node, instance, path) && ok;
   ok = check_composition(node, instance, path) && ok;
   ok = check_values(node, instance, path) && ok;
+  ok = check_unevaluated(node, instance, path, node_checkpoint) && ok;
   return ok;
 }
 

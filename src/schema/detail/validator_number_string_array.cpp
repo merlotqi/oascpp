@@ -85,9 +85,6 @@ bool ValidationRun::check_array(const SchemaNode& node, ValueView instance, Erro
   if (!instance.is_array()) {
     return true;
   }
-  if (has_keyword(node.present, Keyword::unevaluated_items)) {
-    result_.mark_incomplete();
-  }
   const bool collecting = collect_annotations();
   const std::size_t size = instance.size();
   bool ok = true;
