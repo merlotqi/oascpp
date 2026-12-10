@@ -21,7 +21,8 @@ add_executable(oascpp_tests
   test_error.cpp
   test_result.cpp
   test_nlohmann_json.cpp
-  test_schema.cpp)
+  test_schema.cpp
+  test_uri.cpp)
 
 target_link_libraries(oascpp_tests PRIVATE oascpp::oascpp GTest::gtest_main)
 
