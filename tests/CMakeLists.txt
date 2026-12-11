@@ -22,6 +22,7 @@ add_executable(oascpp_tests
   test_formats_regex.cpp
   test_result.cpp
   test_nlohmann_json.cpp
+  test_yaml_cpp.cpp
   test_schema.cpp
   test_schema_2020_12.cpp
   test_schema_session.cpp
@@ -43,6 +44,17 @@ endif()
 find_package(nlohmann_json QUIET)
 if(nlohmann_json_FOUND)
   target_link_libraries(oascpp_tests PRIVATE nlohmann_json::nlohmann_json)
+endif()
+
+# Optional: the yaml-cpp adapter compiles out cleanly when the dependency is
+# missing, so this lookup is not required for the build to succeed.
+find_package(yaml-cpp QUIET)
+if(yaml-cpp_FOUND)
+  if(TARGET yaml-cpp::yaml-cpp)
+    target_link_libraries(oascpp_tests PRIVATE yaml-cpp::yaml-cpp)
+  elseif(TARGET yaml-cpp)
+    target_link_libraries(oascpp_tests PRIVATE yaml-cpp)
+  endif()
 endif()
 
 add_test(NAME oascpp_tests COMMAND oascpp_tests)
