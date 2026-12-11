@@ -8,6 +8,7 @@
 #include <string>
 #include <unordered_map>
 #include <utility>
+#include <variant>
 
 #include "binding_fixture.hpp"
 #include "json_dsl.hpp"
@@ -128,6 +129,18 @@ struct TaggedItem {
   CustomTag primary;
   std::optional<CustomTag> secondary;
 };
+
+struct Cat {
+  std::string name;
+  int lives = 0;
+};
+
+struct Dog {
+  std::string name;
+  bool good_boy = false;
+};
+
+using PetVariant = std::variant<Cat, Dog>;
 
 }  // namespace
 
@@ -299,4 +312,116 @@ TEST(Oascpp, decode_result_static_factories) {
   EXPECT_FALSE(fail.has_value());
   EXPECT_FALSE(static_cast<bool>(fail));
   EXPECT_EQ(fail.diagnostics().first_error_code(), oascpp::ErrorCode::type_mismatch);
+}
+
+TEST(Oascpp, binding_decodes_discriminated_variant_and_reports_errors) {
+  oascpp::Bindings bindings;
+  ASSERT_TRUE(bindings.bind<Cat>(oascpp::field("name", &Cat::name), oascpp::field("lives", &Cat::lives)).has_value());
+  ASSERT_TRUE(
+      bindings.bind<Dog>(oascpp::field("name", &Dog::name), oascpp::field("good_boy", &Dog::good_boy)).has_value());
+  // Duplicate discriminator tag returns invalid_value
+  oascpp::Bindings dup_tag_bindings;
+  const auto dup_tag = dup_tag_bindings.bind_variant<PetVariant>("petType", oascpp::variant_case<Cat>("pet"),
+                                                                 oascpp::variant_case<Dog>("pet"));
+  EXPECT_FALSE(dup_tag.has_value());
+  EXPECT_EQ(dup_tag.error().code, oascpp::ErrorCode::invalid_value);
+
+  ASSERT_TRUE(bindings
+                  .bind_variant<PetVariant>("petType", oascpp::variant_case<Cat>("cat"),
+                                            oascpp::variant_case<Dog>("dog"))
+                  .has_value());
+
+  // Duplicate variant registration returns invalid_value
+  const auto dup = bindings.bind_variant<PetVariant>("petType", oascpp::variant_case<Cat>("cat"));
+  EXPECT_FALSE(dup.has_value());
+  EXPECT_EQ(dup.error().code, oascpp::ErrorCode::invalid_value);
+
+  // Valid Cat
+  const auto cat_doc = make_document(Json::object({{"petType", "cat"}, {"name", "Whiskers"}, {"lives", 9}}));
+  const auto cat_res = bindings.decode<PetVariant>(cat_doc.root());
+  ASSERT_TRUE(cat_res.has_value());
+  ASSERT_TRUE(std::holds_alternative<Cat>(cat_res.value()));
+  EXPECT_EQ(std::get<Cat>(cat_res.value()).name, "Whiskers");
+  EXPECT_EQ(std::get<Cat>(cat_res.value()).lives, 9);
+
+  // Valid Dog
+  const auto dog_doc = make_document(Json::object({{"petType", "dog"}, {"name", "Rex"}, {"good_boy", true}}));
+  const auto dog_res = bindings.decode<PetVariant>(dog_doc.root());
+  ASSERT_TRUE(dog_res.has_value());
+  ASSERT_TRUE(std::holds_alternative<Dog>(dog_res.value()));
+  EXPECT_EQ(std::get<Dog>(dog_res.value()).name, "Rex");
+  EXPECT_TRUE(std::get<Dog>(dog_res.value()).good_boy);
+
+  // Non-object input
+  const auto non_obj_doc = make_document(Json("cat"));
+  const auto non_obj_res = bindings.decode<PetVariant>(non_obj_doc.root());
+  ASSERT_FALSE(non_obj_res.has_value());
+  ASSERT_EQ(non_obj_res.diagnostics().errors().size(), 1u);
+  EXPECT_EQ(non_obj_res.diagnostics().errors()[0].code, oascpp::ErrorCode::type_mismatch);
+
+  // Missing discriminator
+  const auto missing_disc_doc = make_document(Json::object({{"name", "Ghost"}}));
+  const auto missing_disc = bindings.decode<PetVariant>(missing_disc_doc.root());
+  ASSERT_FALSE(missing_disc.has_value());
+  ASSERT_EQ(missing_disc.diagnostics().errors().size(), 1u);
+  EXPECT_EQ(missing_disc.diagnostics().errors()[0].instance_path.to_string(), "/petType");
+  EXPECT_EQ(missing_disc.diagnostics().errors()[0].code, oascpp::ErrorCode::missing_field);
+
+  // Non-string discriminator
+  const auto non_str_disc_doc = make_document(Json::object({{"petType", 42}, {"name", "Bot"}}));
+  const auto non_str_disc = bindings.decode<PetVariant>(non_str_disc_doc.root());
+  ASSERT_FALSE(non_str_disc.has_value());
+  ASSERT_EQ(non_str_disc.diagnostics().errors().size(), 1u);
+  EXPECT_EQ(non_str_disc.diagnostics().errors()[0].instance_path.to_string(), "/petType");
+  EXPECT_EQ(non_str_disc.diagnostics().errors()[0].code, oascpp::ErrorCode::type_mismatch);
+
+  // Unknown discriminator value
+  const auto unknown_disc_doc = make_document(Json::object({{"petType", "bird"}, {"name", "Tweety"}}));
+  const auto unknown_disc = bindings.decode<PetVariant>(unknown_disc_doc.root());
+  ASSERT_FALSE(unknown_disc.has_value());
+  ASSERT_EQ(unknown_disc.diagnostics().errors().size(), 1u);
+  EXPECT_EQ(unknown_disc.diagnostics().errors()[0].instance_path.to_string(), "/petType");
+  EXPECT_EQ(unknown_disc.diagnostics().errors()[0].code, oascpp::ErrorCode::enum_mismatch);
+
+  // Field error inside matched Cat branch
+  const auto bad_cat_doc = make_document(Json::object({{"petType", "cat"}, {"name", "Mittens"}, {"lives", "nine"}}));
+  const auto bad_cat = bindings.decode<PetVariant>(bad_cat_doc.root());
+  ASSERT_FALSE(bad_cat.has_value());
+  ASSERT_EQ(bad_cat.diagnostics().errors().size(), 1u);
+  EXPECT_EQ(bad_cat.diagnostics().errors()[0].instance_path.to_string(), "/lives");
+  EXPECT_EQ(bad_cat.diagnostics().errors()[0].code, oascpp::ErrorCode::type_mismatch);
+}
+
+TEST(Oascpp, binding_decodes_generic_one_of_variant) {
+  const oascpp::Bindings bindings;
+  using IntOrString = std::variant<int, std::string>;
+
+  const auto int_doc = make_document(Json(42));
+  const auto int_res = bindings.decode<IntOrString>(int_doc.root());
+  ASSERT_TRUE(int_res.has_value());
+  ASSERT_TRUE(std::holds_alternative<int>(int_res.value()));
+  EXPECT_EQ(std::get<int>(int_res.value()), 42);
+
+  const auto str_doc = make_document(Json("hello"));
+  const auto str_res = bindings.decode<IntOrString>(str_doc.root());
+  ASSERT_TRUE(str_res.has_value());
+  ASSERT_TRUE(std::holds_alternative<std::string>(str_res.value()));
+  EXPECT_EQ(std::get<std::string>(str_res.value()), "hello");
+
+  const auto bool_doc = make_document(Json(true));
+  const auto bool_res = bindings.decode<IntOrString>(bool_doc.root());
+  ASSERT_FALSE(bool_res.has_value());
+  ASSERT_EQ(bool_res.diagnostics().errors().size(), 1u);
+  EXPECT_EQ(bool_res.diagnostics().errors()[0].code, oascpp::ErrorCode::composition_one_of);
+}
+
+TEST(Oascpp, binding_rejects_ambiguous_one_of_variant) {
+  const oascpp::Bindings bindings;
+  using IntOrDouble = std::variant<int, double>;
+
+  const auto int_doc = make_document(Json(5));
+  const auto res = bindings.decode<IntOrDouble>(int_doc.root());
+  ASSERT_FALSE(res.has_value());
+  ASSERT_EQ(res.diagnostics().errors().size(), 1u);
+  EXPECT_EQ(res.diagnostics().errors()[0].code, oascpp::ErrorCode::composition_one_of);
 }

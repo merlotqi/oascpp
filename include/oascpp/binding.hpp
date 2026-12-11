@@ -62,6 +62,17 @@ template <class Owner, class Member>
   return {std::string(name), member};
 }
 
+template <class Alt>
+struct VariantCase {
+  using type = Alt;
+  std::string tag;
+};
+
+template <class Alt>
+[[nodiscard]] VariantCase<Alt> variant_case(std::string_view tag) {
+  return {std::string(tag)};
+}
+
 namespace detail {
 
 template <class T>
@@ -84,6 +95,18 @@ inline constexpr bool is_bound_map<std::map<std::string, V, Compare, Allocator>>
 
 template <class V, class Hash, class KeyEqual, class Allocator>
 inline constexpr bool is_bound_map<std::unordered_map<std::string, V, Hash, KeyEqual, Allocator>> = true;
+
+template <class T>
+inline constexpr bool is_bound_variant = false;
+
+template <class... Ts>
+inline constexpr bool is_bound_variant<std::variant<Ts...>> = true;
+
+template <class Alt, class Variant>
+inline constexpr bool is_variant_alternative = false;
+
+template <class Alt, class... Ts>
+inline constexpr bool is_variant_alternative<Alt, std::variant<Ts...>> = (std::is_same_v<Alt, Ts> || ...);
 
 struct DecodeContext {
   ErrorPath path;
@@ -211,6 +234,80 @@ class Bindings {
     return Result<void>{};
   }
 
+  template <class Variant, class... Cases>
+  Result<void> bind_variant(std::string_view discriminator_property, Cases... cases) {
+    static_assert(!std::is_const_v<Variant> && !std::is_volatile_v<Variant> && !std::is_reference_v<Variant>,
+                  "bound type must be an unqualified non-reference type");
+    static_assert(detail::is_bound_variant<Variant>, "bind_variant requires a std::variant type");
+    static_assert(sizeof...(Cases) > 0, "bind_variant requires at least one variant_case");
+    static_assert((detail::is_variant_alternative<typename Cases::type, Variant> && ...),
+                  "variant_case type must be an alternative of Variant");
+    if (decoders_.find(typeid(Variant)) != decoders_.end() ||
+        custom_decoders_.find(typeid(Variant)) != custom_decoders_.end()) {
+      return Error{ErrorCode::invalid_value, "C++ type is already registered"};
+    }
+    std::vector<std::string_view> seen_tags;
+    seen_tags.reserve(sizeof...(Cases));
+    bool duplicate_tag = false;
+    const auto check_tag = [&](std::string_view tag) {
+      for (std::string_view prev : seen_tags) {
+        if (prev == tag) {
+          duplicate_tag = true;
+          return;
+        }
+      }
+      seen_tags.push_back(tag);
+    };
+    (check_tag(cases.tag), ...);
+    if (duplicate_tag) {
+      return Error{ErrorCode::invalid_value, "duplicate discriminator tag"};
+    }
+    const auto decode = [prop = std::string(discriminator_property), cases...](
+                            const Bindings& bindings, detail::DecodeContext& context, ValueView input,
+                            void* destination) {
+      if (!input.is_object()) {
+        return context.report(ErrorCode::type_mismatch, "expected an object", input, "object");
+      }
+      const ValueView disc = input.find(prop);
+      if (!disc.valid()) {
+        context.path.push_key(prop);
+        context.report(ErrorCode::missing_field, "discriminator property is missing", disc);
+        context.path.pop_back();
+        return false;
+      }
+      if (!disc.is_string()) {
+        context.path.push_key(prop);
+        context.report(ErrorCode::type_mismatch, "discriminator property must be a string", disc, "string");
+        context.path.pop_back();
+        return false;
+      }
+      const std::string_view tag = disc.as_string();
+      bool ok = false;
+      const auto try_case = [&](const auto& c) -> bool {
+        if (tag != c.tag) {
+          return false;
+        }
+        using Alt = typename std::decay_t<decltype(c)>::type;
+        Alt alt{};
+        ok = bindings.decode_value(context, input, alt);
+        if (ok) {
+          static_cast<Variant*>(destination)->template emplace<Alt>(std::move(alt));
+        }
+        return true;
+      };
+      const bool matched = (try_case(cases) || ...);
+      if (!matched) {
+        context.path.push_key(prop);
+        context.report(ErrorCode::enum_mismatch, "unknown discriminator value", disc);
+        context.path.pop_back();
+        return false;
+      }
+      return ok;
+    };
+    decoders_.emplace(typeid(Variant), decode);
+    return Result<void>{};
+  }
+
   template <class T>
   [[nodiscard]] DecodeResult<T> decode(ValueView input) const {
     static_assert(!std::is_const_v<T> && !std::is_volatile_v<T> && !std::is_reference_v<T>,
@@ -326,6 +423,12 @@ class Bindings {
           return context.report(ErrorCode::binding_not_registered, "C++ enum type has no registered binding", input);
         }
         return decoder->second(*this, context, input, std::addressof(output));
+      } else if constexpr (detail::is_bound_variant<T>) {
+        const auto decoder = decoders_.find(typeid(T));
+        if (decoder != decoders_.end()) {
+          return decoder->second(*this, context, input, std::addressof(output));
+        }
+        return decode_variant_one_of(context, input, output);
       } else {
         static_assert(std::is_class_v<T>, "Unsupported oascpp binding type");
         const auto decoder = decoders_.find(typeid(T));
@@ -338,6 +441,41 @@ class Bindings {
         return decoder->second(*this, context, input, std::addressof(output));
       }
     }
+  }
+
+  template <std::size_t I, class Variant>
+  void decode_variant_one_of_step(const detail::DecodeContext& context, ValueView input, std::size_t& matches,
+                                  std::optional<Variant>& matched_value) const {
+    if constexpr (I < std::variant_size_v<Variant>) {
+      if (matches >= 2) {
+        return;
+      }
+      detail::DecodeContext trial;
+      trial.path = context.path;
+      std::variant_alternative_t<I, Variant> candidate{};
+      if (decode_value(trial, input, candidate)) {
+        ++matches;
+        if (matches == 1) {
+          matched_value.emplace(std::in_place_index<I>, std::move(candidate));
+        }
+      }
+      decode_variant_one_of_step<I + 1>(context, input, matches, matched_value);
+    }
+  }
+
+  template <class Variant>
+  bool decode_variant_one_of(detail::DecodeContext& context, ValueView input, Variant& output) const {
+    std::size_t matches = 0;
+    std::optional<Variant> matched_value;
+    decode_variant_one_of_step<0>(context, input, matches, matched_value);
+    if (matches == 1) {
+      output = std::move(*matched_value);
+      return true;
+    }
+    return context.report(ErrorCode::composition_one_of,
+                          matches == 0 ? "value did not match any variant alternative"
+                                       : "value matched multiple variant alternatives",
+                          input);
   }
 
   using Decoder = std::function<bool(const Bindings&, detail::DecodeContext&, ValueView, void*)>;
