@@ -230,10 +230,12 @@ for `uri`/`uri-reference`, RFC 6570 `uri-template`, and ECMAScript regex feature
 
 ## Benchmarks
 
-An optional micro-benchmark executable (`oascpp_benchmarks`, off by default)
+An optional Google Benchmark suite (`oascpp_benchmarks`, off by default)
 measures validation and decode hot paths (flag-mode validation, large-object
 `properties` lookup, dynamic `Bindings` vs. compile-time `oascpp::decode<T>`,
-and `openapi::Document` validate-and-decode). Enable it with
+and `openapi::Document` validate-and-decode) alongside custom `allocs/op` and
+`bytes/op` counters. CMake uses an installed `benchmark` package if found, or
+fetches `google/benchmark` v1.9.1 via `FetchContent`. Enable it with
 `-DOASCPP_BUILD_BENCHMARKS=ON`:
 
 ```sh
@@ -241,6 +243,9 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DOASCPP_BUILD_BENCHMARKS=ON
 cmake --build build --target oascpp_benchmarks
 ./build/benchmarks/oascpp_benchmarks
 ```
+
+Standard Google Benchmark flags such as `--benchmark_filter=BM_Decode` and
+`--benchmark_format=json` are supported.
 
 ## Usage
 

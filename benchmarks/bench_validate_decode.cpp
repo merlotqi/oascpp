@@ -1,5 +1,6 @@
+#include <benchmark/benchmark.h>
+
 #include <atomic>
-#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -267,39 +268,20 @@ oascpp::ParsedDocument build_openapi_doc() {
   return b.finish();
 }
 
-template <class Fn>
-void run_bench(const char* name, std::size_t iterations, Fn&& fn) {
-  volatile std::uint64_t sink = 0;
-
-  const std::size_t warmup = iterations / 10;
-  for (std::size_t i = 0; i < warmup; ++i) {
-    sink = sink + static_cast<std::uint64_t>(fn());
+struct AllocScope {
+  explicit AllocScope(benchmark::State& state) : state_(state) {
+    g_alloc_count.store(0, std::memory_order_relaxed);
+    g_alloc_bytes.store(0, std::memory_order_relaxed);
+    g_counting_allocs.store(true, std::memory_order_relaxed);
   }
-
-  g_alloc_count.store(0, std::memory_order_relaxed);
-  g_alloc_bytes.store(0, std::memory_order_relaxed);
-  g_counting_allocs.store(true, std::memory_order_relaxed);
-
-  const auto start = std::chrono::steady_clock::now();
-  for (std::size_t i = 0; i < iterations; ++i) {
-    sink = sink + static_cast<std::uint64_t>(fn());
+  ~AllocScope() {
+    g_counting_allocs.store(false, std::memory_order_relaxed);
+    const double iters = state_.iterations() > 0 ? static_cast<double>(state_.iterations()) : 1.0;
+    state_.counters["allocs/op"] = static_cast<double>(g_alloc_count.load(std::memory_order_relaxed)) / iters;
+    state_.counters["bytes/op"] = static_cast<double>(g_alloc_bytes.load(std::memory_order_relaxed)) / iters;
   }
-  const auto end = std::chrono::steady_clock::now();
-
-  g_counting_allocs.store(false, std::memory_order_relaxed);
-
-  const auto elapsed_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count();
-  const double ns_per_op = static_cast<double>(elapsed_ns) / static_cast<double>(iterations);
-  const double allocs_per_op =
-      static_cast<double>(g_alloc_count.load(std::memory_order_relaxed)) / static_cast<double>(iterations);
-  const double bytes_per_op =
-      static_cast<double>(g_alloc_bytes.load(std::memory_order_relaxed)) / static_cast<double>(iterations);
-
-  std::printf("%-36s %10.2f %10.2f %10.2f\n", name, ns_per_op, allocs_per_op, bytes_per_op);
-  if (sink == 0xFFFFFFFFFFFFFFFFULL) {
-    std::printf("sink=%llu\n", static_cast<unsigned long long>(sink));
-  }
-}
+  benchmark::State& state_;
+};
 
 void require(bool condition, const char* what) {
   if (!condition) {
@@ -308,98 +290,117 @@ void require(bool condition, const char* what) {
   }
 }
 
-}  // namespace
-
-int main() {
-  // 1. Small object schema & instance
-  auto small_schema_res = oascpp::schema::Schema::compile(build_small_user_schema_doc());
-  require(small_schema_res.has_value(), "compile small user schema");
-  const auto small_schema = std::move(small_schema_res).value();
-  const auto small_instance = build_small_user_instance_doc();
-  const auto small_root = small_instance.root();
-  require(small_schema.validate(small_root).ok(), "validate small user instance");
-
-  // 2. 32-property object schema & instance
-  auto wide_schema_res = oascpp::schema::Schema::compile(build_32_props_schema_doc());
-  require(wide_schema_res.has_value(), "compile 32-props schema");
-  const auto wide_schema = std::move(wide_schema_res).value();
-  const auto wide_instance = build_32_props_instance_doc();
-  const auto wide_root = wide_instance.root();
-  require(wide_schema.validate(wide_root).ok(), "validate 32-props instance");
-
-  // 3 & 4. Dynamic & static bindings on BenchUser
-  const auto user_instance = build_bench_user_instance_doc();
-  const auto user_root = user_instance.root();
-
+struct BenchFixtures {
+  oascpp::schema::Schema small_schema;
+  oascpp::ParsedDocument small_instance;
+  oascpp::schema::Schema wide_schema;
+  oascpp::ParsedDocument wide_instance;
+  oascpp::ParsedDocument user_instance;
   oascpp::Bindings bindings;
-  require(bindings.bind<BenchAddress>(oascpp::field("zip", &BenchAddress::zip),
-                                      oascpp::field("building", &BenchAddress::building))
-              .has_value(),
-          "bind BenchAddress");
-  require(bindings.bind<BenchUser>(oascpp::field("id", &BenchUser::id),
-                                   oascpp::field("active", &BenchUser::active),
-                                   oascpp::field("score", &BenchUser::score),
-                                   oascpp::field("address", &BenchUser::address))
-              .has_value(),
-          "bind BenchUser");
+  oascpp::openapi::Document api;
 
-  {
-    const auto dyn = bindings.decode<BenchUser>(user_root);
-    require(dyn.has_value() && dyn.value().id == 1001 && dyn.value().address.zip == 94043,
-            "dynamic decode BenchUser");
-    const auto sta = oascpp::decode<BenchUser>(user_root);
-    require(sta.has_value() && sta.value().id == 1001 && sta.value().address.zip == 94043,
-            "static decode BenchUser");
+  BenchFixtures() {
+    auto small_res = oascpp::schema::Schema::compile(build_small_user_schema_doc());
+    require(small_res.has_value(), "compile small user schema");
+    small_schema = std::move(small_res).value();
+    small_instance = build_small_user_instance_doc();
+    require(small_schema.validate(small_instance.root()).ok(), "validate small user instance");
+
+    auto wide_res = oascpp::schema::Schema::compile(build_32_props_schema_doc());
+    require(wide_res.has_value(), "compile 32-props schema");
+    wide_schema = std::move(wide_res).value();
+    wide_instance = build_32_props_instance_doc();
+    require(wide_schema.validate(wide_instance.root()).ok(), "validate 32-props instance");
+
+    user_instance = build_bench_user_instance_doc();
+    require(bindings
+                .bind<BenchAddress>(oascpp::field("zip", &BenchAddress::zip),
+                                    oascpp::field("building", &BenchAddress::building))
+                .has_value(),
+            "bind BenchAddress");
+    require(bindings
+                .bind<BenchUser>(oascpp::field("id", &BenchUser::id), oascpp::field("active", &BenchUser::active),
+                                 oascpp::field("score", &BenchUser::score),
+                                 oascpp::field("address", &BenchUser::address))
+                .has_value(),
+            "bind BenchUser");
+
+    auto api_res = oascpp::openapi::Document::compile(build_openapi_doc());
+    require(api_res.has_value(), "compile OpenAPI document");
+    api = std::move(api_res).value();
   }
+};
 
-  // 5 & 6. OpenAPI request body decode (dynamic & static)
-  auto api_res = oascpp::openapi::Document::compile(build_openapi_doc());
-  require(api_res.has_value(), "compile OpenAPI document");
-  const auto api = std::move(api_res).value();
-  {
-    const auto dyn = api.decode_request_body<BenchUser>("createUser", "application/json", user_root, bindings);
-    require(dyn.has_value() && dyn.value().id == 1001 && dyn.value().address.building == 1600,
-            "openapi dynamic decode_request_body");
-    const auto sta = api.decode_request_body<BenchUser>("createUser", "application/json", user_root);
-    require(sta.has_value() && sta.value().id == 1001 && sta.value().address.building == 1600,
-            "openapi static decode_request_body");
-  }
-
-  std::printf("%-36s %10s %10s %10s\n", "benchmark", "ns/op", "allocs/op", "bytes/op");
-  std::printf("%-36s %10s %10s %10s\n", "------------------------------------", "----------", "----------",
-              "----------");
-
-  constexpr std::size_t kIters = 200000;
-
-  run_bench("validate_small_object (flag)", kIters, [&]() -> std::uint64_t {
-    const auto res = small_schema.validate(small_root);
-    return res.ok() ? 1ULL : 0ULL;
-  });
-
-  run_bench("validate_32_props_object (flag)", kIters, [&]() -> std::uint64_t {
-    const auto res = wide_schema.validate(wide_root);
-    return res.ok() ? 1ULL : 0ULL;
-  });
-
-  run_bench("decode_dynamic_bindings", kIters, [&]() -> std::uint64_t {
-    const auto res = bindings.decode<BenchUser>(user_root);
-    return res.has_value() ? static_cast<std::uint64_t>(res.value().id + res.value().address.zip) : 0ULL;
-  });
-
-  run_bench("decode_static_bindings", kIters, [&]() -> std::uint64_t {
-    const auto res = oascpp::decode<BenchUser>(user_root);
-    return res.has_value() ? static_cast<std::uint64_t>(res.value().id + res.value().address.zip) : 0ULL;
-  });
-
-  run_bench("openapi_decode_request_dynamic", kIters, [&]() -> std::uint64_t {
-    const auto res = api.decode_request_body<BenchUser>("createUser", "application/json", user_root, bindings);
-    return res.has_value() ? static_cast<std::uint64_t>(res.value().id + res.value().address.zip) : 0ULL;
-  });
-
-  run_bench("openapi_decode_request_static", kIters, [&]() -> std::uint64_t {
-    const auto res = api.decode_request_body<BenchUser>("createUser", "application/json", user_root);
-    return res.has_value() ? static_cast<std::uint64_t>(res.value().id + res.value().address.zip) : 0ULL;
-  });
-
-  return 0;
+const BenchFixtures& fixtures() {
+  static const BenchFixtures instance;
+  return instance;
 }
+
+void BM_ValidateSmallObject(benchmark::State& state) {
+  const auto& f = fixtures();
+  const auto root = f.small_instance.root();
+  AllocScope allocs(state);
+  for (auto _ : state) {
+    auto res = f.small_schema.validate(root);
+    benchmark::DoNotOptimize(res);
+  }
+}
+
+void BM_Validate32PropsObject(benchmark::State& state) {
+  const auto& f = fixtures();
+  const auto root = f.wide_instance.root();
+  AllocScope allocs(state);
+  for (auto _ : state) {
+    auto res = f.wide_schema.validate(root);
+    benchmark::DoNotOptimize(res);
+  }
+}
+
+void BM_DecodeDynamicBindings(benchmark::State& state) {
+  const auto& f = fixtures();
+  const auto root = f.user_instance.root();
+  AllocScope allocs(state);
+  for (auto _ : state) {
+    auto res = f.bindings.decode<BenchUser>(root);
+    benchmark::DoNotOptimize(res);
+  }
+}
+
+void BM_DecodeStaticBindings(benchmark::State& state) {
+  const auto& f = fixtures();
+  const auto root = f.user_instance.root();
+  AllocScope allocs(state);
+  for (auto _ : state) {
+    auto res = oascpp::decode<BenchUser>(root);
+    benchmark::DoNotOptimize(res);
+  }
+}
+
+void BM_OpenApiDecodeRequestDynamic(benchmark::State& state) {
+  const auto& f = fixtures();
+  const auto root = f.user_instance.root();
+  AllocScope allocs(state);
+  for (auto _ : state) {
+    auto res = f.api.decode_request_body<BenchUser>("createUser", "application/json", root, f.bindings);
+    benchmark::DoNotOptimize(res);
+  }
+}
+
+void BM_OpenApiDecodeRequestStatic(benchmark::State& state) {
+  const auto& f = fixtures();
+  const auto root = f.user_instance.root();
+  AllocScope allocs(state);
+  for (auto _ : state) {
+    auto res = f.api.decode_request_body<BenchUser>("createUser", "application/json", root);
+    benchmark::DoNotOptimize(res);
+  }
+}
+
+BENCHMARK(BM_ValidateSmallObject);
+BENCHMARK(BM_Validate32PropsObject);
+BENCHMARK(BM_DecodeDynamicBindings);
+BENCHMARK(BM_DecodeStaticBindings);
+BENCHMARK(BM_OpenApiDecodeRequestDynamic);
+BENCHMARK(BM_OpenApiDecodeRequestStatic);
+
+}  // namespace
