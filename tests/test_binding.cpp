@@ -4,6 +4,7 @@
 #include <limits>
 #include <map>
 #include <oascpp/binding.hpp>
+#include <oascpp/schema/compiler.hpp>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -424,4 +425,240 @@ TEST(Oascpp, binding_rejects_ambiguous_one_of_variant) {
   ASSERT_FALSE(res.has_value());
   ASSERT_EQ(res.diagnostics().errors().size(), 1u);
   EXPECT_EQ(res.diagnostics().errors()[0].code, oascpp::ErrorCode::composition_one_of);
+}
+
+namespace {
+
+struct NestedRetryConfig {
+  int retries = 0;
+};
+
+struct ConfigDefaults {
+  std::string host;
+  int port = 0;
+  NestedRetryConfig nested;
+};
+
+struct OptionalDefaultConfig {
+  std::optional<int> timeout;
+};
+
+struct ContainerDefaultsConfig {
+  std::vector<NestedRetryConfig> items;
+  std::map<std::string, NestedRetryConfig> by_name;
+};
+
+}  // namespace
+
+TEST(Oascpp, binding_applies_top_level_and_nested_schema_defaults) {
+  const auto schema_doc = make_document(Json::object({
+      {"type", "object"},
+      {"properties",
+       Json::object({
+           {"host", Json::object({{"type", "string"}, {"default", "localhost"}})},
+           {"port", Json::object({{"type", "integer"}, {"default", 8080}})},
+           {"nested",
+            Json::object({
+                {"type", "object"},
+                {"default", Json::object({})},
+                {"properties",
+                 Json::object({
+                     {"retries", Json::object({{"type", "integer"}, {"default", 3}})},
+                 })},
+            })},
+       })},
+  }));
+  const auto compiled = oascpp::schema::compile_schema(schema_doc, schema_doc.root());
+  ASSERT_TRUE(compiled.has_value());
+
+  oascpp::Bindings bindings;
+  ASSERT_TRUE(bindings.bind<NestedRetryConfig>(oascpp::field("retries", &NestedRetryConfig::retries)).has_value());
+  ASSERT_TRUE(bindings
+                  .bind<ConfigDefaults>(oascpp::field("host", &ConfigDefaults::host),
+                                        oascpp::field("port", &ConfigDefaults::port),
+                                        oascpp::field("nested", &ConfigDefaults::nested))
+                  .has_value());
+
+  const auto empty_input = make_document(Json::object({}));
+  const auto decoded = bindings.decode<ConfigDefaults>(empty_input.root(), compiled.value(), compiled.value().root());
+  ASSERT_TRUE(decoded.has_value());
+  EXPECT_EQ(decoded.value().host, "localhost");
+  EXPECT_EQ(decoded.value().port, 8080);
+  EXPECT_EQ(decoded.value().nested.retries, 3);
+
+  // Explicit input values override schema defaults.
+  const auto partial_input = make_document(Json::object({
+      {"host", "example.com"},
+      {"nested", Json::object({{"retries", 7}})},
+  }));
+  const auto partial = bindings.decode<ConfigDefaults>(partial_input.root(), compiled.value(), compiled.value().root());
+  ASSERT_TRUE(partial.has_value());
+  EXPECT_EQ(partial.value().host, "example.com");
+  EXPECT_EQ(partial.value().port, 8080);
+  EXPECT_EQ(partial.value().nested.retries, 7);
+}
+
+TEST(Oascpp, binding_applies_schema_default_from_ref_target) {
+  const auto schema_doc = make_document(Json::object({
+      {"$defs",
+       Json::object({
+           {"Port", Json::object({{"type", "integer"}, {"default", 8080}})},
+           {"Retry",
+            Json::object({
+                {"type", "object"},
+                {"default", Json::object({})},
+                {"properties",
+                 Json::object({
+                     {"retries", Json::object({{"type", "integer"}, {"default", 5}})},
+                 })},
+            })},
+       })},
+      {"type", "object"},
+      {"properties",
+       Json::object({
+           {"host", Json::object({{"type", "string"}, {"default", "127.0.0.1"}})},
+           {"port", Json::object({{"$ref", "#/$defs/Port"}})},
+           {"nested", Json::object({{"$ref", "#/$defs/Retry"}})},
+       })},
+  }));
+  const auto compiled = oascpp::schema::compile_schema(schema_doc, schema_doc.root());
+  ASSERT_TRUE(compiled.has_value());
+
+  oascpp::Bindings bindings;
+  ASSERT_TRUE(bindings.bind<NestedRetryConfig>(oascpp::field("retries", &NestedRetryConfig::retries)).has_value());
+  ASSERT_TRUE(bindings
+                  .bind<ConfigDefaults>(oascpp::field("host", &ConfigDefaults::host),
+                                        oascpp::field("port", &ConfigDefaults::port),
+                                        oascpp::field("nested", &ConfigDefaults::nested))
+                  .has_value());
+
+  const auto empty_input = make_document(Json::object({}));
+  const auto decoded = bindings.decode<ConfigDefaults>(empty_input.root(), compiled.value(), compiled.value().root());
+  ASSERT_TRUE(decoded.has_value());
+  EXPECT_EQ(decoded.value().host, "127.0.0.1");
+  EXPECT_EQ(decoded.value().port, 8080);
+  EXPECT_EQ(decoded.value().nested.retries, 5);
+}
+
+TEST(Oascpp, binding_applies_schema_default_to_optional_only_when_missing) {
+  const auto schema_doc = make_document(Json::object({
+      {"type", "object"},
+      {"properties",
+       Json::object({
+           {"timeout", Json::object({{"type", Json::array({"integer", "null"})}, {"default", 30}})},
+       })},
+  }));
+  const auto compiled = oascpp::schema::compile_schema(schema_doc, schema_doc.root());
+  ASSERT_TRUE(compiled.has_value());
+
+  oascpp::Bindings bindings;
+  ASSERT_TRUE(
+      bindings.bind<OptionalDefaultConfig>(oascpp::field("timeout", &OptionalDefaultConfig::timeout)).has_value());
+
+  // Missing field receives schema default.
+  const auto missing_doc = make_document(Json::object({}));
+  const auto missing_res =
+      bindings.decode<OptionalDefaultConfig>(missing_doc.root(), compiled.value(), compiled.value().root());
+  ASSERT_TRUE(missing_res.has_value());
+  ASSERT_TRUE(missing_res.value().timeout.has_value());
+  EXPECT_EQ(*missing_res.value().timeout, 30);
+
+  // Explicit null yields std::nullopt rather than falling back to default.
+  const auto null_doc = make_document(Json::object({{"timeout", nullptr}}));
+  const auto null_res =
+      bindings.decode<OptionalDefaultConfig>(null_doc.root(), compiled.value(), compiled.value().root());
+  ASSERT_TRUE(null_res.has_value());
+  EXPECT_FALSE(null_res.value().timeout.has_value());
+}
+
+TEST(Oascpp, binding_respects_apply_defaults_false_option) {
+  const auto schema_doc = make_document(Json::object({
+      {"type", "object"},
+      {"properties",
+       Json::object({
+           {"host", Json::object({{"type", "string"}, {"default", "localhost"}})},
+           {"port", Json::object({{"type", "integer"}, {"default", 8080}})},
+           {"nested",
+            Json::object({
+                {"type", "object"},
+                {"default", Json::object({})},
+                {"properties",
+                 Json::object({
+                     {"retries", Json::object({{"type", "integer"}, {"default", 3}})},
+                 })},
+            })},
+       })},
+  }));
+  const auto compiled = oascpp::schema::compile_schema(schema_doc, schema_doc.root());
+  ASSERT_TRUE(compiled.has_value());
+
+  oascpp::Bindings bindings;
+  ASSERT_TRUE(bindings.bind<NestedRetryConfig>(oascpp::field("retries", &NestedRetryConfig::retries)).has_value());
+  ASSERT_TRUE(bindings
+                  .bind<ConfigDefaults>(oascpp::field("host", &ConfigDefaults::host),
+                                        oascpp::field("port", &ConfigDefaults::port),
+                                        oascpp::field("nested", &ConfigDefaults::nested))
+                  .has_value());
+
+  const auto empty_input = make_document(Json::object({}));
+  const auto disabled = bindings.decode<ConfigDefaults>(empty_input.root(), compiled.value(), compiled.value().root(),
+                                                        oascpp::DecodeOptions{false});
+  ASSERT_FALSE(disabled.has_value());
+  ASSERT_EQ(disabled.diagnostics().errors().size(), 3u);
+  EXPECT_EQ(disabled.diagnostics().errors()[0].code, oascpp::ErrorCode::missing_field);
+  EXPECT_EQ(disabled.diagnostics().errors()[0].instance_path.to_string(), "/host");
+  EXPECT_EQ(disabled.diagnostics().errors()[1].code, oascpp::ErrorCode::missing_field);
+  EXPECT_EQ(disabled.diagnostics().errors()[1].instance_path.to_string(), "/port");
+  EXPECT_EQ(disabled.diagnostics().errors()[2].code, oascpp::ErrorCode::missing_field);
+  EXPECT_EQ(disabled.diagnostics().errors()[2].instance_path.to_string(), "/nested");
+}
+
+TEST(Oascpp, binding_propagates_schema_defaults_into_vectors_and_maps) {
+  const auto schema_doc = make_document(Json::object({
+      {"type", "object"},
+      {"properties",
+       Json::object({
+           {"items",
+            Json::object({
+                {"type", "array"},
+                {"items",
+                 Json::object({
+                     {"type", "object"},
+                     {"properties", Json::object({{"retries", Json::object({{"type", "integer"}, {"default", 4}})}})},
+                 })},
+            })},
+           {"by_name",
+            Json::object({
+                {"type", "object"},
+                {"additionalProperties",
+                 Json::object({
+                     {"type", "object"},
+                     {"properties", Json::object({{"retries", Json::object({{"type", "integer"}, {"default", 6}})}})},
+                 })},
+            })},
+       })},
+  }));
+  const auto compiled = oascpp::schema::compile_schema(schema_doc, schema_doc.root());
+  ASSERT_TRUE(compiled.has_value());
+
+  oascpp::Bindings bindings;
+  ASSERT_TRUE(bindings.bind<NestedRetryConfig>(oascpp::field("retries", &NestedRetryConfig::retries)).has_value());
+  ASSERT_TRUE(bindings
+                  .bind<ContainerDefaultsConfig>(oascpp::field("items", &ContainerDefaultsConfig::items),
+                                                 oascpp::field("by_name", &ContainerDefaultsConfig::by_name))
+                  .has_value());
+
+  const auto input_doc = make_document(Json::object({
+      {"items", Json::array({Json::object({}), Json::object({{"retries", 9}})})},
+      {"by_name", Json::object({{"alpha", Json::object({})}, {"beta", Json::object({{"retries", 2}})}})},
+  }));
+  const auto decoded =
+      bindings.decode<ContainerDefaultsConfig>(input_doc.root(), compiled.value(), compiled.value().root());
+  ASSERT_TRUE(decoded.has_value());
+  ASSERT_EQ(decoded.value().items.size(), 2u);
+  EXPECT_EQ(decoded.value().items[0].retries, 4);
+  EXPECT_EQ(decoded.value().items[1].retries, 9);
+  ASSERT_EQ(decoded.value().by_name.size(), 2u);
+  EXPECT_EQ(decoded.value().by_name.at("alpha").retries, 6);
+  EXPECT_EQ(decoded.value().by_name.at("beta").retries, 2);
 }

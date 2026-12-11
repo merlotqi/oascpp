@@ -10,6 +10,8 @@
 #include <memory>
 #include <oascpp/error.hpp>
 #include <oascpp/result.hpp>
+#include <oascpp/schema/compiled_schema.hpp>
+#include <oascpp/schema/inspect.hpp>
 #include <oascpp/value.hpp>
 #include <optional>
 #include <string>
@@ -73,6 +75,12 @@ template <class Alt>
   return {std::string(tag)};
 }
 
+struct DecodeOptions {
+  // When a compiled schema is supplied, fill missing object fields from the
+  // schema's `default` annotation (if present) before reporting missing_field.
+  bool apply_defaults = true;
+};
+
 namespace detail {
 
 template <class T>
@@ -111,6 +119,9 @@ inline constexpr bool is_variant_alternative<Alt, std::variant<Ts...>> = (std::i
 struct DecodeContext {
   ErrorPath path;
   ValidationResult errors;
+  const schema::CompiledSchema* schema = nullptr;
+  schema::SchemaId current_schema = schema::no_schema;
+  DecodeOptions options;
 
   bool report(ErrorCode code, std::string_view message, ValueView input, std::string_view expected = {}) {
     ValidationError error;
@@ -154,6 +165,25 @@ bool assign_integer(NumberView number, T& output) {
   }
   output = static_cast<T>(number.as_signed);
   return true;
+}
+
+inline ValueView lookup_schema_default(const schema::CompiledSchema& schema, schema::SchemaId id) noexcept {
+  constexpr int kMaxRefHops = 32;
+  for (int hop = 0; hop < kMaxRefHops && schema.contains(id); ++hop) {
+    const ValueView def = schema.keyword_value(id, "default");
+    if (def.valid()) {
+      return def;
+    }
+    const schema::SchemaNode& node = schema.node(id);
+    if (node.ref != schema::no_schema) {
+      id = node.ref;
+    } else if (node.dynamic_ref != schema::no_schema) {
+      id = node.dynamic_ref;
+    } else {
+      break;
+    }
+  }
+  return ValueView();
 }
 
 }  // namespace detail
@@ -320,12 +350,45 @@ class Bindings {
     return DecodeResult<T>(std::in_place_index<1>, std::move(context.errors));
   }
 
+  template <class T>
+  [[nodiscard]] DecodeResult<T> decode(ValueView input, const schema::CompiledSchema& schema, schema::SchemaId entry,
+                                       DecodeOptions options = {}) const {
+    static_assert(!std::is_const_v<T> && !std::is_volatile_v<T> && !std::is_reference_v<T>,
+                  "bound type must be an unqualified non-reference type");
+    detail::DecodeContext context;
+    context.schema = &schema;
+    context.current_schema = entry;
+    context.options = options;
+    T output{};
+    if (decode_value(context, input, output)) {
+      return DecodeResult<T>(std::in_place_index<0>, std::move(output));
+    }
+    return DecodeResult<T>(std::in_place_index<1>, std::move(context.errors));
+  }
+
  private:
   template <class T, class Owner, class Member>
   bool decode_member(detail::DecodeContext& context, ValueView input, T& output,
                      const BoundField<Owner, Member>& field) const {
     context.path.push_key(field.name);
-    const bool ok = decode_value(context, input.find(field.name), output.*field.member);
+    const schema::SchemaId saved_schema = context.current_schema;
+    ValueView member_view = input.find(field.name);
+    if (context.schema != nullptr && saved_schema != schema::no_schema) {
+      const std::vector<schema::SchemaId> candidates =
+          schema::property_schemas(*context.schema, saved_schema, field.name);
+      context.current_schema = candidates.empty() ? schema::no_schema : candidates.front();
+      if (!member_view.valid() && context.options.apply_defaults) {
+        for (const schema::SchemaId cand : candidates) {
+          const ValueView def = detail::lookup_schema_default(*context.schema, cand);
+          if (def.valid()) {
+            member_view = def;
+            break;
+          }
+        }
+      }
+    }
+    const bool ok = decode_value(context, member_view, output.*field.member);
+    context.current_schema = saved_schema;
     context.path.pop_back();
     return ok;
   }
@@ -388,8 +451,13 @@ class Bindings {
         output.clear();
         output.reserve(input.size());
         bool ok = true;
+        const schema::SchemaId saved_schema = context.current_schema;
         std::size_t index = 0;
         for (ValueView child : input) {
+          if (context.schema != nullptr && saved_schema != schema::no_schema) {
+            const std::vector<schema::SchemaId> candidates = schema::item_schemas(*context.schema, saved_schema, index);
+            context.current_schema = candidates.empty() ? schema::no_schema : candidates.front();
+          }
           context.path.push_index(index++);
           typename T::value_type element{};
           if (decode_value(context, child, element)) {
@@ -398,6 +466,7 @@ class Bindings {
             ok = false;
           }
           context.path.pop_back();
+          context.current_schema = saved_schema;
         }
         return ok;
       } else if constexpr (detail::is_bound_map<T>) {
@@ -406,7 +475,13 @@ class Bindings {
         }
         output.clear();
         bool ok = true;
+        const schema::SchemaId saved_schema = context.current_schema;
         for (ValueView member : input) {
+          if (context.schema != nullptr && saved_schema != schema::no_schema) {
+            const std::vector<schema::SchemaId> candidates =
+                schema::property_schemas(*context.schema, saved_schema, member.key());
+            context.current_schema = candidates.empty() ? schema::no_schema : candidates.front();
+          }
           context.path.push_key(member.key());
           typename T::mapped_type val{};
           if (decode_value(context, member, val)) {
@@ -415,6 +490,7 @@ class Bindings {
             ok = false;
           }
           context.path.pop_back();
+          context.current_schema = saved_schema;
         }
         return ok;
       } else if constexpr (std::is_enum_v<T>) {
@@ -452,6 +528,9 @@ class Bindings {
       }
       detail::DecodeContext trial;
       trial.path = context.path;
+      trial.schema = context.schema;
+      trial.current_schema = context.current_schema;
+      trial.options = context.options;
       std::variant_alternative_t<I, Variant> candidate{};
       if (decode_value(trial, input, candidate)) {
         ++matches;
