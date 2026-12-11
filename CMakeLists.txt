@@ -29,7 +29,8 @@ add_library(oascpp STATIC
   src/schema/detail/validator_output.cpp
   src/schema/detail/validator_unevaluated.cpp
   src/schema/registry.cpp
-  src/schema/schema.cpp)
+  src/schema/schema.cpp
+  src/openapi/document.cpp)
 add_library(oascpp::oascpp ALIAS oascpp)
 
 target_compile_features(oascpp PUBLIC cxx_std_17)

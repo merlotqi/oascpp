@@ -8,6 +8,7 @@
 #include <oascpp/document_builder.hpp>
 #include <oascpp/error.hpp>
 #include <oascpp/json_pointer.hpp>
+#include <oascpp/openapi/openapi.hpp>
 #include <oascpp/result.hpp>
 #include <oascpp/value.hpp>
 #include <oascpp/version.hpp>
