@@ -1,19 +1,20 @@
 # oascpp
 
-Static C++17 library implementing a focused OpenAPI 3.1 pipeline:
-**JSON / YAML → OpenAPI 3.1 Semantic Model (`openapi::Document`) → JSON Schema 2020-12 Validation → C++ Struct Decoding (`Bindings`)**.
+Static C++17 library implementing a focused OpenAPI 3.0 / 3.1 pipeline:
+**JSON / YAML → OpenAPI 3.0 / 3.1 Semantic Model (`openapi::Document`) → JSON Schema Validation → C++ Struct Decoding (`Bindings`)**.
 Template-based bindings and optional parser adapters remain header-only and
 self-detecting, so the core library keeps zero third-party dependencies.
 
 The core never depends on a specific JSON or YAML parser: backend adapters
 translate into `oascpp::ParsedDocument`, which feeds both the JSON Schema
-2020-12 engine and the OpenAPI 3.1 document compiler.
+engine (`draft2020-12`, `openapi31`, `openapi30`) and the OpenAPI 3.0 / 3.1
+document compiler.
 
 ## Status
 
-Pre-alpha (library version 0.5.0). The JSON Schema 2020-12 engine passes the
-official `draft2020-12` validation suite in full, and the OpenAPI 3.1 semantic
-model + validate-and-decode pipeline is available end-to-end. Available today:
+Pre-alpha (library version 0.6.0). The JSON Schema 2020-12 engine passes the
+official `draft2020-12` validation suite in full, and the OpenAPI 3.0 / 3.1
+semantic model + validate-and-decode pipeline is available end-to-end. Available today:
 
 - `oascpp/value.hpp` — arena value model (`ParsedDocument`, `ValueView`, `deep_equal`)
 - `oascpp/document_builder.hpp` — arena builder used by adapters and tests
@@ -30,9 +31,10 @@ model + validate-and-decode pipeline is available end-to-end. Available today:
 - `oascpp/schema/output.hpp` — `OutputFormat`, `Annotation`, `EvaluationResult`
 - `oascpp/schema/std_regex.hpp` — opt-in `<regex>` `PatternMatcher`
 - `oascpp/schema/formats.hpp` — opt-in pure C++17 `FormatChecker`
-- `oascpp/openapi/openapi.hpp` — OpenAPI 3.1 semantic model (`model.hpp`) and
-  compiled `openapi::Document` (`document.hpp`) with schema/operation lookups,
-  request/response validation, and one-step validate-and-decode
+- `oascpp/openapi/openapi.hpp` — OpenAPI 3.0 / 3.1 semantic model (`model.hpp`)
+  and compiled `openapi::Document` (`document.hpp`) with `SpecVersion`
+  detection, schema/operation lookups, request/response validation, and
+  one-step validate-and-decode
 - `oascpp/binding.hpp` — type-safe C++ struct decoding (`Bindings`) with maps,
   `bind_enum`, `bind_custom`, discriminated & `oneOf` `std::variant`, and
   schema-aware `default` value fallback
@@ -46,8 +48,15 @@ content negotiation, security scheme evaluation, and arbitrary-precision arithme
 ### Schema engine notes
 
 - One interpreter serves every dialect; `DialectProfile` is data, not a second
-  compiler. 2020-12 and OpenAPI 3.1 are supported today, other dialects report
-  `unsupported_dialect` instead of silently mis-validating.
+  compiler. `draft2020_12`, `openapi31`, and strict `openapi30` are supported
+  today; other dialects report `unsupported_dialect` instead of silently
+  mis-validating.
+- `Dialect::openapi30` implements OpenAPI 3.0's JSON Schema subset: boolean
+  `exclusiveMinimum` / `exclusiveMaximum`, `nullable: true`, single-string
+  `type` (no `"null"` or type arrays), `$ref` overrides siblings, `items` as a
+  single schema, `additionalProperties` as boolean or schema, and rejection of
+  2020-12-only keywords (`prefixItems`, `unevaluatedProperties`,
+  `unevaluatedItems`, `const`, `$defs`, `$dynamicRef`, etc.).
 - `Dialect::auto_detect` reads the root `$schema` and, for a custom meta-schema,
   reads `$vocabulary` to decide which keyword families are active. An unknown
   vocabulary declared as required fails compilation with `unsupported_dialect`.
@@ -110,8 +119,10 @@ content negotiation, security scheme evaluation, and arbitrary-precision arithme
 - **Direction-aware access keywords.** `ValidationOptions::access_mode` turns
   `readOnly` / `writeOnly` into assertions for one direction of an exchange:
   `AccessMode::request` rejects read-only properties with
-  `object_read_only_property`, and `AccessMode::response` rejects write-only ones
-  with `object_write_only_property`. Access annotations roll back with a failed
+  `object_read_only_property` and relaxes `required` checks for properties
+  marked `readOnly: true`, while `AccessMode::response` rejects write-only ones
+  with `object_write_only_property` and relaxes `required` checks for properties
+  marked `writeOnly: true`. Access annotations roll back with a failed
   composition branch, so `anyOf` still lets a non-read-only branch match. The
   default, `AccessMode::none`, keeps both keywords as plain annotations.
 
@@ -231,7 +242,7 @@ builder.append_member(root, "count", builder.make_integer(3));
 const oascpp::ParsedDocument document = builder.finish();
 ```
 
-### OpenAPI 3.1 pipeline (JSON / YAML → Document → Validate → Decode)
+### OpenAPI 3.0 / 3.1 pipeline (JSON / YAML → Document → Validate → Decode)
 
 ```cpp
 #include <oascpp/adapters/yaml_cpp.hpp>  // or nlohmann_json.hpp
@@ -241,14 +252,20 @@ const oascpp::ParsedDocument document = builder.finish();
 auto parsed_spec = oascpp::adapters::yaml_cpp::try_parse(yaml_text);
 auto doc = oascpp::openapi::Document::compile(std::move(*parsed_spec));
 
+// Inspect detected version: SpecVersion::openapi_3_0 or SpecVersion::openapi_3_1
+auto ver = doc->spec_version();
+
 // One-step validate (AccessMode::request by default) + decode with schema defaults:
 auto req = doc->decode_request_body<RegistrationRequest>(
     "registerUser", "application/json", payload.root(), bindings);
 ```
 
-`oascpp::openapi::Document` compiles all `components.schemas` and inline
-operation schemas (parameters, request bodies, responses) into a single
-memoised `schema::CompiledSchema`, resolves local OpenAPI `$ref`s, and provides:
+`oascpp::openapi::Document` detects OpenAPI `3.0.x` vs `3.1.x` (exposed via
+`spec_version()` as `SpecVersion::openapi_3_0` or `SpecVersion::openapi_3_1`),
+selects `Dialect::openapi30` or `Dialect::openapi31` accordingly, compiles all
+`components.schemas` and inline operation schemas (parameters, request bodies,
+responses) into a single memoised `schema::CompiledSchema`, resolves local and
+external OpenAPI `$ref`s, and provides:
 
 - Lookups: `find_schema(name)`, `find_operation(operation_id)`,
   `find_operation(method, path_template)`, `find_path(path_template)`
@@ -322,9 +339,9 @@ diagnostics with JSON Pointer paths.
 | `oascpp/error.hpp` | error codes, paths, results |
 | `oascpp/result.hpp` | `Result<T>` |
 | `oascpp/binding.hpp` | C++ struct/enum/map/variant/custom decoder (`Bindings`) |
-| `oascpp/openapi/openapi.hpp` | OpenAPI 3.1 umbrella header |
-| `oascpp/openapi/model.hpp` | OpenAPI 3.1 semantic AST (`Info`, `Operation`, `PathItem`, …) |
-| `oascpp/openapi/document.hpp` | `openapi::Document` compiler, lookups, validate & decode |
+| `oascpp/openapi/openapi.hpp` | OpenAPI 3.0 / 3.1 umbrella header |
+| `oascpp/openapi/model.hpp` | OpenAPI 3.0 / 3.1 semantic AST (`Info`, `Operation`, `PathItem`, …) |
+| `oascpp/openapi/document.hpp` | `openapi::Document` compiler (`SpecVersion`), lookups, validate & decode |
 | `oascpp/schema/registry.hpp` | `SchemaRegistry`, `DocumentLoader` |
 | `oascpp/schema/dialect.hpp` | dialect profiles and vocabulary bits |
 | `oascpp/schema/compiled_schema.hpp` | compiled graph, resources, annotations |

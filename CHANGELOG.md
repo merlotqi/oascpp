@@ -3,6 +3,54 @@
 All notable changes to `oascpp` are documented here. The project is pre-alpha, so
 version headings mark development milestones rather than tagged releases.
 
+## [0.6.0] - 2026-12-12
+
+Strict OpenAPI 3.0 compatibility across the schema engine and OpenAPI document
+compiler, direction-aware `required` relaxation for `readOnly`/`writeOnly`
+properties, and structural cleanup across `include/` and `src/`.
+
+### Added
+
+- **Strict `Dialect::openapi30` schema profile (`oascpp/schema/dialect.hpp`)** —
+  implements OpenAPI 3.0's JSON Schema subset within the single dialect-driven
+  interpreter: boolean `exclusiveMinimum` / `exclusiveMaximum`, `nullable: true`,
+  single-string `type` (rejecting `"null"` and type arrays), `$ref` overriding
+  sibling keywords, single-schema `items`, and OpenAPI 3.0 extension keywords
+  (`discriminator`, `xml`, `externalDocs`, `example`), while strictly rejecting
+  JSON Schema 2020-12-only keywords (`prefixItems`, `unevaluatedProperties`,
+  `unevaluatedItems`, `const`, `$defs`, `$dynamicRef`, `$dynamicAnchor`, etc.).
+- **Strict OpenAPI 3.0 document compilation (`oascpp/openapi/document.hpp`)** —
+  `openapi::Document::compile` now accepts both `3.0.x` and `3.1.x` documents,
+  exposing `SpecVersion::openapi_3_0` / `SpecVersion::openapi_3_1` via
+  `Document::spec_version()`. Under OpenAPI 3.0, schemas compile with
+  `Dialect::openapi30`, `paths` is required, and 3.1-only fields
+  (`jsonSchemaDialect`, `webhooks`, `components.pathItems`, `info.summary`,
+  `license.identifier`) are rejected.
+- **Direction-aware `required` relaxation** — when validating with
+  `AccessMode::request`, `required` properties marked `readOnly: true` may be
+  omitted; when validating with `AccessMode::response`, `required` properties
+  marked `writeOnly: true` may be omitted. `AccessMode::none` preserves strict
+  `required` enforcement.
+
+### Changed
+
+- **`include/` and `src/` structural cleanup** — split monolithic headers and
+  implementation files into focused submodules (`include/oascpp/binding/`,
+  `include/oascpp/schema/detail/format_*.hpp`, `src/core/`,
+  `src/detail/{uri,json_pointer_nav}.*`, `src/openapi/detail/`, and
+  `src/schema/detail/compiler_dialect.cpp`) and added external OpenAPI `$ref`
+  document loading in `src/openapi/detail/compiler_references.cpp`.
+- **Package version** — bumped to 0.6.0 in `CMakeLists.txt`,
+  `include/oascpp/version.hpp`, and `README.md`.
+
+### Tests
+
+- Added `OascppSchemaOpenApi30` (`tests/test_schema_openapi30.cpp`) covering
+  strict `Dialect::openapi30` keyword rules and direction-aware `required`
+  relaxation, and expanded `OascppOpenApi` (`tests/test_openapi_document.cpp`)
+  with OpenAPI 3.0 compilation, `SpecVersion` detection, 3.1-field rejection,
+  and end-to-end request/response validation & decoding.
+
 ## [0.5.0] - 2026-12-11
 
 Focused OpenAPI 3.1 end-to-end pipeline: **JSON / YAML → OpenAPI 3.1 Semantic
