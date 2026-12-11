@@ -1,4 +1,6 @@
 #include <oascpp/schema/compiler.hpp>
+
+#include <algorithm>
 #include <utility>
 
 #include "uri.hpp"
@@ -61,12 +63,14 @@ void SchemaCompiler::resolve_resource_dialect(ResourceId id, ValueView resource_
     }
   }
 
+  bool inherit_extensions = false;
   if (dialect == Dialect::auto_detect && !custom_meta) {
     if (enclosing_resource != no_resource && enclosing_resource < schema_.resources_.size()) {
       // A resource without its own $schema speaks the dialect of the resource
       // that lexically contains it.
       dialect = schema_.resources_[enclosing_resource].dialect;
       vocabularies = schema_.resources_[enclosing_resource].vocabularies;
+      inherit_extensions = true;
     } else if (options_.default_dialect != Dialect::auto_detect) {
       dialect = options_.default_dialect;
     } else {
@@ -79,7 +83,7 @@ void SchemaCompiler::resolve_resource_dialect(ResourceId id, ValueView resource_
     // keywords are active.
     dialect = Dialect::draft2020_12;
     vocabularies = default_vocabularies(dialect);
-    if (!read_meta_schema_vocabularies(declared.as_string(), vocabularies)) {
+    if (!read_meta_schema_vocabularies(id, declared.as_string(), vocabularies)) {
       return;
     }
   }
@@ -99,9 +103,35 @@ void SchemaCompiler::resolve_resource_dialect(ResourceId id, ValueView resource_
   schema_.resources_[id].dialect = dialect;
   schema_.resources_[id].vocabularies = vocabularies;
   schema_.resource_profiles_[id] = profile;
+
+  // Extension activations follow the resource's dialect and $vocabulary. A
+  // resource without its own $schema inherits them from its enclosing resource.
+  if (resource_ext_vocabs_.size() <= id) {
+    resource_ext_vocabs_.resize(id + 1);
+  }
+  if (inherit_extensions && enclosing_resource < resource_ext_vocabs_.size()) {
+    resource_ext_vocabs_[id] = resource_ext_vocabs_[enclosing_resource];
+  }
+  if (dialect == Dialect::openapi31) {
+    activate_extension_vocabulary(id, 0);
+  }
 }
 
-bool SchemaCompiler::read_meta_schema_vocabularies(std::string_view uri, std::uint16_t& out_vocabularies) {
+void SchemaCompiler::activate_extension_vocabulary(ResourceId id, std::size_t index) {
+  if (index >= all_extension_vocabularies_.size()) {
+    return;
+  }
+  if (resource_ext_vocabs_.size() <= id) {
+    resource_ext_vocabs_.resize(id + 1);
+  }
+  std::vector<std::size_t>& active = resource_ext_vocabs_[id];
+  if (std::find(active.begin(), active.end(), index) == active.end()) {
+    active.push_back(index);
+  }
+}
+
+bool SchemaCompiler::read_meta_schema_vocabularies(ResourceId id, std::string_view uri,
+                                                     std::uint16_t& out_vocabularies) {
   const std::string canonical = detail::canonical_uri(uri);
   std::shared_ptr<const ParsedDocument> meta;
   if (options_.registry != nullptr) {
@@ -129,7 +159,17 @@ bool SchemaCompiler::read_meta_schema_vocabularies(std::string_view uri, std::ui
     const std::uint16_t bit = vocabulary_bit(member.key());
     const bool required = member.is_boolean() && member.as_boolean();
     if (bit == vocab_none) {
-      if (required) {
+      // It may be a registered annotation-only extension vocabulary. A required
+      // one that is registered is accepted; an unregistered required one fails.
+      bool registered = false;
+      for (std::size_t index = 0; index < all_extension_vocabularies_.size(); ++index) {
+        if (all_extension_vocabularies_[index].uri == member.key()) {
+          activate_extension_vocabulary(id, index);
+          registered = true;
+          break;
+        }
+      }
+      if (!registered && required) {
         fail(ErrorCode::unsupported_dialect, "unknown required vocabulary: " + std::string(member.key()));
         return false;
       }

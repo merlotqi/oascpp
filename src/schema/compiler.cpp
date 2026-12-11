@@ -31,6 +31,13 @@ SchemaCompiler::SchemaCompiler(const ParsedDocument& document, const CompileOpti
     fail(ErrorCode::unsupported_dialect, "this dialect is not supported yet");
   }
   schema_.vocabularies_ = default_vocabularies(options_.dialect);
+
+  // Index 0 is the built-in OAS 3.1 base vocabulary; every openapi31 resource
+  // activates it without any $vocabulary declaration.
+  all_extension_vocabularies_.push_back(ExtensionVocabulary{
+      "https://spec.openapis.org/oas/3.1/vocab/base", {"discriminator", "xml", "externalDocs", "example"}});
+  all_extension_vocabularies_.insert(all_extension_vocabularies_.end(), options_.extension_vocabularies.begin(),
+                                     options_.extension_vocabularies.end());
 }
 
 void SchemaCompiler::build_source_locations(std::uint32_t doc_index, ValueView root) {

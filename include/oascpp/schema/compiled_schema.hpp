@@ -336,6 +336,21 @@ class CompiledSchema {
     return value_view(values_[static_cast<std::size_t>(run.off) + index]);
   }
 
+  // Captured annotation value of one keyword on one node ("" if absent).
+  [[nodiscard]] ValueView keyword_value(SchemaId id, std::string_view keyword) const noexcept {
+    if (!contains(id)) {
+      return ValueView();
+    }
+    const SchemaNode& node = nodes_[id];
+    for (std::uint32_t index = 0; index < node.annotations.count; ++index) {
+      const AnnotationEntry& entry = annotation_at(node.annotations, index);
+      if (text(entry.key_off, entry.key_len) == keyword) {
+        return value_view(entry.value);
+      }
+    }
+    return ValueView();
+  }
+
   [[nodiscard]] ValueView const_value(const SchemaNode& node) const noexcept { return value_view(node.const_value); }
 
  private:

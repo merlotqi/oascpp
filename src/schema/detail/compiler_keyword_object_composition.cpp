@@ -247,6 +247,16 @@ void SchemaCompiler::read_metadata(SchemaNode& node, ValueView view) {
       capture(keyword);
     }
   }
+  if (active_resource_ < resource_ext_vocabs_.size()) {
+    for (const std::size_t index : resource_ext_vocabs_[active_resource_]) {
+      if (index >= all_extension_vocabularies_.size()) {
+        continue;
+      }
+      for (const std::string& keyword : all_extension_vocabularies_[index].keywords) {
+        capture(keyword.c_str());
+      }
+    }
+  }
 
   if (entries.empty()) {
     return;

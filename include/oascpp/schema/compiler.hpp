@@ -29,6 +29,15 @@
 
 namespace oascpp::schema {
 
+// A vocabulary whose keywords are captured verbatim as annotations and never
+// change validation outcome. Activation follows D7: the OAS 3.1 base vocabulary
+// is built in (index 0) and every openapi31 resource activates it; other
+// vocabularies activate when the resource's meta-schema lists their URI.
+struct ExtensionVocabulary {
+  std::string uri;
+  std::vector<std::string> keywords;
+};
+
 struct CompileOptions {
   Dialect dialect = Dialect::draft2020_12;
   // Dialect for resources that declare no $schema. This is the hook for the
@@ -45,6 +54,8 @@ struct CompileOptions {
   DocumentLoader document_loader;
   // Base URI assumed for the root document when it has no absolute `$id`.
   std::string base_uri;
+  // Registered extension vocabularies, after the built-in OAS 3.1 base one.
+  std::vector<ExtensionVocabulary> extension_vocabularies;
 };
 
 class SchemaCompiler {
@@ -96,8 +107,13 @@ class SchemaCompiler {
                                 std::string_view uri);
 
   // Reads `$vocabulary` from the meta-schema at `uri` into out_vocabularies,
-  // rejecting unknown vocabularies that are declared as required.
-  [[nodiscard]] bool read_meta_schema_vocabularies(std::string_view uri, std::uint16_t& out_vocabularies);
+  // activating registered extension vocabularies on resource `id` and rejecting
+  // unknown vocabularies that are declared as required.
+  [[nodiscard]] bool read_meta_schema_vocabularies(ResourceId id, std::string_view uri,
+                                                   std::uint16_t& out_vocabularies);
+
+  // Marks extension vocabulary `index` active for resource `id` (idempotent).
+  void activate_extension_vocabulary(ResourceId id, std::size_t index);
 
   // Dialect profile of the resource currently being compiled.
   [[nodiscard]] const DialectProfile& active_profile() const noexcept {
@@ -229,6 +245,10 @@ class SchemaCompiler {
   std::vector<PendingRef> pending_refs_;
   std::vector<std::string> document_uris_;
   std::unordered_map<std::string, std::uint32_t> document_by_uri_;
+  // Built-in OAS 3.1 base vocabulary first, then CompileOptions entries.
+  std::vector<ExtensionVocabulary> all_extension_vocabularies_;
+  // Active extension vocabulary indices, per ResourceId.
+  std::vector<std::vector<std::size_t>> resource_ext_vocabs_;
 
   // Node currently being filled, so a deferred $ref knows where to write its
   // resolved SchemaId later.
