@@ -6,6 +6,27 @@
 namespace oascpp::schema {
 namespace detail {
 
+bool ValidationRun::property_has_access_flag(const SchemaNode& node, std::string_view prop_name,
+                                             std::string_view access_keyword) const noexcept {
+  if (!has_keyword(node.present, Keyword::properties)) {
+    return false;
+  }
+  SchemaId id = find_property(node.properties, prop_name);
+  constexpr std::size_t kMaxRefHops = 32;
+  for (std::size_t hop = 0; hop < kMaxRefHops && schema_.contains(id); ++hop) {
+    const ValueView flag = schema_.keyword_value(id, access_keyword);
+    if (flag.valid() && flag.is_boolean() && flag.as_boolean()) {
+      return true;
+    }
+    const SchemaNode& prop_node = schema_.node(id);
+    if (prop_node.ref == no_schema) {
+      break;
+    }
+    id = prop_node.ref;
+  }
+  return false;
+}
+
 bool ValidationRun::check_object(const SchemaNode& node, ValueView instance, ErrorPath* path) {
   if (!instance.is_object()) {
     return true;
@@ -26,6 +47,12 @@ bool ValidationRun::check_object(const SchemaNode& node, ValueView instance, Err
     for (std::uint32_t index = 0; index < node.required.count; ++index) {
       const std::string_view name = schema_.name(schema_.name_at(node.required, index));
       if (!instance.contains(name)) {
+        if (options_.access_mode == AccessMode::request && property_has_access_flag(node, name, "readOnly")) {
+          continue;
+        }
+        if (options_.access_mode == AccessMode::response && property_has_access_flag(node, name, "writeOnly")) {
+          continue;
+        }
         if (path != nullptr) {
           path->push_key(name);
         }

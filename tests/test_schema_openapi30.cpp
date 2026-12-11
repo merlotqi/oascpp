@@ -173,4 +173,60 @@ TEST(OascppSchemaOpenApi30, captures_builtin_oas_extension_keywords) {
   EXPECT_FALSE(graph.keyword_value(graph.root(), "nonexistent").valid());
 }
 
+TEST(OascppSchemaOpenApi30, required_relaxes_read_only_on_request_and_write_only_on_response) {
+  const Json schema_json = Json::object({
+      {"definitions", Json::object({
+                          {"ReadOnlyId", Json::object({
+                                             {"type", "string"},
+                                             {"readOnly", true},
+                                         })},
+                      })},
+      {"type", "object"},
+      {"properties", Json::object({
+                         {"id", Json::object({{"$ref", "#/definitions/ReadOnlyId"}})},
+                         {"name", Json::object({{"type", "string"}})},
+                         {"secret", Json::object({
+                                        {"type", "string"},
+                                        {"writeOnly", true},
+                                    })},
+                     })},
+      {"required", Json::array({"id", "name", "secret"})},
+  });
+
+  for (const js::Dialect dialect : {js::Dialect::openapi30, js::Dialect::openapi31}) {
+    js::CompileOptions compile_opts;
+    compile_opts.dialect = dialect;
+    const auto compiled = js::Schema::compile(make_document(schema_json), compile_opts);
+    ASSERT_TRUE(compiled.has_value()) << compiled.error().message;
+    const js::Schema& schema = compiled.value();
+
+    // Request mode: readOnly `id` is relaxed from `required`, `name` stays required, sending `id` fails.
+    js::ValidationOptions req_opts;
+    req_opts.access_mode = js::AccessMode::request;
+    EXPECT_TRUE(schema.validate(make_document(Json::object({{"name", "alice"}, {"secret", "s3cr3t"}})).root(), req_opts).ok());
+    EXPECT_EQ(schema.validate(make_document(Json::object({{"secret", "s3cr3t"}})).root(), req_opts).first_error_code(),
+              ErrorCode::object_required);
+    EXPECT_EQ(schema.validate(make_document(Json::object({{"id", "1"}, {"name", "alice"}, {"secret", "s3cr3t"}})).root(), req_opts)
+                  .first_error_code(),
+              ErrorCode::object_read_only_property);
+
+    // Response mode: writeOnly `secret` is relaxed from `required`, `name` stays required, sending `secret` fails.
+    js::ValidationOptions resp_opts;
+    resp_opts.access_mode = js::AccessMode::response;
+    EXPECT_TRUE(schema.validate(make_document(Json::object({{"id", "1"}, {"name", "alice"}})).root(), resp_opts).ok());
+    EXPECT_EQ(schema.validate(make_document(Json::object({{"id", "1"}})).root(), resp_opts).first_error_code(),
+              ErrorCode::object_required);
+    EXPECT_EQ(schema.validate(make_document(Json::object({{"id", "1"}, {"name", "alice"}, {"secret", "s3cr3t"}})).root(), resp_opts)
+                  .first_error_code(),
+              ErrorCode::object_write_only_property);
+
+    // None mode: no relaxation, omitting `id` fails `object_required`.
+    js::ValidationOptions none_opts;
+    none_opts.access_mode = js::AccessMode::none;
+    EXPECT_EQ(schema.validate(make_document(Json::object({{"name", "alice"}, {"secret", "s3cr3t"}})).root(), none_opts)
+                  .first_error_code(),
+              ErrorCode::object_required);
+  }
+}
+
 }  // namespace
