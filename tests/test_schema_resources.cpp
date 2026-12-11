@@ -101,4 +101,67 @@ TEST(OascppSchemaResources, unsupported_dialect_in_subresource_reports_uri) {
   EXPECT_NE(compiled.error().message.find("https://example.com/legacy.json"), std::string::npos);
 }
 
+TEST(OascppSchemaResources, discovers_id_and_anchor_inside_non_schema_document_regardless_of_entry_order) {
+  // OpenAPI-shaped root: root is NOT a schema; components/schemas/* are.
+  const auto doc = make_document(Json::object({
+      {"openapi", "3.1.0"},
+      {"info", Json::object({{"title", "Pets"}, {"version", "1.0"}})},
+      {"components", Json::object({
+          {"schemas", Json::object({
+              {"Pet", Json::object({
+                  {"type", "object"},
+                  {"properties", Json::object({
+                      {"tag", Json::object({{"$ref", "https://example.com/tag.json#tagAnchor"}})},
+                  })},
+                  {"required", Json::array({"tag"})},
+              })},
+              {"Tag", Json::object({
+                  {"$id", "https://example.com/tag.json"},
+                  {"$defs", Json::object({
+                      {"inner", Json::object({
+                          {"$anchor", "tagAnchor"},
+                          {"type", "string"},
+                          {"minLength", 3},
+                      })},
+                  })},
+              })},
+          })},
+      })},
+  }));
+
+  // Deliberately register Pet BEFORE Tag so Pet's $ref must be resolved at finish().
+  js::SchemaCompileSession session(doc);
+  const auto pet_id = session.add_entry_by_reference("#/components/schemas/Pet", "");
+  ASSERT_TRUE(pet_id.has_value()) << pet_id.error().message;
+  const auto tag_id = session.add_entry_by_reference("#/components/schemas/Tag", "");
+  ASSERT_TRUE(tag_id.has_value()) << tag_id.error().message;
+  static_cast<void>(tag_id);
+
+  const auto compiled = std::move(session).finish();
+  ASSERT_TRUE(compiled.has_value()) << compiled.error().message;
+
+  const js::Validator validator(compiled.value());
+  EXPECT_TRUE(validator.validate(pet_id.value(), make_document(Json::object({{"tag", "dog"}})).root()).ok());
+  EXPECT_FALSE(validator.validate(pet_id.value(), make_document(Json::object({{"tag", "no"}})).root()).ok());
+}
+
+TEST(OascppSchemaResources, unresolved_anchor_error_explains_compiled_subtree_scope) {
+  const auto doc = make_document(Json::object({
+      {"openapi", "3.1.0"},
+      {"components", Json::object({
+          {"schemas", Json::object({
+              {"A", Json::object({{"$ref", "#missingAnchor"}})},
+          })},
+      })},
+  }));
+  js::SchemaCompileSession session(doc);
+  const auto a = session.add_entry_by_reference("#/components/schemas/A", "");
+  static_cast<void>(a);
+  // Either fails during add_entry or at finish(); finish() must report unresolved_reference.
+  const auto finished = std::move(session).finish();
+  EXPECT_FALSE(finished.has_value());
+  EXPECT_EQ(finished.error().code, ErrorCode::unresolved_reference);
+  EXPECT_NE(finished.error().message.find("compiled schema subtrees"), std::string::npos);
+}
+
 }  // namespace

@@ -173,28 +173,68 @@ ResourceId SchemaCompiler::resource_for(std::uint32_t doc_index, std::uint32_t n
   return 0;
 }
 
-void SchemaCompiler::discover_resources(std::uint32_t doc_index, ValueView root, std::string_view base_uri) {
-  if (!root.valid() || failed_) {
+bool SchemaCompiler::resource_assigned(std::uint32_t doc_index, std::uint32_t node_index) const {
+  return doc_index < resource_of_node_.size() && node_index < resource_of_node_[doc_index].size() &&
+         resource_of_node_[doc_index][node_index] != no_resource;
+}
+
+void SchemaCompiler::register_document(std::uint32_t doc_index, std::string_view uri) {
+  const std::string canonical = detail::canonical_uri(uri);
+  if (document_uris_.size() <= doc_index) {
+    document_uris_.resize(doc_index + 1);
+  }
+  document_uris_[doc_index] = canonical;
+  if (!canonical.empty()) {
+    document_by_uri_.emplace(canonical, doc_index);
+  }
+}
+
+void SchemaCompiler::discover_resources(std::uint32_t doc_index, ValueView subtree_root, std::string_view base_uri,
+                                        ResourceId enclosing_resource) {
+  if (!subtree_root.valid() || failed_) {
     return;
   }
   if (resource_of_node_.size() <= doc_index) {
     resource_of_node_.resize(doc_index + 1);
     document_root_resource_.resize(doc_index + 1, no_resource);
   }
-  resource_of_node_[doc_index].assign(schema_.document_at(doc_index).node_count(), no_resource);
+  // Grow only: a document may be discovered one subtree at a time.
+  const std::size_t node_count = schema_.document_at(doc_index).node_count();
+  if (resource_of_node_[doc_index].size() < node_count) {
+    resource_of_node_[doc_index].resize(node_count, no_resource);
+  }
+  if (resource_assigned(doc_index, subtree_root.index())) {
+    return;
+  }
 
-  std::string root_uri(base_uri);
-  if (root.is_object()) {
-    const ValueView id = root.find("$id");
+  // A subtree root with its own $id opens a new resource; otherwise it belongs
+  // to whatever resource already encloses it.
+  ResourceId root_resource = enclosing_resource;
+  if (subtree_root.is_object()) {
+    const ValueView id = subtree_root.find("$id");
     if (id.valid() && id.is_string() && !id.as_string().empty()) {
-      root_uri = detail::canonical_uri(detail::resolve_uri(base_uri, id.as_string()));
+      const std::string uri = detail::canonical_uri(detail::resolve_uri(base_uri, id.as_string()));
+      if (!uri.empty() && uri != base_uri) {
+        root_resource = add_resource(doc_index, subtree_root.index(), uri);
+        resolve_resource_dialect(root_resource, subtree_root, enclosing_resource, uri);
+        if (failed_) {
+          return;
+        }
+      }
     }
   }
-  const ResourceId root_resource = add_resource(doc_index, root.index(), root_uri);
-  document_root_resource_[doc_index] = root_resource;
-  resolve_resource_dialect(root_resource, root, no_resource, root_uri);
-  if (failed_) {
-    return;
+  if (root_resource == no_resource) {
+    // A document root always gets a resource of its own, so dialect and anchor
+    // lookups have something to hang from even when the root is not a schema.
+    const std::string uri = detail::canonical_uri(base_uri);
+    root_resource = add_resource(doc_index, subtree_root.index(), uri);
+    resolve_resource_dialect(root_resource, subtree_root, enclosing_resource, uri);
+    if (failed_) {
+      return;
+    }
+  }
+  if (document_root_resource_[doc_index] == no_resource) {
+    document_root_resource_[doc_index] = root_resource;
   }
 
   struct Pending {
@@ -203,7 +243,7 @@ void SchemaCompiler::discover_resources(std::uint32_t doc_index, ValueView root,
   };
 
   std::vector<Pending> pending;
-  pending.push_back({root, root_resource});
+  pending.push_back({subtree_root, root_resource});
   while (!pending.empty()) {
     const Pending current = pending.back();
     pending.pop_back();
@@ -211,11 +251,15 @@ void SchemaCompiler::discover_resources(std::uint32_t doc_index, ValueView root,
     if (!view.valid() || (!view.is_object() && !view.is_boolean())) {
       continue;
     }
+    if (view != subtree_root && resource_assigned(doc_index, view.index())) {
+      // Another discovery pass already claimed this subtree.
+      continue;
+    }
 
     ResourceId resource = current.resource;
     if (view.is_object()) {
-      // The root's $id was already folded into root_uri above.
-      if (!(view == root)) {
+      // The subtree root's $id was already folded into root_resource above.
+      if (!(view == subtree_root)) {
         const ValueView id = view.find("$id");
         if (id.valid() && id.is_string() && !id.as_string().empty()) {
           std::string uri = detail::canonical_uri(detail::resolve_uri(resource_base(resource), id.as_string()));
@@ -241,9 +285,7 @@ void SchemaCompiler::discover_resources(std::uint32_t doc_index, ValueView root,
       }
     }
 
-    if (resource_of_node_[doc_index][view.index()] == no_resource) {
-      resource_of_node_[doc_index][view.index()] = resource;
-    }
+    resource_of_node_[doc_index][view.index()] = resource;
 
     if (!view.is_object()) {
       continue;
@@ -304,6 +346,11 @@ ResourceId SchemaCompiler::load_document(const std::string& canonical_uri) {
   if (known != resource_by_uri_.end()) {
     return known->second;
   }
+  const auto known_document = document_by_uri_.find(canonical_uri);
+  if (known_document != document_by_uri_.end()) {
+    const std::uint32_t index = known_document->second;
+    return index < document_root_resource_.size() ? document_root_resource_[index] : no_resource;
+  }
 
   std::shared_ptr<const ParsedDocument> document;
   if (options_.registry != nullptr) {
@@ -330,7 +377,8 @@ ResourceId SchemaCompiler::load_document(const std::string& canonical_uri) {
   schema_.owned_external_documents_.push_back(std::move(document));
 
   build_source_locations(doc_index, root);
-  discover_resources(doc_index, root, canonical_uri);
+  register_document(doc_index, canonical_uri);
+  discover_resources(doc_index, root, canonical_uri, no_resource);
   if (failed_) {
     return no_resource;
   }

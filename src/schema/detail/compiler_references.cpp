@@ -3,8 +3,17 @@
 #include "uri.hpp"
 
 namespace oascpp::schema {
+namespace {
 
-[[nodiscard]] SchemaId SchemaCompiler::resolve_reference(std::string_view ref, ResourceId current_resource) {
+// Appended to unresolved-reference errors raised at finish(), once every
+// compiled subtree has had its chance to contribute resources and anchors.
+constexpr const char* kDeferredScopeHint =
+    "; anchors and $id resources are only searched in compiled schema subtrees";
+
+}  // namespace
+
+[[nodiscard]] SchemaId SchemaCompiler::resolve_reference(std::string_view ref, ResourceId current_resource,
+                                                         bool dynamic) {
   if (ref.empty()) {
     fail(ErrorCode::unresolved_reference, "empty $ref");
     return no_schema;
@@ -18,13 +27,33 @@ namespace oascpp::schema {
   // An empty base means the reference stays inside the current resource.
   ResourceId target_resource = current_resource;
   if (!target_base.empty()) {
+    bool found = false;
     const auto known = resource_by_uri_.find(target_base);
     if (known != resource_by_uri_.end()) {
       target_resource = known->second;
+      found = true;
     } else {
+      const auto known_document = document_by_uri_.find(target_base);
+      if (known_document != document_by_uri_.end()) {
+        const std::uint32_t index = known_document->second;
+        if (index < document_root_resource_.size() && document_root_resource_[index] != no_resource) {
+          target_resource = document_root_resource_[index];
+          found = true;
+        }
+      }
+    }
+    if (!found) {
       target_resource = load_document(target_base);
       if (target_resource == no_resource) {
-        fail(ErrorCode::unresolved_reference, "cannot resolve external reference: " + std::string(ref));
+        if (failed_) {
+          return no_schema;
+        }
+        if (defer_unresolved_refs_ && filling_node_ != no_schema) {
+          pending_refs_.push_back({filling_node_, current_resource, std::string(ref), dynamic});
+          return no_schema;
+        }
+        fail(ErrorCode::unresolved_reference,
+             "cannot resolve external reference: " + std::string(ref) + kDeferredScopeHint);
         return no_schema;
       }
     }
@@ -64,7 +93,11 @@ namespace oascpp::schema {
 
   DocumentRef anchor_target;
   if (!find_anchor(target_resource, detail::percent_decode(fragment), anchor_target)) {
-    fail(ErrorCode::unresolved_reference, "unknown anchor: " + std::string(ref));
+    if (defer_unresolved_refs_ && filling_node_ != no_schema) {
+      pending_refs_.push_back({filling_node_, current_resource, std::string(ref), dynamic});
+      return no_schema;
+    }
+    fail(ErrorCode::unresolved_reference, "unknown anchor: " + std::string(ref) + kDeferredScopeHint);
     return no_schema;
   }
   return compile_schema_in(anchor_target.doc_index, schema_.value_view(anchor_target));
@@ -131,7 +164,7 @@ namespace oascpp::schema {
     }
   }
 
-  return resolve_reference(ref, current_resource);
+  return resolve_reference(ref, current_resource, true);
 }
 
 [[nodiscard]] ValueView SchemaCompiler::descend(ValueView container, const std::string& token) {

@@ -108,9 +108,19 @@ class SchemaCompiler {
     return (schema_.resource_vocabularies(active_resource_) & bit) != 0;
   }
 
-  // Walks the schema-valued keywords of one document, assigning every schema
-  // object to a resource and recording `$id` / `$anchor` / `$dynamicAnchor`.
-  void discover_resources(std::uint32_t doc_index, ValueView root, std::string_view base_uri);
+  // Walks the schema-valued keywords beneath one subtree, assigning every
+  // schema object to a resource and recording `$id` / `$anchor` /
+  // `$dynamicAnchor`. Idempotent: a subtree that already belongs to a resource
+  // is not walked again. `enclosing_resource` is the resource that lexically
+  // contains the subtree, or no_resource for a document root.
+  void discover_resources(std::uint32_t doc_index, ValueView subtree_root, std::string_view base_uri,
+                          ResourceId enclosing_resource);
+
+  [[nodiscard]] bool resource_assigned(std::uint32_t doc_index, std::uint32_t node_index) const;
+
+  // Records a document URI so that pointer fragments can start from its root
+  // even when the root is not itself a schema resource.
+  void register_document(std::uint32_t doc_index, std::string_view uri);
 
   [[nodiscard]] ResourceId add_resource(std::uint32_t doc_index, std::uint32_t root_node_index, std::string uri);
 
@@ -130,9 +140,15 @@ class SchemaCompiler {
   // consult resource anchor tables at runtime.
   void finalize_resources();
 
+  // Re-resolves references that were deferred because their target had not been
+  // compiled yet. Drained once at finish(), before finalize_resources().
+  void resolve_pending_references();
+
   // --- reference resolution ----------------------------------------------
 
-  [[nodiscard]] SchemaId resolve_reference(std::string_view ref, ResourceId current_resource);
+  // `dynamic` marks a deferred reference coming from a $dynamicRef, so the
+  // pending pass can rebuild the dynamic dispatch flags as well.
+  [[nodiscard]] SchemaId resolve_reference(std::string_view ref, ResourceId current_resource, bool dynamic = false);
 
   // Resolves a reference against a document base URI rather than a resource.
   [[nodiscard]] SchemaId resolve_reference_from_base(std::string_view ref, std::string_view base_uri);
@@ -182,6 +198,16 @@ class SchemaCompiler {
     DocumentRef target;
   };
 
+  // A reference that could not be resolved while entries were still being
+  // registered. Resolution is retried at finish(), when every compiled subtree
+  // has contributed its `$id` resources and anchors.
+  struct PendingRef {
+    SchemaId owner_node = no_schema;
+    ResourceId from_resource = 0;
+    std::string ref;
+    bool is_dynamic = false;
+  };
+
   const ParsedDocument* root_document_ = nullptr;
   CompileOptions options_;
   CompiledSchema schema_;
@@ -200,6 +226,15 @@ class SchemaCompiler {
   std::unordered_map<std::string, ResourceId> resource_by_uri_;
   std::vector<PendingAnchor> pending_anchors_;
   std::vector<PendingAnchor> pending_dynamic_anchors_;
+  std::vector<PendingRef> pending_refs_;
+  std::vector<std::string> document_uris_;
+  std::unordered_map<std::string, std::uint32_t> document_by_uri_;
+
+  // Node currently being filled, so a deferred $ref knows where to write its
+  // resolved SchemaId later.
+  SchemaId filling_node_ = no_schema;
+  // True until finish() drains pending_refs_.
+  bool defer_unresolved_refs_ = true;
 
   bool failed_ = false;
   ErrorCode error_code_ = ErrorCode::none;

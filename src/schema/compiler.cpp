@@ -129,6 +129,18 @@ SchemaId SchemaCompiler::compile_schema(ValueView view) {
     return no_schema;
   }
 
+  if (!resource_assigned(active_doc_, source)) {
+    // An entry point may live outside every subtree discovered so far. Walking
+    // it lazily lets its own `$id` resources and anchors join the graph, which is
+    // what makes registration order irrelevant.
+    const ResourceId enclosing = resource_for(active_doc_, source);
+    const std::string base = enclosing != no_resource ? std::string(resource_base(enclosing)) : std::string();
+    discover_resources(active_doc_, view, base, enclosing);
+    if (failed_) {
+      return no_schema;
+    }
+  }
+
   // Allocate before descending so recursive references can find this node.
   const SchemaId id = static_cast<SchemaId>(schema_.nodes_.size());
   schema_.nodes_.push_back(SchemaNode{});
@@ -142,10 +154,13 @@ SchemaId SchemaCompiler::compile_schema(ValueView view) {
     append_text(node.schema_path_off, node.schema_path_len, path);
   }
   const ResourceId saved_resource = active_resource_;
+  const SchemaId saved_filling = filling_node_;
   active_resource_ = node.resource_id;
+  filling_node_ = id;
   ++depth_;
   fill_node(node, view);
   --depth_;
+  filling_node_ = saved_filling;
   active_resource_ = saved_resource;
   if (failed_) {
     return no_schema;
@@ -191,7 +206,8 @@ void SchemaCompileSession::start(ValueView root) {
     return;
   }
   compiler_.build_source_locations(0, root);
-  compiler_.discover_resources(0, root, compiler_.options_.base_uri);
+  compiler_.register_document(0, compiler_.options_.base_uri);
+  compiler_.discover_resources(0, root, compiler_.options_.base_uri, no_resource);
 }
 
 void SchemaCompileSession::ensure_started() {
@@ -244,7 +260,8 @@ Result<std::uint32_t> SchemaCompileSession::add_document(std::string_view uri,
   compiler_.schema_.documents_.push_back(document.get());
   compiler_.schema_.owned_external_documents_.push_back(std::move(document));
   compiler_.build_source_locations(doc_index, root);
-  compiler_.discover_resources(doc_index, root, canonical);
+  compiler_.register_document(doc_index, canonical);
+  compiler_.discover_resources(doc_index, root, canonical, no_resource);
   if (compiler_.failed_) {
     return Error{compiler_.error_code_, compiler_.error_message_};
   }
@@ -311,6 +328,12 @@ Result<CompiledSchema> SchemaCompileSession::finish() && {
   if (compiler_.schema_.entries_.empty()) {
     return Error{ErrorCode::schema_invalid, "compile session has no entries"};
   }
+  // Every entry has now been compiled, so subtrees that were only reachable
+  // through a later entry have contributed their $id resources and anchors.
+  compiler_.resolve_pending_references();
+  if (compiler_.failed_) {
+    return Error{compiler_.error_code_, std::move(compiler_.error_message_)};
+  }
   compiler_.finalize_resources();
   if (compiler_.failed_) {
     return Error{compiler_.error_code_, std::move(compiler_.error_message_)};
@@ -324,6 +347,38 @@ Result<CompiledSchema> SchemaCompileSession::finish() && {
   // Sentinel so text() can always form a valid view from data() + offset.
   compiler_.schema_.text_.push_back('\0');
   return std::move(compiler_.schema_);
+}
+
+void SchemaCompiler::resolve_pending_references() {
+  defer_unresolved_refs_ = false;
+  // Index loop: resolving a target can compile new nodes, which can queue more
+  // deferred references.
+  for (std::size_t index = 0; index < pending_refs_.size(); ++index) {
+    const PendingRef pending = pending_refs_[index];
+    if (pending.owner_node >= schema_.nodes_.size()) {
+      continue;
+    }
+    if (pending.is_dynamic) {
+      std::string anchor;
+      bool dispatch = false;
+      const SchemaId target = resolve_dynamic_reference(pending.ref, pending.from_resource, anchor, dispatch);
+      if (failed_) {
+        return;
+      }
+      SchemaNode& node = schema_.nodes_[pending.owner_node];
+      node.dynamic_ref = target;
+      if (dispatch) {
+        node.flags |= schema_flag_dynamic_dispatch;
+        append_text(node.dynamic_anchor_off, node.dynamic_anchor_len, anchor);
+      }
+    } else {
+      const SchemaId target = resolve_reference(pending.ref, pending.from_resource);
+      if (failed_) {
+        return;
+      }
+      schema_.nodes_[pending.owner_node].ref = target;
+    }
+  }
 }
 
 Result<CompiledSchema> compile_schema(const ParsedDocument& document, ValueView root, const CompileOptions& options) {
