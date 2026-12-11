@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <limits>
 #include <oascpp/binding/types.hpp>
+#include <oascpp/detail/small_vector.hpp>
 #include <oascpp/error.hpp>
 #include <oascpp/schema/compiled_schema.hpp>
 #include <oascpp/value.hpp>
@@ -22,7 +23,7 @@ struct DecodeLocationToken {
 };
 
 struct DecodeContext {
-  std::vector<DecodeLocationToken> tokens;
+  oascpp::detail::SmallVector<DecodeLocationToken, 32> tokens;
   ValidationResult errors;
   const schema::CompiledSchema* schema = nullptr;
   schema::SchemaId current_schema = schema::no_schema;

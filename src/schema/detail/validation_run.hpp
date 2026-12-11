@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <oascpp/detail/small_vector.hpp>
 #include <oascpp/schema/output.hpp>
 #include <oascpp/schema/validator.hpp>
 #include <string>
@@ -83,12 +84,12 @@ class ValidationRun {
   [[nodiscard]] static ErrorPath make_schema_path(std::string_view pointer);
 
   const CompiledSchema& schema_;
-  ValidationOptions options_;
+  const ValidationOptions& options_;
   ValidationResult result_;
-  std::vector<std::pair<SchemaId, std::uint32_t>> active_;
-  std::vector<SchemaId> schema_stack_;
-  std::vector<ResourceId> dynamic_scope_;
-  std::vector<LocationToken> instance_tokens_;
+  oascpp::detail::SmallVector<std::pair<SchemaId, std::uint32_t>, 32> active_;
+  oascpp::detail::SmallVector<SchemaId, 32> schema_stack_;
+  oascpp::detail::SmallVector<ResourceId, 32> dynamic_scope_;
+  oascpp::detail::SmallVector<LocationToken, 32> instance_tokens_;
   std::vector<Annotation> annotations_;
   std::vector<std::unique_ptr<ParsedDocument>> scratch_;
   std::size_t depth_ = 0;

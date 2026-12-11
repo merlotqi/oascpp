@@ -59,15 +59,15 @@ class Validator {
 };
 
 [[nodiscard]] ValidationResult validate(const CompiledSchema& schema, ValueView instance,
-                                        ValidationOptions options = ValidationOptions());
+                                        const ValidationOptions& options = ValidationOptions());
 
 [[nodiscard]] ValidationResult validate(const CompiledSchema& schema, SchemaId entry, ValueView instance,
-                                        ValidationOptions options = ValidationOptions());
+                                        const ValidationOptions& options = ValidationOptions());
 
 [[nodiscard]] EvaluationResult evaluate(const CompiledSchema& schema, ValueView instance,
-                                        ValidationOptions options = ValidationOptions());
+                                        const ValidationOptions& options = ValidationOptions());
 
 [[nodiscard]] EvaluationResult evaluate(const CompiledSchema& schema, SchemaId entry, ValueView instance,
-                                        ValidationOptions options = ValidationOptions());
+                                        const ValidationOptions& options = ValidationOptions());
 
 }  // namespace oascpp::schema

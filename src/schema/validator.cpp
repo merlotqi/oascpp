@@ -283,24 +283,26 @@ EvaluationResult Validator::evaluate(SchemaId entry, ValueView instance) const {
   return run.execute_evaluate(entry, instance);
 }
 
-ValidationResult validate(const CompiledSchema& schema, ValueView instance, ValidationOptions options) {
-  Validator validator(schema, std::move(options));
-  return validator.validate(instance);
+ValidationResult validate(const CompiledSchema& schema, ValueView instance, const ValidationOptions& options) {
+  detail::ValidationRun run(schema, options);
+  return run.execute(schema.root(), instance);
 }
 
-ValidationResult validate(const CompiledSchema& schema, SchemaId entry, ValueView instance, ValidationOptions options) {
-  Validator validator(schema, std::move(options));
-  return validator.validate(entry, instance);
+ValidationResult validate(const CompiledSchema& schema, SchemaId entry, ValueView instance,
+                          const ValidationOptions& options) {
+  detail::ValidationRun run(schema, options);
+  return run.execute(entry, instance);
 }
 
-EvaluationResult evaluate(const CompiledSchema& schema, ValueView instance, ValidationOptions options) {
-  Validator validator(schema, std::move(options));
-  return validator.evaluate(instance);
+EvaluationResult evaluate(const CompiledSchema& schema, ValueView instance, const ValidationOptions& options) {
+  detail::ValidationRun run(schema, options);
+  return run.execute_evaluate(schema.root(), instance);
 }
 
-EvaluationResult evaluate(const CompiledSchema& schema, SchemaId entry, ValueView instance, ValidationOptions options) {
-  Validator validator(schema, std::move(options));
-  return validator.evaluate(entry, instance);
+EvaluationResult evaluate(const CompiledSchema& schema, SchemaId entry, ValueView instance,
+                          const ValidationOptions& options) {
+  detail::ValidationRun run(schema, options);
+  return run.execute_evaluate(entry, instance);
 }
 
 }  // namespace oascpp::schema
