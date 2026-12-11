@@ -188,6 +188,12 @@ void SchemaCompiler::fill_node(SchemaNode& node, ValueView view) {
   }
 
   read_refs(node, view);
+  if (failed_) {
+    return;
+  }
+  if (has_keyword(node.present, Keyword::ref) && !active_profile().ref_siblings_apply) {
+    return;
+  }
   read_type(node, view);
   read_numeric(node, view);
   read_string_keywords(node, view);

@@ -78,6 +78,8 @@ inline constexpr std::uint16_t vocab_standard = vocab_core | vocab_applicator | 
     case Dialect::draft2020_12:
     case Dialect::openapi31:
       return vocab_standard;
+    case Dialect::openapi30:
+      return vocab_core | vocab_applicator | vocab_validation | vocab_meta_data | vocab_format_annotation;
     default:
       return 0;
   }
@@ -92,6 +94,7 @@ struct DialectProfile {
   // OpenAPI 3.0 lets a schema admit null through `nullable: true` instead of a
   // type union.
   bool allows_nullable = false;
+  bool allows_null_type = true;
 
   // In draft 4 through 7 and OpenAPI 3.0 a $ref replaces its siblings; in 3.1
   // and 2019-09+ the other keywords keep applying.
@@ -155,13 +158,19 @@ struct DialectProfile {
       profile.defs_keyword = "definitions";
       break;
     case Dialect::openapi30:
+      profile.supported = true;
       profile.allows_nullable = true;
+      profile.allows_null_type = false;
+      profile.ref_siblings_apply = false;
       profile.exclusive_is_boolean = true;
+      profile.type_may_be_array = false;
       profile.has_prefix_items = false;
       profile.has_if_then_else = false;
       profile.has_contains = false;
       profile.has_const = false;
       profile.has_dependent_keywords = false;
+      profile.has_unevaluated = false;
+      profile.has_dynamic_ref = false;
       profile.defs_keyword = "definitions";
       break;
     case Dialect::openapi31:

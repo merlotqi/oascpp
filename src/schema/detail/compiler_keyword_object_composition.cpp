@@ -8,7 +8,6 @@ void SchemaCompiler::read_object_keywords(SchemaNode& node, ValueView view) {
   }
   const bool validation = vocabulary_active(vocab_validation);
   const bool applicator = vocabulary_active(vocab_applicator);
-  const bool unevaluated = vocabulary_active(vocab_unevaluated) && active_profile().has_unevaluated;
 
   if (validation) {
     const ValueView min_properties = view.find("minProperties");
@@ -38,6 +37,10 @@ void SchemaCompiler::read_object_keywords(SchemaNode& node, ValueView view) {
 
     const ValueView dependent_required = view.find("dependentRequired");
     if (dependent_required.valid()) {
+      if (!active_profile().has_dependent_keywords) {
+        fail(ErrorCode::schema_invalid, "dependentRequired is not supported by this dialect");
+        return;
+      }
       node.dependent_required = compile_dependent_names(dependent_required, "dependentRequired");
       if (failed_) {
         return;
@@ -85,6 +88,10 @@ void SchemaCompiler::read_object_keywords(SchemaNode& node, ValueView view) {
 
     const ValueView dependent_schemas = view.find("dependentSchemas");
     if (dependent_schemas.valid()) {
+      if (!active_profile().has_dependent_keywords) {
+        fail(ErrorCode::schema_invalid, "dependentSchemas is not supported by this dialect");
+        return;
+      }
       node.dependent_schemas = compile_dependent_schemas(dependent_schemas, "dependentSchemas");
       if (failed_) {
         return;
@@ -93,9 +100,13 @@ void SchemaCompiler::read_object_keywords(SchemaNode& node, ValueView view) {
     }
   }
 
-  if (unevaluated) {
-    const ValueView unevaluated_properties = view.find("unevaluatedProperties");
-    if (unevaluated_properties.valid()) {
+  const ValueView unevaluated_properties = view.find("unevaluatedProperties");
+  if (unevaluated_properties.valid()) {
+    if (!active_profile().has_unevaluated) {
+      fail(ErrorCode::schema_invalid, "unevaluatedProperties is not supported by this dialect");
+      return;
+    }
+    if (vocabulary_active(vocab_unevaluated)) {
       node.unevaluated_properties = compile_schema(unevaluated_properties);
       if (failed_) {
         return;
@@ -146,12 +157,12 @@ void SchemaCompiler::read_composition(SchemaNode& node, ValueView view) {
     node.present |= keyword_bit(Keyword::not_schema);
   }
 
-  if (!active_profile().has_if_then_else) {
-    return;
-  }
-
   const ValueView if_schema = view.find("if");
   if (if_schema.valid()) {
+    if (!active_profile().has_if_then_else) {
+      fail(ErrorCode::schema_invalid, "if is not supported by this dialect");
+      return;
+    }
     node.if_schema = compile_schema(if_schema);
     if (failed_) {
       return;
@@ -161,6 +172,10 @@ void SchemaCompiler::read_composition(SchemaNode& node, ValueView view) {
 
   const ValueView then_schema = view.find("then");
   if (then_schema.valid()) {
+    if (!active_profile().has_if_then_else) {
+      fail(ErrorCode::schema_invalid, "then is not supported by this dialect");
+      return;
+    }
     node.then_schema = compile_schema(then_schema);
     if (failed_) {
       return;
@@ -170,6 +185,10 @@ void SchemaCompiler::read_composition(SchemaNode& node, ValueView view) {
 
   const ValueView else_schema = view.find("else");
   if (else_schema.valid()) {
+    if (!active_profile().has_if_then_else) {
+      fail(ErrorCode::schema_invalid, "else is not supported by this dialect");
+      return;
+    }
     node.else_schema = compile_schema(else_schema);
     if (failed_) {
       return;
@@ -202,6 +221,10 @@ void SchemaCompiler::read_value_keywords(SchemaNode& node, ValueView view) {
 
   const ValueView const_value = view.find("const");
   if (const_value.valid()) {
+    if (!active_profile().has_const) {
+      fail(ErrorCode::schema_invalid, "const is not supported by this dialect");
+      return;
+    }
     node.const_value = DocumentRef{active_doc_, const_value.index()};
     node.present |= keyword_bit(Keyword::const_value);
   }

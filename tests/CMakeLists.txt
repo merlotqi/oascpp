@@ -29,6 +29,7 @@ add_executable(oascpp_tests
   test_schema_resources.cpp
   test_schema_inspect.cpp
   test_schema_extensions.cpp
+  test_schema_openapi30.cpp
   test_uri.cpp
   test_openapi_document.cpp)
 

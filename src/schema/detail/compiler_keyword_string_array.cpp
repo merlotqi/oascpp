@@ -56,7 +56,6 @@ void SchemaCompiler::read_array_keywords(SchemaNode& node, ValueView view) {
   }
   const bool validation = vocabulary_active(vocab_validation);
   const bool applicator = vocabulary_active(vocab_applicator);
-  const bool unevaluated = vocabulary_active(vocab_unevaluated) && active_profile().has_unevaluated;
 
   if (validation) {
     const ValueView min_items = view.find("minItems");
@@ -149,6 +148,10 @@ void SchemaCompiler::read_array_keywords(SchemaNode& node, ValueView view) {
     // Both only refine `contains`, so they are ignored without it.
     const ValueView min_contains = view.find("minContains");
     if (min_contains.valid()) {
+      if (!active_profile().has_contains) {
+        fail(ErrorCode::schema_invalid, "minContains is not supported by this dialect");
+        return;
+      }
       if (!read_unsigned(min_contains, "minContains", node.min_contains)) {
         return;
       }
@@ -157,6 +160,10 @@ void SchemaCompiler::read_array_keywords(SchemaNode& node, ValueView view) {
 
     const ValueView max_contains = view.find("maxContains");
     if (max_contains.valid()) {
+      if (!active_profile().has_contains) {
+        fail(ErrorCode::schema_invalid, "maxContains is not supported by this dialect");
+        return;
+      }
       if (!read_unsigned(max_contains, "maxContains", node.max_contains)) {
         return;
       }
@@ -164,9 +171,13 @@ void SchemaCompiler::read_array_keywords(SchemaNode& node, ValueView view) {
     }
   }
 
-  if (unevaluated) {
-    const ValueView unevaluated_items = view.find("unevaluatedItems");
-    if (unevaluated_items.valid()) {
+  const ValueView unevaluated_items = view.find("unevaluatedItems");
+  if (unevaluated_items.valid()) {
+    if (!active_profile().has_unevaluated) {
+      fail(ErrorCode::schema_invalid, "unevaluatedItems is not supported by this dialect");
+      return;
+    }
+    if (vocabulary_active(vocab_unevaluated)) {
       node.unevaluated_items = compile_schema(unevaluated_items);
       if (failed_) {
         return;

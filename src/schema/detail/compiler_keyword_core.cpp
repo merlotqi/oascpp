@@ -21,6 +21,10 @@ void SchemaCompiler::read_refs(SchemaNode& node, ValueView view) {
 
   const ValueView dynamic_ref = view.find("$dynamicRef");
   if (dynamic_ref.valid()) {
+    if (!active_profile().has_dynamic_ref) {
+      fail(ErrorCode::schema_invalid, "$dynamicRef is not supported by this dialect");
+      return;
+    }
     if (!dynamic_ref.is_string()) {
       fail(ErrorCode::schema_invalid, "$dynamicRef must be a string");
       return;
@@ -47,6 +51,10 @@ void SchemaCompiler::read_type(SchemaNode& node, ValueView view) {
   if (type.valid()) {
     std::uint8_t bits = 0;
     if (type.is_string()) {
+      if (type.as_string() == "null" && !active_profile().allows_null_type) {
+        fail(ErrorCode::schema_invalid, "type 'null' is not supported by this dialect; use nullable: true");
+        return;
+      }
       if (!type_bit(type.as_string(), bits)) {
         return;
       }
@@ -80,8 +88,12 @@ void SchemaCompiler::read_type(SchemaNode& node, ValueView view) {
 
   // OpenAPI 3.0 spelling of "this may also be null".
   const ValueView nullable = view.find("nullable");
-  if (nullable.valid() && active_profile().allows_nullable && nullable.is_boolean() && nullable.as_boolean()) {
-    if (node.types != 0) {
+  if (nullable.valid() && active_profile().allows_nullable) {
+    if (!nullable.is_boolean()) {
+      fail(ErrorCode::schema_invalid, "nullable must be a boolean");
+      return;
+    }
+    if (nullable.as_boolean() && node.types != 0) {
       node.types |= type_bit_null;
     }
   }

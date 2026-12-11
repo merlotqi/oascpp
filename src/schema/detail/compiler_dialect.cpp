@@ -82,7 +82,7 @@ void SchemaCompiler::resolve_resource_dialect(ResourceId id, ValueView resource_
   if (inherit_extensions && enclosing_resource < resource_ext_vocabs_.size()) {
     resource_ext_vocabs_[id] = resource_ext_vocabs_[enclosing_resource];
   }
-  if (dialect == Dialect::openapi31) {
+  if (dialect == Dialect::openapi31 || dialect == Dialect::openapi30) {
     activate_extension_vocabulary(id, 0);
   }
 }
