@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.16)
 
 project(oascpp
-  VERSION 0.3.0
+  VERSION 0.4.0
   DESCRIPTION "JSON Schema validation core for OpenAPI-oriented C++ projects"
   LANGUAGES CXX)
 
@@ -50,6 +50,7 @@ option(OASCPP_ENABLE_SANITIZERS "Build with AddressSanitizer and UndefinedBehavi
 if(OASCPP_ENABLE_SANITIZERS)
   if(MSVC)
     target_compile_options(oascpp PUBLIC /fsanitize=address)
+    target_link_options(oascpp PUBLIC /fsanitize=address)
   else()
     target_compile_options(oascpp PUBLIC -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(oascpp PUBLIC -fsanitize=address,undefined)

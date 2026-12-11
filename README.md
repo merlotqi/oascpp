@@ -12,7 +12,7 @@ a specific parser.
 
 ## Status
 
-Pre-alpha (library version 0.3.0). The JSON Schema 2020-12 engine passes the
+Pre-alpha (library version 0.4.0). The JSON Schema 2020-12 engine passes the
 official `draft2020-12` validation suite in full. Available today:
 
 - `oascpp/value.hpp` — arena value model (`ParsedDocument`, `ValueView`, `deep_equal`)
@@ -22,7 +22,9 @@ official `draft2020-12` validation suite in full. Available today:
 - `oascpp/result.hpp` — `Result<T>` for cold, single-error entry points
 - `oascpp/schema/schema.hpp` — JSON Schema compiler and validator, plus the
   owning `schema::Schema` wrapper; components live in
-  `oascpp/schema/{dialect,compiled_schema,compiler,validator}.hpp`.
+  `oascpp/schema/{dialect,compiled_schema,compiler,validator,inspect}.hpp`.
+- `oascpp/schema/inspect.hpp` — static type hints and member-schema lookup over a
+  compiled graph, for code generators and coercion layers.
 - `oascpp/schema/registry.hpp` — `SchemaRegistry` and the `DocumentLoader` seam for
   multi-document compilation
 - `oascpp/schema/output.hpp` — `OutputFormat`, `Annotation`, `EvaluationResult`
@@ -67,6 +69,44 @@ serialization, request/response pipelines, and arbitrary-precision arithmetic.
 - `ValidationOptions::max_errors` limits stored diagnostics without changing
   whether validation succeeds, and validation errors include a schema pointer.
 
+### Schema foundations for API backends
+
+- **Incremental compilation.** `SchemaCompileSession` registers documents by URI
+  (`add_document`) and schema entry points (`add_entry`,
+  `add_entry_by_reference`) into one memoised graph; `finish()` returns the
+  `CompiledSchema`. A `$ref` that targets an already-registered entry reuses that
+  exact node instead of compiling a second copy.
+- **Validating from any entry point.** `Validator::validate(SchemaId, ValueView)`
+  and `evaluate(SchemaId, ValueView)`, plus the matching free functions, run the
+  graph starting at that entry. A handle that is not part of the graph fails with
+  `ErrorCode::schema_invalid` instead of mis-dispatching.
+- **Per-resource dialects.** Dialect and vocabulary set belong to each
+  `SchemaResource`, not to the graph. A resource takes its `$schema` when it
+  declares one, otherwise inherits from the lexically enclosing resource, otherwise
+  uses `CompileOptions::default_dialect` (`auto_detect` there falls back to
+  `CompileOptions::dialect`). `CompiledSchema::resource_profile` and
+  `resource_vocabularies` expose the result, and keyword readers and the validator
+  consult the node's own resource.
+- **Extension vocabularies.** `CompileOptions::extension_vocabularies` registers
+  `{uri, keywords}` pairs whose keywords are captured verbatim as annotations and
+  never change validation outcome. The OpenAPI 3.1 base vocabulary
+  (`discriminator`, `xml`, `externalDocs`, `example`) is built in and active
+  for every `openapi31` resource; `CompiledSchema::keyword_value` reads the
+  captured values. A meta-schema that requires an unregistered vocabulary fails
+  compilation with `unsupported_dialect`.
+- **Static type introspection.** `oascpp/schema/inspect.hpp` computes
+  `type_hint(graph, id)` — a sound over-approximation reported as `never`,
+  `nullable`, or a `TypeBit` mask where 0 means "any" — plus
+  `property_schemas` and `item_schemas` for member lookup. It is meant for code
+  generators and coercion layers that must not run a validation pass.
+- **Direction-aware access keywords.** `ValidationOptions::access_mode` turns
+  `readOnly` / `writeOnly` into assertions for one direction of an exchange:
+  `AccessMode::request` rejects read-only properties with
+  `object_read_only_property`, and `AccessMode::response` rejects write-only ones
+  with `object_write_only_property`. Access annotations roll back with a failed
+  composition branch, so `anyOf` still lets a non-read-only branch match. The
+  default, `AccessMode::none`, keeps both keywords as plain annotations.
+
 ## Requirements
 
 - a C++17 compiler
@@ -89,6 +129,13 @@ ctest --test-dir build --output-on-failure
 The build produces a static `oascpp` library. Installed CMake consumers link
 against `oascpp::oascpp`, which also provides the public include directory and
 C++17 requirement.
+
+For an AddressSanitizer + UndefinedBehaviorSanitizer build, configure a separate
+tree with `-DOASCPP_ENABLE_SANITIZERS=ON`; the option adds
+`-fsanitize=address,undefined` to the library target and therefore to its
+consumers. MSVC implements only AddressSanitizer, and every static library linked
+into the tests, GoogleTest included, must be built with the same flag, so that
+tree also needs `-DCMAKE_CXX_FLAGS=/fsanitize=address`.
 
 ## Conformance tests
 
@@ -173,6 +220,11 @@ members writable.
 | `oascpp/error.hpp` | error codes, paths, results |
 | `oascpp/result.hpp` | `Result<T>` |
 | `oascpp/schema/registry.hpp` | `SchemaRegistry`, `DocumentLoader` |
+| `oascpp/schema/dialect.hpp` | dialect profiles and vocabulary bits |
+| `oascpp/schema/compiled_schema.hpp` | compiled graph, resources, annotations |
+| `oascpp/schema/compiler.hpp` | `CompileOptions`, `SchemaCompileSession` |
+| `oascpp/schema/validator.hpp` | `ValidationOptions`, `AccessMode`, `Validator` |
+| `oascpp/schema/inspect.hpp` | static type hints, member-schema lookup |
 | `oascpp/schema/output.hpp` | annotations, `OutputFormat`, `EvaluationResult` |
 | `oascpp/schema/std_regex.hpp` | opt-in `<regex>` matcher |
 | `oascpp/schema/formats.hpp` | opt-in format checker |
