@@ -52,6 +52,8 @@ enum class ErrorCode : std::uint16_t {
   object_property_names,
   object_dependent_required,
   object_unevaluated_property,
+  object_read_only_property,
+  object_write_only_property,
   composition_all_of,
   composition_any_of,
   composition_one_of,
@@ -143,6 +145,10 @@ enum class ErrorCode : std::uint16_t {
       return "object_dependent_required";
     case ErrorCode::object_unevaluated_property:
       return "object_unevaluated_property";
+    case ErrorCode::object_read_only_property:
+      return "object_read_only_property";
+    case ErrorCode::object_write_only_property:
+      return "object_write_only_property";
     case ErrorCode::composition_all_of:
       return "composition_all_of";
     case ErrorCode::composition_any_of:

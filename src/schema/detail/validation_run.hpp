@@ -66,6 +66,9 @@ class ValidationRun {
   // False only for the flag format on schemas without unevaluated* keywords.
   [[nodiscard]] bool collect_annotations() const noexcept;
 
+  // True when access mode is active and the graph carries readOnly/writeOnly.
+  [[nodiscard]] bool collect_access_annotations() const noexcept;
+
   void emit(std::string_view keyword, ValueView instance, AnnotationValue value);
 
   // Metadata / content keywords captured at compile time for this node.

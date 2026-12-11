@@ -13,6 +13,15 @@ namespace oascpp::schema {
 using PatternMatcher = std::function<bool(std::string_view, std::string_view)>;
 using FormatChecker = std::function<bool(std::string_view, std::string_view)>;
 
+// Which side of an operation an instance represents. OpenAPI's readOnly means
+// "responses only" and writeOnly "requests only"; `none` treats both as plain
+// annotations.
+enum class AccessMode : std::uint8_t {
+  none = 0,
+  request = 1,
+  response = 2,
+};
+
 struct ValidationOptions {
   std::size_t max_depth = 512;
   std::size_t max_errors = 100;
@@ -24,6 +33,8 @@ struct ValidationOptions {
   // 2020-12 makes `format` an annotation by default. Set this to assert it, or
   // let the dialect's format-assertion vocabulary turn it on.
   bool format_assertion = false;
+  // Enforce readOnly / writeOnly against this direction.
+  AccessMode access_mode = AccessMode::none;
 };
 
 class Validator {

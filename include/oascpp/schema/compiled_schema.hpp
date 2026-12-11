@@ -270,6 +270,10 @@ class CompiledSchema {
   // which forces annotation collection even in the flag output format.
   [[nodiscard]] bool has_unevaluated_keywords() const noexcept { return has_unevaluated_keywords_; }
 
+  // True when any compiled node captures readOnly / writeOnly, which lets
+  // ValidationOptions::access_mode enforce them without full annotation collection.
+  [[nodiscard]] bool has_access_keywords() const noexcept { return has_access_keywords_; }
+
   // Active standard vocabularies, as declared by the dialect's meta-schema.
   [[nodiscard]] std::uint16_t vocabularies() const noexcept { return vocabularies_; }
 
@@ -379,6 +383,7 @@ class CompiledSchema {
   std::vector<DocumentRef> values_;
   std::vector<char> text_;
   bool has_unevaluated_keywords_ = false;
+  bool has_access_keywords_ = false;
   std::uint16_t vocabularies_ = 0;
 };
 

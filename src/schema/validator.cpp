@@ -64,6 +64,10 @@ bool ValidationRun::collect_annotations() const noexcept {
   return options_.output_format != OutputFormat::flag || schema_.has_unevaluated_keywords();
 }
 
+bool ValidationRun::collect_access_annotations() const noexcept {
+  return options_.access_mode != AccessMode::none && schema_.has_access_keywords();
+}
+
 void ValidationRun::emit(std::string_view keyword, ValueView instance, AnnotationValue value) {
   Annotation annotation;
   annotation.keyword = keyword;
@@ -79,9 +83,16 @@ void ValidationRun::emit(std::string_view keyword, ValueView instance, Annotatio
 }
 
 void ValidationRun::emit_node_annotations(const SchemaNode& node, ValueView instance) {
+  // Full collection keeps every annotation; access-only mode keeps just the two
+  // access markers so the enforcement scan has something to look at.
+  const bool all = collect_annotations();
   for (std::uint32_t index = 0; index < node.annotations.count; ++index) {
     const AnnotationEntry& entry = schema_.annotation_at(node.annotations, index);
-    emit(schema_.text(entry.key_off, entry.key_len), instance, AnnotationValue(entry.value));
+    const std::string_view keyword = schema_.text(entry.key_off, entry.key_len);
+    if (!all && keyword != "readOnly" && keyword != "writeOnly") {
+      continue;
+    }
+    emit(keyword, instance, AnnotationValue(entry.value));
   }
 }
 
@@ -197,7 +208,7 @@ ErrorPath ValidationRun::make_schema_path(std::string_view pointer) {
 bool ValidationRun::check_node(const SchemaNode& node, ValueView instance, ErrorPath* path) {
   const std::size_t node_checkpoint = annotations_.size();
   bool ok = true;
-  if (collect_annotations()) {
+  if (collect_annotations() || collect_access_annotations()) {
     emit_node_annotations(node, instance);
   }
   if (has_keyword(node.present, Keyword::ref)) {

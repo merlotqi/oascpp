@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <variant>
 #include <oascpp/document_builder.hpp>
 
 #include "validation_run.hpp"
@@ -51,6 +52,10 @@ std::string_view keyword_for_error(ErrorCode code) noexcept {
       return "required";
     case ErrorCode::object_dependent_required:
       return "dependentRequired";
+    case ErrorCode::object_read_only_property:
+      return "readOnly";
+    case ErrorCode::object_write_only_property:
+      return "writeOnly";
     case ErrorCode::composition_any_of:
       return "anyOf";
     case ErrorCode::composition_one_of:
@@ -84,7 +89,27 @@ bool ValidationRun::check_member(SchemaId id, ValueView value, std::string_view 
     token.key = name;
     instance_tokens_.push_back(token);
   }
-  const bool ok = check(id, value, path);
+  const std::size_t member_checkpoint = annotations_.size();
+  bool ok = check(id, value, path);
+  if (ok && collect_access_annotations()) {
+    const bool request = options_.access_mode == AccessMode::request;
+    const std::string_view keyword = request ? "readOnly" : "writeOnly";
+    for (std::size_t index = member_checkpoint; index < annotations_.size(); ++index) {
+      const Annotation& annotation = annotations_[index];
+      if (annotation.keyword != keyword || annotation.instance_index != value.index()) {
+        continue;
+      }
+      const ValueView marker = schema_.value_view(std::get<DocumentRef>(annotation.value.data));
+      if (!marker.is_boolean() || !marker.as_boolean()) {
+        continue;
+      }
+      add(path, request ? ErrorCode::object_read_only_property : ErrorCode::object_write_only_property,
+          request ? "read-only property is not allowed in a request"
+                  : "write-only property is not allowed in a response");
+      ok = false;
+      break;
+    }
+  }
   if (track) {
     instance_tokens_.pop_back();
   }

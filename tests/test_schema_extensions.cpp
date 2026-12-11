@@ -83,4 +83,67 @@ TEST(OascppSchemaExtensions, accepts_registered_required_extension_vocabulary_an
   EXPECT_EQ(owner.as_string(), "platform");
 }
 
+TEST(OascppSchemaExtensions, enforces_read_only_and_write_only_by_access_mode) {
+  const auto doc = make_document(Json::object({
+      {"type", "object"},
+      {"properties", Json::object({
+          {"id", Json::object({{"type", "integer"}, {"readOnly", true}})},
+          {"password", Json::object({{"type", "string"}, {"writeOnly", true}})},
+          {"name", Json::object({{"type", "string"}})},
+      })},
+  }));
+  const auto compiled = js::Schema::compile(doc);
+  ASSERT_TRUE(compiled.has_value());
+
+  const auto with_id = make_document(Json::object({{"id", 1}, {"name", "a"}}));
+  const auto with_pw = make_document(Json::object({{"password", "secret"}, {"name", "a"}}));
+
+  // AccessMode::none (default) allows both.
+  EXPECT_TRUE(compiled.value().validate(with_id.root()).ok());
+  EXPECT_TRUE(compiled.value().validate(with_pw.root()).ok());
+
+  // Request rejects readOnly, allows writeOnly.
+  js::ValidationOptions req_opts;
+  req_opts.access_mode = js::AccessMode::request;
+  const auto req_id = compiled.value().validate(with_id.root(), req_opts);
+  EXPECT_FALSE(req_id.ok());
+  EXPECT_EQ(req_id.first_error_code(), ErrorCode::object_read_only_property);
+  EXPECT_EQ(req_id.first_error()->instance_path.to_string(), "/id");
+  EXPECT_TRUE(compiled.value().validate(with_pw.root(), req_opts).ok());
+
+  // Response rejects writeOnly, allows readOnly.
+  js::ValidationOptions resp_opts;
+  resp_opts.access_mode = js::AccessMode::response;
+  const auto resp_pw = compiled.value().validate(with_pw.root(), resp_opts);
+  EXPECT_FALSE(resp_pw.ok());
+  EXPECT_EQ(resp_pw.first_error_code(), ErrorCode::object_write_only_property);
+  EXPECT_EQ(resp_pw.first_error()->instance_path.to_string(), "/password");
+  EXPECT_TRUE(compiled.value().validate(with_id.root(), resp_opts).ok());
+}
+
+TEST(OascppSchemaExtensions, rolls_back_read_only_inside_failed_anyof_branch) {
+  const auto doc = make_document(Json::object({
+      {"type", "object"},
+      {"properties", Json::object({
+          {"field", Json::object({
+              {"anyOf", Json::array({
+                  Json::object({{"type", "integer"}, {"readOnly", true}}),
+                  Json::object({{"type", "string"}}),
+              })},
+          })},
+      })},
+  }));
+  const auto compiled = js::Schema::compile(doc);
+  ASSERT_TRUE(compiled.has_value());
+
+  js::ValidationOptions req_opts;
+  req_opts.access_mode = js::AccessMode::request;
+  // String matches the second branch (not readOnly); first branch failed and rolled back.
+  EXPECT_TRUE(compiled.value().validate(make_document(Json::object({{"field", "ok"}})).root(), req_opts).ok());
+  // Integer matches the first branch (readOnly: true) -> rejected.
+  const auto res = compiled.value().validate(make_document(Json::object({{"field", 5}})).root(), req_opts);
+  EXPECT_FALSE(res.ok());
+  EXPECT_EQ(res.first_error_code(), ErrorCode::object_read_only_property);
+}
+
 }  // namespace
