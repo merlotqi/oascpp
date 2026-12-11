@@ -8,7 +8,7 @@ void SchemaCompiler::read_object_keywords(SchemaNode& node, ValueView view) {
   }
   const bool validation = vocabulary_active(vocab_validation);
   const bool applicator = vocabulary_active(vocab_applicator);
-  const bool unevaluated = vocabulary_active(vocab_unevaluated) && schema_.profile_.has_unevaluated;
+  const bool unevaluated = vocabulary_active(vocab_unevaluated) && active_profile().has_unevaluated;
 
   if (validation) {
     const ValueView min_properties = view.find("minProperties");
@@ -146,7 +146,7 @@ void SchemaCompiler::read_composition(SchemaNode& node, ValueView view) {
     node.present |= keyword_bit(Keyword::not_schema);
   }
 
-  if (!schema_.profile_.has_if_then_else) {
+  if (!active_profile().has_if_then_else) {
     return;
   }
 

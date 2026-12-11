@@ -57,7 +57,7 @@ void SchemaCompiler::read_array_keywords(SchemaNode& node, ValueView view) {
   }
   const bool validation = vocabulary_active(vocab_validation);
   const bool applicator = vocabulary_active(vocab_applicator);
-  const bool unevaluated = vocabulary_active(vocab_unevaluated) && schema_.profile_.has_unevaluated;
+  const bool unevaluated = vocabulary_active(vocab_unevaluated) && active_profile().has_unevaluated;
 
   if (validation) {
     const ValueView min_items = view.find("minItems");
@@ -91,7 +91,7 @@ void SchemaCompiler::read_array_keywords(SchemaNode& node, ValueView view) {
   if (applicator) {
     const ValueView prefix_items = view.find("prefixItems");
     if (prefix_items.valid()) {
-      if (!schema_.profile_.has_prefix_items) {
+      if (!active_profile().has_prefix_items) {
         fail(ErrorCode::schema_invalid, "prefixItems is not supported by this dialect");
         return;
       }
@@ -105,7 +105,7 @@ void SchemaCompiler::read_array_keywords(SchemaNode& node, ValueView view) {
     const ValueView items = view.find("items");
     if (items.valid()) {
       if (items.is_array()) {
-        if (schema_.profile_.has_prefix_items || schema_.profile_.allows_nullable) {
+        if (active_profile().has_prefix_items || active_profile().allows_nullable) {
           fail(ErrorCode::schema_invalid, "items must be a schema in this dialect");
           return;
         }
@@ -134,7 +134,7 @@ void SchemaCompiler::read_array_keywords(SchemaNode& node, ValueView view) {
 
     const ValueView contains = view.find("contains");
     if (contains.valid()) {
-      if (!schema_.profile_.has_contains) {
+      if (!active_profile().has_contains) {
         fail(ErrorCode::schema_invalid, "contains is not supported by this dialect");
         return;
       }

@@ -25,6 +25,7 @@ add_executable(oascpp_tests
   test_schema.cpp
   test_schema_2020_12.cpp
   test_schema_session.cpp
+  test_schema_resources.cpp
   test_uri.cpp)
 
 target_link_libraries(oascpp_tests PRIVATE oascpp::oascpp GTest::gtest_main)

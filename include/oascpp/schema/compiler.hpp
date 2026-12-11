@@ -31,6 +31,10 @@ namespace oascpp::schema {
 
 struct CompileOptions {
   Dialect dialect = Dialect::draft2020_12;
+  // Dialect for resources that declare no $schema. This is the hook for the
+  // OpenAPI 3.1 jsonSchemaDialect field. auto_detect here means "inherit from
+  // the enclosing resource, else fall back to dialect".
+  Dialect default_dialect = Dialect::auto_detect;
   std::size_t max_schemas = std::size_t{1} << 20;
   std::size_t max_documents = 1024;
   std::size_t max_depth = 256;
@@ -85,15 +89,24 @@ class SchemaCompiler {
 
   // --- schema resources ---------------------------------------------------
 
-  // Resolves Dialect::auto_detect from the root `$schema` and reads `$vocabulary`
-  // from a custom meta-schema. Also fixes the active vocabulary bitmask.
-  void resolve_dialect(ValueView root);
+  // Fixes the dialect and vocabulary set of one resource, following the D3
+  // rules: declared $schema, else inherit from the enclosing resource, else
+  // CompileOptions::default_dialect, else CompileOptions::dialect.
+  void resolve_resource_dialect(ResourceId id, ValueView resource_root, ResourceId enclosing_resource,
+                                std::string_view uri);
 
-  // Reads `$vocabulary` from the meta-schema at `uri`, rejecting unknown
-  // vocabularies that are declared as required.
-  void load_meta_schema_vocabularies(std::string_view uri);
+  // Reads `$vocabulary` from the meta-schema at `uri` into out_vocabularies,
+  // rejecting unknown vocabularies that are declared as required.
+  [[nodiscard]] bool read_meta_schema_vocabularies(std::string_view uri, std::uint16_t& out_vocabularies);
 
-  [[nodiscard]] bool vocabulary_active(std::uint16_t bit) const noexcept { return (schema_.vocabularies_ & bit) != 0; }
+  // Dialect profile of the resource currently being compiled.
+  [[nodiscard]] const DialectProfile& active_profile() const noexcept {
+    return schema_.resource_profile(active_resource_);
+  }
+
+  [[nodiscard]] bool vocabulary_active(std::uint16_t bit) const noexcept {
+    return (schema_.resource_vocabularies(active_resource_) & bit) != 0;
+  }
 
   // Walks the schema-valued keywords of one document, assigning every schema
   // object to a resource and recording `$id` / `$anchor` / `$dynamicAnchor`.
@@ -176,6 +189,8 @@ class SchemaCompiler {
   // Document whose schema objects are currently being compiled. Reference
   // resolution switches this while descending into another document.
   std::uint32_t active_doc_ = 0;
+  // Resource whose dialect/vocabularies govern the keywords being read.
+  ResourceId active_resource_ = 0;
 
   std::unordered_map<std::uint64_t, SchemaId> compiled_;
   std::vector<std::vector<SourceLocation>> source_locations_;

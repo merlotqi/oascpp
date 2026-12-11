@@ -145,6 +145,10 @@ struct SchemaResource {
   std::uint32_t root_node_index = 0;
   std::uint32_t uri_off = 0;
   std::uint32_t uri_len = 0;
+  // Dialect and active vocabulary set of this resource. Never auto_detect once
+  // compilation succeeds.
+  Dialect dialect = Dialect::draft2020_12;
+  std::uint16_t vocabularies = 0;
   // Anchor name -> schema node, scoped to this resource.
   SchemaRun anchors;
   SchemaRun dynamic_anchors;
@@ -239,6 +243,8 @@ class CompiledSchema {
   // Entry points the compiler exposed, in registration order.
   [[nodiscard]] std::size_t entry_count() const noexcept { return entries_.size(); }
   [[nodiscard]] SchemaId entry(std::size_t index) const { return entries_.at(index); }
+  // Dialect profile of the root entry's resource. Prefer resource_profile().
+  // Deprecated: kept so existing callers keep compiling.
   [[nodiscard]] const DialectProfile& profile() const noexcept { return profile_; }
 
   // Throws std::out_of_range when id is not part of this compiled graph.
@@ -271,6 +277,15 @@ class CompiledSchema {
 
   // Throws std::out_of_range when id is not part of this compiled graph.
   [[nodiscard]] const SchemaResource& resource(ResourceId id) const { return resources_.at(id); }
+
+  // Profile of one resource; ids outside the graph fall back to the root profile.
+  [[nodiscard]] const DialectProfile& resource_profile(ResourceId id) const noexcept {
+    return id < resource_profiles_.size() ? resource_profiles_[id] : profile_;
+  }
+
+  [[nodiscard]] std::uint16_t resource_vocabularies(ResourceId id) const noexcept {
+    return id < resources_.size() ? resources_[id].vocabularies : vocabularies_;
+  }
 
   [[nodiscard]] std::string_view resource_uri(const SchemaResource& entry) const noexcept {
     return text(entry.uri_off, entry.uri_len);
@@ -337,6 +352,7 @@ class CompiledSchema {
   std::vector<SchemaId> entries_;
   SchemaId root_ = no_schema;
   DialectProfile profile_;
+  std::vector<DialectProfile> resource_profiles_;
 
   std::vector<SchemaNode> nodes_;
   std::vector<SchemaResource> resources_;

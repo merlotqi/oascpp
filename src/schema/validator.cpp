@@ -202,13 +202,13 @@ bool ValidationRun::check_node(const SchemaNode& node, ValueView instance, Error
   }
   if (has_keyword(node.present, Keyword::ref)) {
     ok = check(node.ref, instance, path) && ok;
-    if (!schema_.profile().ref_siblings_apply) {
+    if (!schema_.resource_profile(node.resource_id).ref_siblings_apply) {
       return ok;
     }
   }
   if (has_keyword(node.present, Keyword::dynamic_ref)) {
     ok = check(resolve_dynamic_ref(node), instance, path) && ok;
-    if (!schema_.profile().ref_siblings_apply) {
+    if (!schema_.resource_profile(node.resource_id).ref_siblings_apply) {
       return ok;
     }
   }

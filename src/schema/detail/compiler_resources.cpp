@@ -34,46 +34,74 @@ constexpr const char* kSchemaMapKeywords[] = {
 
 }  // namespace
 
-void SchemaCompiler::resolve_dialect(ValueView root) {
-  const ValueView schema_keyword = root.is_object() ? root.find("$schema") : ValueView();
-
-  if (options_.dialect != Dialect::auto_detect) {
-    // An explicit dialect keeps its default vocabulary set: the caller already
-    // decided what to interpret.
+void SchemaCompiler::resolve_resource_dialect(ResourceId id, ValueView resource_root, ResourceId enclosing_resource,
+                                              std::string_view uri) {
+  if (failed_) {
     return;
   }
 
-  Dialect detected = Dialect::draft2020_12;
+  Dialect dialect = Dialect::auto_detect;
+  std::uint16_t vocabularies = 0;
   bool custom_meta = false;
-  if (schema_keyword.valid() && schema_keyword.is_string()) {
-    const std::string_view uri = schema_keyword.as_string();
-    if (uri == "https://json-schema.org/draft/2020-12/schema" ||
-        uri == "http://json-schema.org/draft/2020-12/schema") {
-      detected = Dialect::draft2020_12;
-    } else if (uri == "https://spec.openapis.org/oas/3.1/dialect/base") {
-      detected = Dialect::openapi31;
-    } else if (uri == "https://json-schema.org/draft/2019-09/schema") {
-      detected = Dialect::draft2019_09;
-    } else if (uri == "http://json-schema.org/draft-07/schema#") {
-      detected = Dialect::draft7;
+
+  const ValueView declared = resource_root.is_object() ? resource_root.find("$schema") : ValueView();
+  if (declared.valid() && declared.is_string()) {
+    const std::string_view meta = declared.as_string();
+    if (meta == "https://json-schema.org/draft/2020-12/schema" ||
+        meta == "http://json-schema.org/draft/2020-12/schema") {
+      dialect = Dialect::draft2020_12;
+    } else if (meta == "https://spec.openapis.org/oas/3.1/dialect/base") {
+      dialect = Dialect::openapi31;
+    } else if (meta == "https://json-schema.org/draft/2019-09/schema") {
+      dialect = Dialect::draft2019_09;
+    } else if (meta == "http://json-schema.org/draft-07/schema#") {
+      dialect = Dialect::draft7;
     } else {
       custom_meta = true;
     }
   }
 
-  schema_.profile_ = profile_for(detected);
-  if (!schema_.profile_.supported) {
-    fail(ErrorCode::unsupported_dialect, "this dialect is not supported yet");
-    return;
+  if (dialect == Dialect::auto_detect && !custom_meta) {
+    if (enclosing_resource != no_resource && enclosing_resource < schema_.resources_.size()) {
+      // A resource without its own $schema speaks the dialect of the resource
+      // that lexically contains it.
+      dialect = schema_.resources_[enclosing_resource].dialect;
+      vocabularies = schema_.resources_[enclosing_resource].vocabularies;
+    } else if (options_.default_dialect != Dialect::auto_detect) {
+      dialect = options_.default_dialect;
+    } else {
+      dialect = options_.dialect == Dialect::auto_detect ? Dialect::draft2020_12 : options_.dialect;
+    }
   }
-  schema_.vocabularies_ = default_vocabularies(detected);
 
   if (custom_meta) {
-    load_meta_schema_vocabularies(schema_keyword.as_string());
+    // A custom meta-schema is a 2020-12 schema whose $vocabulary decides which
+    // keywords are active.
+    dialect = Dialect::draft2020_12;
+    vocabularies = default_vocabularies(dialect);
+    if (!read_meta_schema_vocabularies(declared.as_string(), vocabularies)) {
+      return;
+    }
   }
+  if (vocabularies == 0) {
+    vocabularies = default_vocabularies(dialect);
+  }
+
+  const DialectProfile profile = profile_for(dialect);
+  if (!profile.supported) {
+    fail(ErrorCode::unsupported_dialect, "unsupported dialect for resource " + std::string(uri));
+    return;
+  }
+
+  if (schema_.resource_profiles_.size() <= id) {
+    schema_.resource_profiles_.resize(id + 1);
+  }
+  schema_.resources_[id].dialect = dialect;
+  schema_.resources_[id].vocabularies = vocabularies;
+  schema_.resource_profiles_[id] = profile;
 }
 
-void SchemaCompiler::load_meta_schema_vocabularies(std::string_view uri) {
+bool SchemaCompiler::read_meta_schema_vocabularies(std::string_view uri, std::uint16_t& out_vocabularies) {
   const std::string canonical = detail::canonical_uri(uri);
   std::shared_ptr<const ParsedDocument> meta;
   if (options_.registry != nullptr) {
@@ -87,13 +115,13 @@ void SchemaCompiler::load_meta_schema_vocabularies(std::string_view uri) {
   }
   if (meta == nullptr) {
     fail(ErrorCode::unsupported_dialect, "cannot resolve $schema: " + std::string(uri));
-    return;
+    return false;
   }
 
   const ValueView meta_root = meta->root();
   const ValueView vocabulary = meta_root.is_object() ? meta_root.find("$vocabulary") : ValueView();
   if (!vocabulary.valid() || !vocabulary.is_object()) {
-    return;
+    return true;
   }
 
   std::uint16_t active = 0;
@@ -103,13 +131,14 @@ void SchemaCompiler::load_meta_schema_vocabularies(std::string_view uri) {
     if (bit == vocab_none) {
       if (required) {
         fail(ErrorCode::unsupported_dialect, "unknown required vocabulary: " + std::string(member.key()));
-        return;
+        return false;
       }
       continue;
     }
     active |= bit;
   }
-  schema_.vocabularies_ = active;
+  out_vocabularies = active;
+  return true;
 }
 
 ResourceId SchemaCompiler::add_resource(std::uint32_t doc_index, std::uint32_t root_node_index, std::string uri) {
@@ -163,6 +192,10 @@ void SchemaCompiler::discover_resources(std::uint32_t doc_index, ValueView root,
   }
   const ResourceId root_resource = add_resource(doc_index, root.index(), root_uri);
   document_root_resource_[doc_index] = root_resource;
+  resolve_resource_dialect(root_resource, root, no_resource, root_uri);
+  if (failed_) {
+    return;
+  }
 
   struct Pending {
     ValueView view;
@@ -187,7 +220,12 @@ void SchemaCompiler::discover_resources(std::uint32_t doc_index, ValueView root,
         if (id.valid() && id.is_string() && !id.as_string().empty()) {
           std::string uri = detail::canonical_uri(detail::resolve_uri(resource_base(resource), id.as_string()));
           if (!uri.empty() && uri != resource_base(resource)) {
-            resource = add_resource(doc_index, view.index(), std::move(uri));
+            const ResourceId enclosing = resource;
+            resource = add_resource(doc_index, view.index(), uri);
+            resolve_resource_dialect(resource, view, enclosing, uri);
+            if (failed_) {
+              return;
+            }
           }
         }
       }

@@ -141,9 +141,12 @@ SchemaId SchemaCompiler::compile_schema(ValueView view) {
     const std::string path = source_path(active_doc_, source);
     append_text(node.schema_path_off, node.schema_path_len, path);
   }
+  const ResourceId saved_resource = active_resource_;
+  active_resource_ = node.resource_id;
   ++depth_;
   fill_node(node, view);
   --depth_;
+  active_resource_ = saved_resource;
   if (failed_) {
     return no_schema;
   }
@@ -185,10 +188,6 @@ void SchemaCompileSession::start(ValueView root) {
   compiler_.active_doc_ = 0;
   if (!root.valid()) {
     compiler_.fail(ErrorCode::schema_invalid, "schema document is empty");
-    return;
-  }
-  compiler_.resolve_dialect(root);
-  if (compiler_.failed_) {
     return;
   }
   compiler_.build_source_locations(0, root);
@@ -315,6 +314,12 @@ Result<CompiledSchema> SchemaCompileSession::finish() && {
   compiler_.finalize_resources();
   if (compiler_.failed_) {
     return Error{compiler_.error_code_, std::move(compiler_.error_message_)};
+  }
+  // profile() and vocabularies() keep reporting the root entry's resource.
+  if (compiler_.schema_.root_ != no_schema) {
+    const ResourceId root_resource = compiler_.schema_.nodes_[compiler_.schema_.root_].resource_id;
+    compiler_.schema_.profile_ = compiler_.schema_.resource_profile(root_resource);
+    compiler_.schema_.vocabularies_ = compiler_.schema_.resource_vocabularies(root_resource);
   }
   // Sentinel so text() can always form a valid view from data() + offset.
   compiler_.schema_.text_.push_back('\0');

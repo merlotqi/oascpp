@@ -51,7 +51,7 @@ void SchemaCompiler::read_type(SchemaNode& node, ValueView view) {
         return;
       }
     } else if (type.is_array()) {
-      if (!schema_.profile_.type_may_be_array) {
+      if (!active_profile().type_may_be_array) {
         fail(ErrorCode::schema_invalid, "type arrays are not supported by this dialect");
         return;
       }
@@ -80,7 +80,7 @@ void SchemaCompiler::read_type(SchemaNode& node, ValueView view) {
 
   // OpenAPI 3.0 spelling of "this may also be null".
   const ValueView nullable = view.find("nullable");
-  if (nullable.valid() && schema_.profile_.allows_nullable && nullable.is_boolean() && nullable.as_boolean()) {
+  if (nullable.valid() && active_profile().allows_nullable && nullable.is_boolean() && nullable.as_boolean()) {
     if (node.types != 0) {
       node.types |= type_bit_null;
     }
@@ -118,7 +118,7 @@ void SchemaCompiler::read_numeric(SchemaNode& node, ValueView view) {
   const ValueView exclusive_minimum = view.find("exclusiveMinimum");
   if (exclusive_minimum.valid()) {
     if (exclusive_minimum.is_boolean()) {
-      if (!schema_.profile_.exclusive_is_boolean) {
+      if (!active_profile().exclusive_is_boolean) {
         fail(ErrorCode::schema_invalid, "exclusiveMinimum must be a number in this dialect");
         return;
       }
@@ -133,7 +133,7 @@ void SchemaCompiler::read_numeric(SchemaNode& node, ValueView view) {
         node.present &= ~keyword_bit(Keyword::minimum);
       }
     } else {
-      if (schema_.profile_.exclusive_is_boolean) {
+      if (active_profile().exclusive_is_boolean) {
         fail(ErrorCode::schema_invalid, "exclusiveMinimum must be a boolean in this dialect");
         return;
       }
@@ -159,7 +159,7 @@ void SchemaCompiler::read_numeric(SchemaNode& node, ValueView view) {
   const ValueView exclusive_maximum = view.find("exclusiveMaximum");
   if (exclusive_maximum.valid()) {
     if (exclusive_maximum.is_boolean()) {
-      if (!schema_.profile_.exclusive_is_boolean) {
+      if (!active_profile().exclusive_is_boolean) {
         fail(ErrorCode::schema_invalid, "exclusiveMaximum must be a number in this dialect");
         return;
       }
@@ -173,7 +173,7 @@ void SchemaCompiler::read_numeric(SchemaNode& node, ValueView view) {
         node.present &= ~keyword_bit(Keyword::maximum);
       }
     } else {
-      if (schema_.profile_.exclusive_is_boolean) {
+      if (active_profile().exclusive_is_boolean) {
         fail(ErrorCode::schema_invalid, "exclusiveMaximum must be a boolean in this dialect");
         return;
       }
