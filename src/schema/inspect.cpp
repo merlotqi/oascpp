@@ -201,10 +201,11 @@ class MemberWalker {
         matched = true;
       }
     }
-    // Without a caller-supplied matcher every patternProperties entry may apply.
+    // Without a caller-supplied matcher every patternProperties entry may apply,
+    // and any name not declared in `properties` might still miss every pattern
+    // at runtime and fall through to `additionalProperties`.
     for (std::uint32_t at = 0; at < node.pattern_properties.count; ++at) {
       add(schema_.member_at(node.pattern_properties, at).schema);
-      matched = true;
     }
     if (!matched && node.additional_properties != no_schema) {
       add(node.additional_properties);

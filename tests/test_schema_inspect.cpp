@@ -95,4 +95,25 @@ TEST(OascppSchemaInspect, collects_property_and_item_schemas) {
   EXPECT_EQ(js::type_hint(arr_s.compiled(), item1[0]).possible_types, js::type_bit_number);
 }
 
+TEST(OascppSchemaInspect, keeps_additional_properties_alongside_pattern_properties) {
+  const auto obj_s = js::Schema::compile(make_document(Json::object({
+      {"type", "object"},
+      {"properties", Json::object({{"known", Json::object({{"type", "boolean"}})}})},
+      {"patternProperties", Json::object({{"^x-", Json::object({{"type", "integer"}})}})},
+      {"additionalProperties", Json::object({{"type", "string"}})},
+  }))).value();
+
+  // Unknown member may match ^x- OR fall through to additionalProperties.
+  const auto unknown = js::property_schemas(obj_s.compiled(), obj_s.compiled().root(), "other");
+  ASSERT_EQ(unknown.size(), 2u);
+  EXPECT_EQ(js::type_hint(obj_s.compiled(), unknown[0]).possible_types, js::type_bit_integer);
+  EXPECT_EQ(js::type_hint(obj_s.compiled(), unknown[1]).possible_types, js::type_bit_string);
+
+  // Known member is covered by `properties`, so additionalProperties cannot apply.
+  const auto known = js::property_schemas(obj_s.compiled(), obj_s.compiled().root(), "known");
+  ASSERT_EQ(known.size(), 2u);
+  EXPECT_EQ(js::type_hint(obj_s.compiled(), known[0]).possible_types, js::type_bit_boolean);
+  EXPECT_EQ(js::type_hint(obj_s.compiled(), known[1]).possible_types, js::type_bit_integer);
+}
+
 }  // namespace

@@ -49,7 +49,7 @@ TEST(Oascpp202012, resolves_external_ref_via_registry_and_loader) {
   options.registry = &registry;
   options.document_loader = [](std::string_view uri) -> oascpp::Result<std::shared_ptr<const oascpp::ParsedDocument>> {
     if (uri == "https://example.com/dynamic.json") {
-      return std::make_shared<oascpp::ParsedDocument>(make_document(Json::object({{"type", "string"}})));
+      return std::make_shared<const oascpp::ParsedDocument>(make_document(Json::object({{"type", "string"}})));
     }
     return oascpp::Error{oascpp::ErrorCode::unresolved_reference, "not found"};
   };
