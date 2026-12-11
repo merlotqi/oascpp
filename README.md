@@ -107,6 +107,28 @@ serialization, request/response pipelines, and arbitrary-precision arithmetic.
   composition branch, so `anyOf` still lets a non-read-only branch match. The
   default, `AccessMode::none`, keeps both keywords as plain annotations.
 
+## Examples
+
+`examples/` contains an end-to-end runner for an OpenAPI 3.1 Petstore description
+(`examples/openapi.json`). It exercises the parts of the engine an API backend
+needs:
+
+- `examples/schemas/location.json` is registered as a second document with
+  `SchemaCompileSession::add_document`, so a component can `$ref` an external
+  schema resource.
+- `examples/data/petstore-cases.json` holds validation cases — schema pointer,
+  access direction, expected `ErrorCode` name, inline instance — and static
+  introspection checks.
+- `examples/main.cpp` compiles each referenced component once, validates the
+  instances with `AccessMode::request` / `AccessMode::response`, and prints
+  PASS/FAIL with the first error path.
+
+Build with `-DOASCPP_BUILD_EXAMPLES=ON` (the default) and run the registered test:
+
+```
+ctest --test-dir build -R oascpp_examples --output-on-failure
+```
+
 ## Requirements
 
 - a C++17 compiler

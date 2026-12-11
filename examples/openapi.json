@@ -1,0 +1,164 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "oascpp Petstore",
+    "version": "1.0.0",
+    "description": "A small API description used by the oascpp examples module to exercise the schema compiler and validator."
+  },
+  "jsonSchemaDialect": "https://spec.openapis.org/oas/3.1/dialect/base",
+  "paths": {
+    "/pets": {
+      "post": {
+        "summary": "Create a pet",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/Pet" }
+            }
+          }
+        },
+        "responses": {
+          "201": { "description": "Pet created" }
+        }
+      },
+      "get": {
+        "summary": "List pets",
+        "responses": {
+          "200": {
+            "description": "A page of pets",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/PaginatedPets" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/pets/{petId}": {
+      "get": {
+        "summary": "Fetch one pet",
+        "parameters": [
+          {
+            "name": "petId",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "integer", "minimum": 1 }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The pet",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Pet" }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "NamedEntity": {
+        "type": "object",
+        "required": ["name"],
+        "properties": {
+          "name": { "type": "string", "minLength": 1, "maxLength": 64 }
+        }
+      },
+      "Pet": {
+        "allOf": [{ "$ref": "#/components/schemas/NamedEntity" }],
+        "type": "object",
+        "required": ["name", "kind", "createdAt"],
+        "properties": {
+          "id": { "type": "integer", "minimum": 1, "readOnly": true },
+          "name": { "type": "string", "minLength": 1, "maxLength": 64 },
+          "kind": { "type": "string", "enum": ["cat", "dog"] },
+          "secret": { "type": "string", "minLength": 8, "writeOnly": true },
+          "createdAt": { "type": "string", "format": "date-time" },
+          "tags": {
+            "type": "array",
+            "maxItems": 8,
+            "uniqueItems": true,
+            "items": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" }
+          },
+          "location": { "$ref": "https://example.com/petstore/schemas/location.json" },
+          "profile": {
+            "type": ["object", "null"],
+            "properties": {
+              "bio": { "type": ["string", "null"], "maxLength": 280 }
+            },
+            "additionalProperties": false
+          }
+        },
+        "discriminator": {
+          "propertyName": "kind",
+          "mapping": {
+            "cat": "#/components/schemas/Cat",
+            "dog": "#/components/schemas/Dog"
+          }
+        },
+        "xml": { "name": "pet" },
+        "example": {
+          "id": 1,
+          "name": "Rex",
+          "kind": "dog",
+          "createdAt": "2026-02-14T09:30:00Z"
+        }
+      },
+      "Cat": {
+        "allOf": [
+          { "$ref": "#/components/schemas/Pet" },
+          {
+            "type": "object",
+            "required": ["lives"],
+            "properties": {
+              "lives": { "type": "integer", "minimum": 0, "maximum": 9 }
+            }
+          }
+        ],
+        "unevaluatedProperties": false
+      },
+      "Dog": {
+        "allOf": [
+          { "$ref": "#/components/schemas/Pet" },
+          {
+            "type": "object",
+            "required": ["goodBoy"],
+            "properties": { "goodBoy": { "type": "boolean" } }
+          }
+        ],
+        "unevaluatedProperties": false
+      },
+      "StrictPet": {
+        "$ref": "#/components/schemas/Pet",
+        "unevaluatedProperties": false
+      },
+      "PaginatedPets": {
+        "type": "object",
+        "required": ["data", "next"],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/Pet" }
+          },
+          "next": { "type": ["string", "null"], "format": "uri-reference" },
+          "total": { "type": "integer", "minimum": 0 }
+        },
+        "additionalProperties": false
+      },
+      "Pet2020": {
+        "$id": "https://example.com/petstore/schemas/pet-2020.json",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "name": { "type": "string" }
+        },
+        "discriminator": { "propertyName": "name" }
+      }
+    }
+  }
+}

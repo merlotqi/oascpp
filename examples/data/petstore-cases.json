@@ -1,0 +1,237 @@
+{
+  "description": "Validation cases for the Petstore OpenAPI document.",
+  "baseUri": "https://example.com/petstore/openapi.json",
+  "locationUri": "https://example.com/petstore/schemas/location.json",
+  "cases": [
+    {
+      "name": "request accepts a pet without the readonly id",
+      "schema": "#/components/schemas/Pet",
+      "access": "request",
+      "expect": "valid",
+      "instance": {
+        "name": "Rex",
+        "kind": "dog",
+        "secret": "hunter2hunter2",
+        "createdAt": "2026-02-14T09:30:00Z",
+        "tags": ["friendly", "trained"],
+        "location": { "lat": 52.52, "lon": 13.405, "coordinates": [52.52, 13.405] },
+        "profile": { "bio": "Enjoys long walks." }
+      }
+    },
+    {
+      "name": "request rejects a readonly id",
+      "schema": "#/components/schemas/Pet",
+      "access": "request",
+      "expect": "object_read_only_property",
+      "instance": {
+        "id": 7,
+        "name": "Rex",
+        "kind": "dog",
+        "secret": "hunter2hunter2",
+        "createdAt": "2026-02-14T09:30:00Z"
+      }
+    },
+    {
+      "name": "response rejects a writeonly secret",
+      "schema": "#/components/schemas/Pet",
+      "access": "response",
+      "expect": "object_write_only_property",
+      "instance": {
+        "id": 7,
+        "name": "Rex",
+        "kind": "dog",
+        "secret": "hunter2hunter2",
+        "createdAt": "2026-02-14T09:30:00Z"
+      }
+    },
+    {
+      "name": "response accepts a pet with the readonly id",
+      "schema": "#/components/schemas/Pet",
+      "access": "response",
+      "expect": "valid",
+      "instance": {
+        "id": 7,
+        "name": "Rex",
+        "kind": "dog",
+        "createdAt": "2026-02-14T09:30:00Z",
+        "tags": ["friendly", "trained"],
+        "location": { "lat": 52.52, "lon": 13.405, "coordinates": [52.52, 13.405] },
+        "profile": null
+      }
+    },
+    {
+      "name": "request requires the inherited name",
+      "schema": "#/components/schemas/Pet",
+      "access": "request",
+      "expect": "object_required",
+      "instance": {
+        "kind": "dog",
+        "secret": "hunter2hunter2",
+        "createdAt": "2026-02-14T09:30:00Z"
+      }
+    },
+    {
+      "name": "tags must match the item pattern",
+      "schema": "#/components/schemas/Pet",
+      "access": "response",
+      "expect": "string_pattern",
+      "instance": {
+        "id": 7,
+        "name": "Rex",
+        "kind": "dog",
+        "createdAt": "2026-02-14T09:30:00Z",
+        "tags": ["Not A Tag"]
+      }
+    },
+    {
+      "name": "StrictPet rejects an unevaluated property",
+      "schema": "#/components/schemas/StrictPet",
+      "access": "response",
+      "expect": "invalid_value",
+      "instance": {
+        "id": 7,
+        "name": "Rex",
+        "kind": "dog",
+        "createdAt": "2026-02-14T09:30:00Z",
+        "nickname": "Rexy"
+      }
+    },
+    {
+      "name": "Cat accepts its own lives property",
+      "schema": "#/components/schemas/Cat",
+      "access": "response",
+      "expect": "valid",
+      "instance": {
+        "id": 7,
+        "name": "Mia",
+        "kind": "cat",
+        "createdAt": "2026-02-14T09:30:00Z",
+        "lives": 9
+      }
+    },
+    {
+      "name": "Cat rejects properties outside its composition",
+      "schema": "#/components/schemas/Cat",
+      "access": "response",
+      "expect": "invalid_value",
+      "instance": {
+        "id": 7,
+        "name": "Mia",
+        "kind": "cat",
+        "createdAt": "2026-02-14T09:30:00Z",
+        "lives": 9,
+        "meowVolume": 3
+      }
+    },
+    {
+      "name": "kind must come from the enum",
+      "schema": "#/components/schemas/Pet",
+      "access": "request",
+      "expect": "enum_mismatch",
+      "instance": {
+        "name": "Rex",
+        "kind": "hamster",
+        "secret": "hunter2hunter2",
+        "createdAt": "2026-02-14T09:30:00Z"
+      }
+    },
+    {
+      "name": "page accepts a null next cursor",
+      "schema": "#/components/schemas/PaginatedPets",
+      "access": "response",
+      "expect": "valid",
+      "instance": {
+        "data": [
+          {
+            "id": 7,
+            "name": "Rex",
+            "kind": "dog",
+            "createdAt": "2026-02-14T09:30:00Z"
+          }
+        ],
+        "next": null,
+        "total": 1
+      }
+    },
+    {
+      "name": "page rejects a numeric next cursor",
+      "schema": "#/components/schemas/PaginatedPets",
+      "access": "response",
+      "expect": "type_mismatch",
+      "instance": {
+        "data": [],
+        "next": 42
+      }
+    },
+    {
+      "name": "external location schema requires both coordinates",
+      "schema": "#/components/schemas/Pet",
+      "access": "response",
+      "expect": "object_required",
+      "instance": {
+        "id": 7,
+        "name": "Rex",
+        "kind": "dog",
+        "createdAt": "2026-02-14T09:30:00Z",
+        "location": { "lat": 52.52 }
+      }
+    },
+    {
+      "name": "location tuple checks item types",
+      "schema": "#/components/schemas/Pet",
+      "access": "response",
+      "expect": "type_mismatch",
+      "instance": {
+        "id": 7,
+        "name": "Rex",
+        "kind": "dog",
+        "createdAt": "2026-02-14T09:30:00Z",
+        "location": { "lat": 52.52, "lon": 13.405, "coordinates": [52.52, "east"] }
+      }
+    },
+    {
+      "name": "Dog accepts its own goodBoy property",
+      "schema": "#/components/schemas/Dog",
+      "access": "response",
+      "expect": "valid",
+      "instance": {
+        "id": 7,
+        "name": "Rex",
+        "kind": "dog",
+        "createdAt": "2026-02-14T09:30:00Z",
+        "goodBoy": true
+      }
+    }
+  ],
+  "introspection": [
+    {
+      "name": "Pet captures the OAS 3.1 discriminator vocab keyword",
+      "schema": "#/components/schemas/Pet",
+      "keyword": "discriminator",
+      "present": true
+    },
+    {
+      "name": "Pet captures the OAS 3.1 xml vocab keyword",
+      "schema": "#/components/schemas/Pet",
+      "keyword": "xml",
+      "present": true
+    },
+    {
+      "name": "Pet2020 speaks 2020-12 so the OAS vocabulary is off",
+      "schema": "#/components/schemas/Pet2020",
+      "keyword": "discriminator",
+      "present": false
+    },
+    {
+      "name": "Pet.location resolves to a single candidate schema",
+      "schema": "#/components/schemas/Pet",
+      "property": "location",
+      "candidates": 1
+    },
+    {
+      "name": "Pet is statically known to be an object",
+      "schema": "#/components/schemas/Pet",
+      "type": "object"
+    }
+  ]
+}
