@@ -77,6 +77,11 @@ if(OASCPP_BUILD_EXAMPLES)
   add_subdirectory(examples)
 endif()
 
+option(OASCPP_BUILD_BENCHMARKS "Build oascpp micro-benchmarks" OFF)
+if(OASCPP_BUILD_BENCHMARKS)
+  add_subdirectory(benchmarks)
+endif()
+
 include(CMakePackageConfigHelpers)
 
 install(TARGETS oascpp EXPORT oascppTargets

@@ -1,0 +1,7 @@
+add_executable(oascpp_benchmarks bench_validate_decode.cpp)
+target_link_libraries(oascpp_benchmarks PRIVATE oascpp::oascpp)
+if(MSVC)
+  target_compile_options(oascpp_benchmarks PRIVATE /W4)
+else()
+  target_compile_options(oascpp_benchmarks PRIVATE -Wall -Wextra -Wpedantic)
+endif()

@@ -84,7 +84,9 @@ bool ValidationRun::check_object(const SchemaNode& node, ValueView instance, Err
       const SchemaId declared = find_property(node.properties, name);
       if (declared != no_schema) {
         covered = true;
-        declared_names.push_back(name);
+        if (collecting) {
+          declared_names.push_back(name);
+        }
         ok = check_member(declared, member, name, path) && ok;
       }
     }
@@ -93,13 +95,17 @@ bool ValidationRun::check_object(const SchemaNode& node, ValueView instance, Err
         const MemberEntry& entry = schema_.member_at(node.pattern_properties, index);
         if (options_.pattern_matcher(schema_.key(entry), name)) {
           covered = true;
-          pattern_names.push_back(name);
+          if (collecting) {
+            pattern_names.push_back(name);
+          }
           ok = check_member(entry.schema, member, name, path) && ok;
         }
       }
     }
     if (!covered && !patterns_unavailable && has_keyword(node.present, Keyword::additional_properties)) {
-      additional_names.push_back(name);
+      if (collecting) {
+        additional_names.push_back(name);
+      }
       ok = check_member(node.additional_properties, member, name, path) && ok;
     }
   }
