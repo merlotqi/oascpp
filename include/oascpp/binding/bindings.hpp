@@ -107,9 +107,13 @@ class Bindings {
     static_assert(!std::is_const_v<Variant> && !std::is_volatile_v<Variant> && !std::is_reference_v<Variant>,
                   "bound type must be an unqualified non-reference type");
     static_assert(detail::is_bound_variant<Variant>, "bind_variant requires a std::variant type");
-    static_assert(sizeof...(Cases) > 0, "bind_variant requires at least one variant_case");
+    static_assert(sizeof...(Cases) > 0, "bind_variant requires at least one variant_case or variant_default");
+    static_assert(((detail::is_variant_case<Cases> || detail::is_variant_default<Cases>) && ...),
+                  "bind_variant arguments must be variant_case or variant_default");
+    static_assert(((detail::is_variant_default<Cases> ? 1 : 0) + ...) <= 1,
+                  "bind_variant accepts at most one variant_default");
     static_assert((detail::is_variant_alternative<typename Cases::type, Variant> && ...),
-                  "variant_case type must be an alternative of Variant");
+                  "variant_case / variant_default type must be an alternative of Variant");
     if (decoders_.find(typeid(Variant)) != decoders_.end() ||
         custom_decoders_.find(typeid(Variant)) != custom_decoders_.end()) {
       return Error{ErrorCode::invalid_value, "C++ type is already registered"};
@@ -117,31 +121,56 @@ class Bindings {
     std::vector<std::string_view> seen_tags;
     seen_tags.reserve(sizeof...(Cases));
     bool duplicate_tag = false;
-    const auto check_tag = [&](std::string_view tag) {
-      for (std::string_view prev : seen_tags) {
-        if (prev == tag) {
-          duplicate_tag = true;
-          return;
+    const auto check_case = [&](const auto& c) {
+      if constexpr (detail::is_variant_case<std::decay_t<decltype(c)>>) {
+        for (std::string_view prev : seen_tags) {
+          if (prev == c.tag) {
+            duplicate_tag = true;
+            return;
+          }
         }
+        seen_tags.push_back(c.tag);
+      } else {
+        static_cast<void>(c);
       }
-      seen_tags.push_back(tag);
     };
-    (check_tag(cases.tag), ...);
+    (check_case(cases), ...);
     if (duplicate_tag) {
       return Error{ErrorCode::invalid_value, "duplicate discriminator tag"};
     }
     const auto decode = [prop = std::string(discriminator_property), cases...](const Bindings& bindings,
                                                                                detail::DecodeContext& context,
                                                                                ValueView input, void* destination) {
+      constexpr bool has_default = (detail::is_variant_default<Cases> || ...);
       if (!input.is_object()) {
         return context.report(ErrorCode::type_mismatch, "expected an object", input, "object");
       }
+      [[maybe_unused]] const auto try_default = [&]() -> bool {
+        bool ok = false;
+        const auto run_default = [&]([[maybe_unused]] const auto& c) {
+          using CaseType = std::decay_t<decltype(c)>;
+          if constexpr (detail::is_variant_default<CaseType>) {
+            using Alt = typename CaseType::type;
+            Alt alt{};
+            ok = bindings.decode_value(context, input, alt);
+            if (ok) {
+              static_cast<Variant*>(destination)->template emplace<Alt>(std::move(alt));
+            }
+          }
+        };
+        (run_default(cases), ...);
+        return ok;
+      };
       const ValueView disc = input.find(prop);
       if (!disc.valid()) {
-        context.path.push_key(prop);
-        context.report(ErrorCode::missing_field, "discriminator property is missing", disc);
-        context.path.pop_back();
-        return false;
+        if constexpr (has_default) {
+          return try_default();
+        } else {
+          context.path.push_key(prop);
+          context.report(ErrorCode::missing_field, "discriminator property is missing", disc);
+          context.path.pop_back();
+          return false;
+        }
       }
       if (!disc.is_string()) {
         context.path.push_key(prop);
@@ -152,23 +181,34 @@ class Bindings {
       const std::string_view tag = disc.as_string();
       bool ok = false;
       const auto try_case = [&](const auto& c) -> bool {
-        if (tag != c.tag) {
+        using CaseType = std::decay_t<decltype(c)>;
+        if constexpr (detail::is_variant_case<CaseType>) {
+          if (tag != c.tag) {
+            return false;
+          }
+          using Alt = typename CaseType::type;
+          Alt alt{};
+          ok = bindings.decode_value(context, input, alt);
+          if (ok) {
+            static_cast<Variant*>(destination)->template emplace<Alt>(std::move(alt));
+          }
+          return true;
+        } else {
+          static_cast<void>(c);
+          static_cast<void>(tag);
           return false;
         }
-        using Alt = typename std::decay_t<decltype(c)>::type;
-        Alt alt{};
-        ok = bindings.decode_value(context, input, alt);
-        if (ok) {
-          static_cast<Variant*>(destination)->template emplace<Alt>(std::move(alt));
-        }
-        return true;
       };
       const bool matched = (try_case(cases) || ...);
       if (!matched) {
-        context.path.push_key(prop);
-        context.report(ErrorCode::enum_mismatch, "unknown discriminator value", disc);
-        context.path.pop_back();
-        return false;
+        if constexpr (has_default) {
+          return try_default();
+        } else {
+          context.path.push_key(prop);
+          context.report(ErrorCode::enum_mismatch, "unknown discriminator value", disc);
+          context.path.pop_back();
+          return false;
+        }
       }
       return ok;
     };

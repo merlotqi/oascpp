@@ -141,7 +141,12 @@ struct Dog {
   bool good_boy = false;
 };
 
+struct GenericPet {
+  std::string name;
+};
+
 using PetVariant = std::variant<Cat, Dog>;
+using PetWithFallback = std::variant<Cat, Dog, GenericPet>;
 
 }  // namespace
 
@@ -391,6 +396,70 @@ TEST(Oascpp, binding_decodes_discriminated_variant_and_reports_errors) {
   ASSERT_EQ(bad_cat.diagnostics().errors().size(), 1u);
   EXPECT_EQ(bad_cat.diagnostics().errors()[0].instance_path.to_string(), "/lives");
   EXPECT_EQ(bad_cat.diagnostics().errors()[0].code, oascpp::ErrorCode::type_mismatch);
+}
+
+TEST(Oascpp, binding_decodes_discriminated_variant_with_default_fallback) {
+  auto verify_fallback = [](const oascpp::Bindings& bindings) {
+    // Explicit "cat" -> Cat
+    const auto cat_doc = make_document(Json::object({{"petType", "cat"}, {"name", "Whiskers"}, {"lives", 9}}));
+    const auto cat_res = bindings.decode<PetWithFallback>(cat_doc.root());
+    ASSERT_TRUE(cat_res.has_value());
+    ASSERT_TRUE(std::holds_alternative<Cat>(cat_res.value()));
+    EXPECT_EQ(std::get<Cat>(cat_res.value()).name, "Whiskers");
+    EXPECT_EQ(std::get<Cat>(cat_res.value()).lives, 9);
+
+    // Missing "petType" -> falls back to GenericPet
+    const auto missing_doc = make_document(Json::object({{"name", "Mystery"}}));
+    const auto missing_res = bindings.decode<PetWithFallback>(missing_doc.root());
+    ASSERT_TRUE(missing_res.has_value());
+    ASSERT_TRUE(std::holds_alternative<GenericPet>(missing_res.value()));
+    EXPECT_EQ(std::get<GenericPet>(missing_res.value()).name, "Mystery");
+
+    // Unknown "petType": "lizard" -> falls back to GenericPet
+    const auto unknown_doc = make_document(Json::object({{"petType", "lizard"}, {"name", "Spike"}}));
+    const auto unknown_res = bindings.decode<PetWithFallback>(unknown_doc.root());
+    ASSERT_TRUE(unknown_res.has_value());
+    ASSERT_TRUE(std::holds_alternative<GenericPet>(unknown_res.value()));
+    EXPECT_EQ(std::get<GenericPet>(unknown_res.value()).name, "Spike");
+
+    // Non-string "petType": 123 -> still fails with type_mismatch at /petType
+    const auto non_str_doc = make_document(Json::object({{"petType", 123}, {"name", "Bot"}}));
+    const auto non_str_res = bindings.decode<PetWithFallback>(non_str_doc.root());
+    ASSERT_FALSE(non_str_res.has_value());
+    ASSERT_EQ(non_str_res.diagnostics().errors().size(), 1u);
+    EXPECT_EQ(non_str_res.diagnostics().errors()[0].instance_path.to_string(), "/petType");
+    EXPECT_EQ(non_str_res.diagnostics().errors()[0].code, oascpp::ErrorCode::type_mismatch);
+  };
+
+  // variant_default last
+  {
+    oascpp::Bindings bindings;
+    ASSERT_TRUE(bindings.bind<Cat>(oascpp::field("name", &Cat::name), oascpp::field("lives", &Cat::lives)).has_value());
+    ASSERT_TRUE(
+        bindings.bind<Dog>(oascpp::field("name", &Dog::name), oascpp::field("good_boy", &Dog::good_boy)).has_value());
+    ASSERT_TRUE(bindings.bind<GenericPet>(oascpp::field("name", &GenericPet::name)).has_value());
+    ASSERT_TRUE(bindings
+                    .bind_variant<PetWithFallback>("petType", oascpp::variant_case<Cat>("cat"),
+                                                   oascpp::variant_case<Dog>("dog"),
+                                                   oascpp::variant_default<GenericPet>())
+                    .has_value());
+    verify_fallback(bindings);
+  }
+
+  // variant_default first
+  {
+    oascpp::Bindings bindings;
+    ASSERT_TRUE(bindings.bind<Cat>(oascpp::field("name", &Cat::name), oascpp::field("lives", &Cat::lives)).has_value());
+    ASSERT_TRUE(
+        bindings.bind<Dog>(oascpp::field("name", &Dog::name), oascpp::field("good_boy", &Dog::good_boy)).has_value());
+    ASSERT_TRUE(bindings.bind<GenericPet>(oascpp::field("name", &GenericPet::name)).has_value());
+    ASSERT_TRUE(bindings
+                    .bind_variant<PetWithFallback>("petType", oascpp::variant_default<GenericPet>(),
+                                                   oascpp::variant_case<Cat>("cat"),
+                                                   oascpp::variant_case<Dog>("dog"))
+                    .has_value());
+    verify_fallback(bindings);
+  }
 }
 
 TEST(Oascpp, binding_decodes_generic_one_of_variant) {

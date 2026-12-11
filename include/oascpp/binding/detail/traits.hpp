@@ -1,6 +1,7 @@
 #pragma once
 
 #include <map>
+#include <oascpp/binding/types.hpp>
 #include <optional>
 #include <string>
 #include <type_traits>
@@ -42,5 +43,17 @@ inline constexpr bool is_variant_alternative = false;
 
 template <class Alt, class... Ts>
 inline constexpr bool is_variant_alternative<Alt, std::variant<Ts...>> = (std::is_same_v<Alt, Ts> || ...);
+
+template <class T>
+inline constexpr bool is_variant_case = false;
+
+template <class Alt>
+inline constexpr bool is_variant_case<VariantCase<Alt>> = true;
+
+template <class T>
+inline constexpr bool is_variant_default = false;
+
+template <class Alt>
+inline constexpr bool is_variant_default<VariantDefault<Alt>> = true;
 
 }  // namespace oascpp::detail

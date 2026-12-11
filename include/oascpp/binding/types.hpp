@@ -58,6 +58,16 @@ template <class Alt>
   return {std::string(tag)};
 }
 
+template <class Alt>
+struct VariantDefault {
+  using type = Alt;
+};
+
+template <class Alt>
+[[nodiscard]] constexpr VariantDefault<Alt> variant_default() noexcept {
+  return {};
+}
+
 struct DecodeOptions {
   // When a compiled schema is supplied, fill missing object fields from the
   // schema's `default` annotation (if present) before reporting missing_field.
