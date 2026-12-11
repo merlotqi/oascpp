@@ -166,16 +166,16 @@ class Bindings {
         if constexpr (has_default) {
           return try_default();
         } else {
-          context.path.push_key(prop);
+          context.push_key(prop);
           context.report(ErrorCode::missing_field, "discriminator property is missing", disc);
-          context.path.pop_back();
+          context.pop_back();
           return false;
         }
       }
       if (!disc.is_string()) {
-        context.path.push_key(prop);
+        context.push_key(prop);
         context.report(ErrorCode::type_mismatch, "discriminator property must be a string", disc, "string");
-        context.path.pop_back();
+        context.pop_back();
         return false;
       }
       const std::string_view tag = disc.as_string();
@@ -204,9 +204,9 @@ class Bindings {
         if constexpr (has_default) {
           return try_default();
         } else {
-          context.path.push_key(prop);
+          context.push_key(prop);
           context.report(ErrorCode::enum_mismatch, "unknown discriminator value", disc);
-          context.path.pop_back();
+          context.pop_back();
           return false;
         }
       }
@@ -248,7 +248,7 @@ class Bindings {
   template <class T, class Owner, class Member>
   bool decode_member(detail::DecodeContext& context, ValueView input, T& output,
                      const BoundField<Owner, Member>& field) const {
-    context.path.push_key(field.name);
+    context.push_key(field.name);
     const schema::SchemaId saved_schema = context.current_schema;
     ValueView member_view = input.find(field.name);
     if (context.schema != nullptr && saved_schema != schema::no_schema) {
@@ -267,7 +267,7 @@ class Bindings {
     }
     const bool ok = decode_value(context, member_view, output.*field.member);
     context.current_schema = saved_schema;
-    context.path.pop_back();
+    context.pop_back();
     return ok;
   }
 
@@ -336,14 +336,14 @@ class Bindings {
             const std::vector<schema::SchemaId> candidates = schema::item_schemas(*context.schema, saved_schema, index);
             context.current_schema = candidates.empty() ? schema::no_schema : candidates.front();
           }
-          context.path.push_index(index++);
+          context.push_index(index++);
           typename T::value_type element{};
           if (decode_value(context, child, element)) {
             output.push_back(std::move(element));
           } else {
             ok = false;
           }
-          context.path.pop_back();
+          context.pop_back();
           context.current_schema = saved_schema;
         }
         return ok;
@@ -360,14 +360,14 @@ class Bindings {
                 schema::property_schemas(*context.schema, saved_schema, member.key());
             context.current_schema = candidates.empty() ? schema::no_schema : candidates.front();
           }
-          context.path.push_key(member.key());
+          context.push_key(member.key());
           typename T::mapped_type val{};
           if (decode_value(context, member, val)) {
             output.insert_or_assign(std::string(member.key()), std::move(val));
           } else {
             ok = false;
           }
-          context.path.pop_back();
+          context.pop_back();
           context.current_schema = saved_schema;
         }
         return ok;
@@ -405,7 +405,7 @@ class Bindings {
         return;
       }
       detail::DecodeContext trial;
-      trial.path = context.path;
+      trial.tokens = context.tokens;
       trial.schema = context.schema;
       trial.current_schema = context.current_schema;
       trial.options = context.options;

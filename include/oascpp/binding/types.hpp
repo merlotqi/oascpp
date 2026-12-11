@@ -68,6 +68,40 @@ template <class Alt>
   return {};
 }
 
+template <class Owner, class Member>
+struct StaticField {
+  std::string_view name;
+  Member Owner::* member;
+};
+
+template <class Owner, class Member>
+[[nodiscard]] constexpr StaticField<Owner, Member> static_field(std::string_view name,
+                                                                Member Owner::* member) noexcept {
+  return {name, member};
+}
+
+template <class E>
+struct EnumEntry {
+  std::string_view name;
+  E value;
+};
+
+template <class E>
+[[nodiscard]] constexpr EnumEntry<E> enum_entry(std::string_view name, E value) noexcept {
+  return {name, value};
+}
+
+template <class Alt>
+struct StaticVariantCase {
+  using type = Alt;
+  std::string_view tag;
+};
+
+template <class Alt>
+[[nodiscard]] constexpr StaticVariantCase<Alt> static_variant_case(std::string_view tag) noexcept {
+  return {tag};
+}
+
 struct DecodeOptions {
   // When a compiled schema is supplied, fill missing object fields from the
   // schema's `default` annotation (if present) before reporting missing_field.

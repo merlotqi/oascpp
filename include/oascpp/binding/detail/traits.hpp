@@ -56,4 +56,10 @@ inline constexpr bool is_variant_default = false;
 template <class Alt>
 inline constexpr bool is_variant_default<VariantDefault<Alt>> = true;
 
+template <class T>
+inline constexpr bool is_static_variant_case = false;
+
+template <class Alt>
+inline constexpr bool is_static_variant_case<StaticVariantCase<Alt>> = true;
+
 }  // namespace oascpp::detail

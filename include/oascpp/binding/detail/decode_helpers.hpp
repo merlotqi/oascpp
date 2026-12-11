@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <oascpp/binding/types.hpp>
@@ -10,20 +11,47 @@
 #include <string_view>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 namespace oascpp::detail {
 
+struct DecodeLocationToken {
+  std::string_view key;
+  std::size_t index = 0;
+  bool is_index = false;
+};
+
 struct DecodeContext {
-  ErrorPath path;
+  std::vector<DecodeLocationToken> tokens;
   ValidationResult errors;
   const schema::CompiledSchema* schema = nullptr;
   schema::SchemaId current_schema = schema::no_schema;
   DecodeOptions options;
 
+  void push_key(std::string_view key) { tokens.push_back({key, 0, false}); }
+  void push_index(std::size_t index) { tokens.push_back({{}, index, true}); }
+  void pop_back() noexcept {
+    if (!tokens.empty()) {
+      tokens.pop_back();
+    }
+  }
+
+  [[nodiscard]] ErrorPath materialize_path() const {
+    ErrorPath path;
+    for (const DecodeLocationToken& t : tokens) {
+      if (t.is_index) {
+        path.push_index(t.index);
+      } else {
+        path.push_key(t.key);
+      }
+    }
+    return path;
+  }
+
   bool report(ErrorCode code, std::string_view message, ValueView input, std::string_view expected = {}) {
     ValidationError error;
     error.code = code;
-    error.instance_path = path;
+    error.instance_path = materialize_path();
     error.message = message;
     error.expected = expected;
     error.actual = input.valid() ? to_string(input.kind()) : std::string_view("missing");
