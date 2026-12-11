@@ -676,4 +676,209 @@ TEST(OascppOpenApiDocument, source_view_works_for_zero_schema_external_ref) {
   EXPECT_EQ(resp_src.find("x-tag").as_string(), "ok");
 }
 
+struct PetDto {
+  std::optional<int> id;
+  std::string name;
+  std::string status;
+  std::optional<std::string> secret;
+};
+
+struct TrackedName {
+  std::string value;
+};
+
+struct PetWithTrackedName {
+  TrackedName name;
+};
+
+oascpp::ParsedDocument make_petstore_with_defaults_doc() {
+  return make_document(Json::object({
+      {"openapi", "3.1.0"},
+      {"info", Json::object({{"title", "PetstoreDecode"}, {"version", "1.0.0"}})},
+      {"components",
+       Json::object({
+           {"schemas",
+            Json::object({
+                {"Pet",
+                 Json::object({
+                     {"type", "object"},
+                     {"properties",
+                      Json::object({
+                          {"id", Json::object({{"type", "integer"}, {"readOnly", true}})},
+                          {"name", Json::object({{"type", "string"}, {"minLength", 2}})},
+                          {"status", Json::object({{"type", "string"}, {"default", "available"}})},
+                          {"secret", Json::object({{"type", "string"}, {"writeOnly", true}})},
+                      })},
+                     {"required", Json::array({"name"})},
+                 })},
+            })},
+       })},
+      {"paths",
+       Json::object({
+           {"/pets",
+            Json::object({
+                {"post",
+                 Json::object({
+                     {"operationId", "createPet"},
+                     {"requestBody",
+                      Json::object({
+                          {"required", true},
+                          {"content",
+                           Json::object({
+                               {"application/json",
+                                Json::object({
+                                    {"schema", Json::object({{"$ref", "#/components/schemas/Pet"}})},
+                                })},
+                           })},
+                      })},
+                     {"responses",
+                      Json::object({
+                          {"201",
+                           Json::object({
+                               {"description", "Created"},
+                               {"content",
+                                Json::object({
+                                    {"application/json",
+                                     Json::object({
+                                         {"schema", Json::object({{"$ref", "#/components/schemas/Pet"}})},
+                                     })},
+                                })},
+                           })},
+                      })},
+                 })},
+            })},
+       })},
+  }));
+}
+
+TEST(OascppOpenApiDocument, decode_request_body_validates_and_decodes_with_defaults) {
+  auto compiled = oa::Document::compile(make_petstore_with_defaults_doc());
+  ASSERT_TRUE(compiled.has_value()) << compiled.error().message;
+  const oa::Document& doc = compiled.value();
+
+  oascpp::Bindings bindings;
+  ASSERT_TRUE(OASCPP_BIND(bindings, PetDto, oascpp::field("id", &PetDto::id), oascpp::field("name", &PetDto::name),
+                          oascpp::field("status", &PetDto::status), oascpp::field("secret", &PetDto::secret))
+                  .has_value());
+
+  // Valid request: status omitted -> populated from schema default "available".
+  const auto valid_req = make_document(Json::object({{"name", "Fido"}, {"secret", "top-secret"}}));
+
+  const auto by_id = doc.decode_request_body<PetDto>("createPet", "application/json; charset=utf-8", valid_req.root(),
+                                                     bindings);
+  ASSERT_TRUE(by_id.has_value());
+  EXPECT_FALSE(by_id.value().id.has_value());
+  EXPECT_EQ(by_id.value().name, "Fido");
+  EXPECT_EQ(by_id.value().status, "available");
+  ASSERT_TRUE(by_id.value().secret.has_value());
+  EXPECT_EQ(*by_id.value().secret, "top-secret");
+
+  const auto by_route = doc.decode_request_body<PetDto>("POST", "/pets", "application/json", valid_req.root(), bindings);
+  ASSERT_TRUE(by_route.has_value());
+  EXPECT_EQ(by_route.value().name, "Fido");
+  EXPECT_EQ(by_route.value().status, "available");
+
+  // Schema violation: minLength failure returns diagnostics with exact JSON Pointer paths and skips decoding.
+  int decoder_calls = 0;
+  oascpp::Bindings tracked_bindings;
+  ASSERT_TRUE(tracked_bindings
+                  .bind_custom<TrackedName>([&](oascpp::ValueView v) -> oascpp::Result<TrackedName> {
+                    ++decoder_calls;
+                    return TrackedName{std::string(v.as_string())};
+                  })
+                  .has_value());
+  ASSERT_TRUE(
+      OASCPP_BIND(tracked_bindings, PetWithTrackedName, oascpp::field("name", &PetWithTrackedName::name)).has_value());
+
+  const auto short_name_req = make_document(Json::object({{"name", "A"}}));
+  const auto short_res =
+      doc.decode_request_body<PetWithTrackedName>("createPet", "application/json", short_name_req.root(), tracked_bindings);
+  ASSERT_FALSE(short_res.has_value());
+  EXPECT_EQ(decoder_calls, 0);
+  ASSERT_NE(short_res.diagnostics().first_error(), nullptr);
+  EXPECT_EQ(short_res.diagnostics().first_error_code(), ErrorCode::string_min_length);
+  EXPECT_EQ(short_res.diagnostics().first_error()->instance_path.to_string(), "/name");
+  EXPECT_EQ(short_res.diagnostics().first_error()->schema_path.to_string(),
+            "/components/schemas/Pet/properties/name/minLength");
+
+  // Schema violation: readOnly property rejected under default AccessMode::request.
+  const auto readonly_req = make_document(Json::object({{"id", 7}, {"name", "Fido"}}));
+  const auto ro_res = doc.decode_request_body<PetDto>("POST", "/pets", "application/json", readonly_req.root(), bindings);
+  ASSERT_FALSE(ro_res.has_value());
+  ASSERT_NE(ro_res.diagnostics().first_error(), nullptr);
+  EXPECT_EQ(ro_res.diagnostics().first_error_code(), ErrorCode::object_read_only_property);
+  EXPECT_EQ(ro_res.diagnostics().first_error()->instance_path.to_string(), "/id");
+  EXPECT_EQ(ro_res.diagnostics().first_error()->schema_path.to_string(), "/components/schemas/Pet/readOnly");
+
+  // Unknown operation -> route_not_found.
+  const auto unknown_op = doc.decode_request_body<PetDto>("missingOp", "application/json", valid_req.root(), bindings);
+  ASSERT_FALSE(unknown_op.has_value());
+  EXPECT_EQ(unknown_op.diagnostics().first_error_code(), ErrorCode::route_not_found);
+
+  // Unsupported media type -> media_type_unsupported.
+  const auto bad_mt = doc.decode_request_body<PetDto>("createPet", "text/plain", valid_req.root(), bindings);
+  ASSERT_FALSE(bad_mt.has_value());
+  EXPECT_EQ(bad_mt.diagnostics().first_error_code(), ErrorCode::media_type_unsupported);
+}
+
+TEST(OascppOpenApiDocument, decode_response_body_validates_and_decodes) {
+  auto compiled = oa::Document::compile(make_petstore_with_defaults_doc());
+  ASSERT_TRUE(compiled.has_value()) << compiled.error().message;
+  const oa::Document& doc = compiled.value();
+
+  oascpp::Bindings bindings;
+  ASSERT_TRUE(OASCPP_BIND(bindings, PetDto, oascpp::field("id", &PetDto::id), oascpp::field("name", &PetDto::name),
+                          oascpp::field("status", &PetDto::status), oascpp::field("secret", &PetDto::secret))
+                  .has_value());
+
+  const auto valid_resp = make_document(Json::object({{"id", 42}, {"name", "Fido"}}));
+  const auto by_id = doc.decode_response_body<PetDto>("createPet", 201, "application/json", valid_resp.root(), bindings);
+  ASSERT_TRUE(by_id.has_value());
+  ASSERT_TRUE(by_id.value().id.has_value());
+  EXPECT_EQ(*by_id.value().id, 42);
+  EXPECT_EQ(by_id.value().name, "Fido");
+  EXPECT_EQ(by_id.value().status, "available");
+  EXPECT_FALSE(by_id.value().secret.has_value());
+
+  const auto by_route =
+      doc.decode_response_body<PetDto>("post", "/pets", 201, "application/json; charset=utf-8", valid_resp.root(), bindings);
+  ASSERT_TRUE(by_route.has_value());
+  ASSERT_TRUE(by_route.value().id.has_value());
+  EXPECT_EQ(*by_route.value().id, 42);
+  EXPECT_EQ(by_route.value().name, "Fido");
+  EXPECT_EQ(by_route.value().status, "available");
+
+  // writeOnly property rejected under default AccessMode::response.
+  const auto writeonly_resp = make_document(Json::object({{"id", 42}, {"name", "Fido"}, {"secret", "leak"}}));
+  const auto wo_res =
+      doc.decode_response_body<PetDto>("createPet", 201, "application/json", writeonly_resp.root(), bindings);
+  ASSERT_FALSE(wo_res.has_value());
+  ASSERT_NE(wo_res.diagnostics().first_error(), nullptr);
+  EXPECT_EQ(wo_res.diagnostics().first_error_code(), ErrorCode::object_write_only_property);
+  EXPECT_EQ(wo_res.diagnostics().first_error()->instance_path.to_string(), "/secret");
+}
+
+TEST(OascppOpenApiDocument, decode_schema_decodes_named_component_and_reports_unknown) {
+  auto compiled = oa::Document::compile(make_petstore_with_defaults_doc());
+  ASSERT_TRUE(compiled.has_value()) << compiled.error().message;
+  const oa::Document& doc = compiled.value();
+
+  oascpp::Bindings bindings;
+  ASSERT_TRUE(OASCPP_BIND(bindings, PetDto, oascpp::field("id", &PetDto::id), oascpp::field("name", &PetDto::name),
+                          oascpp::field("status", &PetDto::status), oascpp::field("secret", &PetDto::secret))
+                  .has_value());
+
+  const auto pet = make_document(Json::object({{"id", 9}, {"name", "Rex"}, {"status", "adopted"}}));
+  const auto decoded = doc.decode_schema<PetDto>("Pet", pet.root(), bindings);
+  ASSERT_TRUE(decoded.has_value());
+  ASSERT_TRUE(decoded.value().id.has_value());
+  EXPECT_EQ(*decoded.value().id, 9);
+  EXPECT_EQ(decoded.value().name, "Rex");
+  EXPECT_EQ(decoded.value().status, "adopted");
+
+  const auto missing = doc.decode_schema<PetDto>("NoSuchSchema", pet.root(), bindings);
+  ASSERT_FALSE(missing.has_value());
+  EXPECT_EQ(missing.diagnostics().first_error_code(), ErrorCode::schema_invalid);
+}
+
 }  // namespace

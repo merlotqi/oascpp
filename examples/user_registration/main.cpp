@@ -1,6 +1,6 @@
-// Example: compile components.schemas.RegistrationRequest from an OpenAPI 3.1
-// document, validate every JSON input in data/, and decode a valid request into
-// the C++ structs below through oascpp::Bindings.
+// Example: compile an OpenAPI 3.1 document via oascpp::openapi::Document,
+// validate and decode every JSON input in data/ in one step via
+// Document::decode_request_body<RegistrationRequest>(...).
 //
 // Usage: oascpp_example_user_registration <openapi.json> <data-dir>
 
@@ -16,19 +16,17 @@
 #include <utility>
 #include <vector>
 
-#include <nlohmann/json.hpp>
-
 #include <oascpp/adapters/nlohmann_json.hpp>
 #include <oascpp/binding.hpp>
 #include <oascpp/error.hpp>
-#include <oascpp/schema/compiler.hpp>
+#include <oascpp/openapi/openapi.hpp>
 #include <oascpp/schema/formats.hpp>
-#include <oascpp/schema/schema.hpp>
 #include <oascpp/schema/std_regex.hpp>
 #include <oascpp/schema/validator.hpp>
 #include <oascpp/value.hpp>
 
 namespace js = oascpp::schema;
+namespace oa = oascpp::openapi;
 namespace jadapter = oascpp::adapters::nlohmann_json;
 
 using oascpp::Bindings;
@@ -37,7 +35,8 @@ using oascpp::field;
 namespace {
 
 constexpr std::string_view kBaseUri = "https://example.com/registration/openapi.json";
-constexpr std::string_view kSchemaReference = "#/components/schemas/RegistrationRequest";
+constexpr std::string_view kOperationId = "registerUser";
+constexpr std::string_view kMediaType = "application/json";
 
 // The structs mirror the OpenAPI components. The binding layer only assigns
 // fields, it never validates, so a member is std::optional exactly when the
@@ -196,25 +195,15 @@ int main(int argc, char** argv) {
   if (document_text.empty()) return report(error);
   auto parsed_document = jadapter::try_parse(document_text);
   if (!parsed_document) return report("openapi document: " + parsed_document.error().message);
-  const oascpp::ParsedDocument root_document = std::move(parsed_document.value());
-
-  js::CompileOptions compile_options;
+  oa::CompileOptions compile_options;
   compile_options.base_uri = std::string(kBaseUri);
-  compile_options.default_dialect = js::Dialect::openapi31;
 
-  js::SchemaCompileSession session(root_document, compile_options);
-  const auto entry = session.add_entry_by_reference(kSchemaReference, kBaseUri);
-  if (!entry) {
-    return report("compile " + std::string(kSchemaReference) + ": " + entry.error().message);
-  }
-  const js::SchemaId entry_id = entry.value();
-
-  auto finished = std::move(session).finish();
-  if (!finished) return report("finish: " + finished.error().message);
-  const js::CompiledSchema schema = std::move(finished.value());
+  auto compiled = oa::Document::compile(std::move(parsed_document.value()), std::move(compile_options));
+  if (!compiled) return report("compile openapi document: " + compiled.error().message);
+  const oa::Document api = std::move(compiled.value());
 
   // Register every struct that appears as a member type; the top-level type
-  // passed to decode() must be registered as well.
+  // passed to decode_request_body() must be registered as well.
   Bindings bindings;
   OASCPP_BIND(bindings, Address,
               field("street", &Address::street),
@@ -261,11 +250,9 @@ int main(int argc, char** argv) {
   js::ValidationOptions validation_options;
   validation_options.pattern_matcher = js::make_std_regex_matcher();
   validation_options.format_checker = js::make_default_format_checker(js::is_valid_std_regex);
-  validation_options.access_mode = js::AccessMode::request;
   validation_options.format_assertion = true;
-  const js::Validator validator(schema, validation_options);
 
-  std::cout << "compiled " << schema.entry_count() << " schema(s) from "
+  std::cout << "compiled " << api.schemas().entry_count() << " schema(s) from "
             << document_path.string() << ", " << inputs.size() << " input(s)\n";
 
   std::size_t checks = 0;
@@ -290,30 +277,20 @@ int main(int argc, char** argv) {
     }
     const oascpp::ParsedDocument instance = std::move(parsed_instance.value());
 
-    const oascpp::ValidationResult result = validator.validate(entry_id, instance.root());
-    const bool valid = result.ok() && result.complete();
+    auto decoded = api.decode_request_body<RegistrationRequest>(
+        kOperationId, kMediaType, instance.root(), bindings, validation_options);
     ++checks;
 
     if (expect_valid) {
-      if (!valid) {
-        ++failures;
-        std::cout << "FAIL " << name << ": expected valid, got "
-                  << (result.first_error() != nullptr
-                          ? std::string(oascpp::to_string(result.first_error_code()))
-                          : std::string("incomplete"))
-                  << '\n';
-        if (const oascpp::ValidationError* first = result.first_error(); first != nullptr) {
-          std::cout << "     at " << first->instance_path.to_string() << ": " << first->message
-                    << '\n';
-        }
-        continue;
-      }
-      auto decoded = bindings.decode<RegistrationRequest>(instance.root());
       if (!decoded.has_value()) {
         ++failures;
-        std::cout << "FAIL " << name << ": validated but the C++ binding failed\n";
-        if (const oascpp::ValidationError* first = decoded.diagnostics().first_error();
-            first != nullptr) {
+        const oascpp::ValidationResult& diag = decoded.diagnostics();
+        std::cout << "FAIL " << name << ": expected valid, got "
+                  << (diag.first_error() != nullptr
+                          ? std::string(oascpp::to_string(diag.first_error_code()))
+                          : std::string("incomplete"))
+                  << '\n';
+        if (const oascpp::ValidationError* first = diag.first_error(); first != nullptr) {
           std::cout << "     at " << first->instance_path.to_string() << ": " << first->message
                     << '\n';
         }
@@ -325,18 +302,22 @@ int main(int argc, char** argv) {
     }
 
     const std::string actual =
-        result.first_error() != nullptr
-            ? std::string(oascpp::to_string(result.first_error_code()))
-            : (valid ? std::string("valid") : std::string("incomplete"));
+        decoded.has_value()
+            ? std::string("valid")
+            : (decoded.diagnostics().first_error() != nullptr
+                   ? std::string(oascpp::to_string(decoded.diagnostics().first_error_code()))
+                   : std::string("incomplete"));
     if (actual == expected) {
       std::cout << "PASS " << name << " (" << actual << ")\n";
       continue;
     }
     ++failures;
     std::cout << "FAIL " << name << ": expected " << expected << ", got " << actual << '\n';
-    if (const oascpp::ValidationError* first = result.first_error(); first != nullptr) {
-      std::cout << "     at " << first->instance_path.to_string() << ": " << first->message
-                << '\n';
+    if (!decoded.has_value()) {
+      if (const oascpp::ValidationError* first = decoded.diagnostics().first_error(); first != nullptr) {
+        std::cout << "     at " << first->instance_path.to_string() << ": " << first->message
+                  << '\n';
+      }
     }
   }
 
