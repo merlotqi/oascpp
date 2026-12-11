@@ -16,6 +16,32 @@ constexpr const char* kHttpMethods[] = {
     "get", "put", "post", "delete", "options", "head", "patch", "trace",
 };
 
+constexpr const char* kAllStandardHttpMethods[] = {
+    "get", "put", "post", "delete", "options", "head", "patch", "trace", "query",
+};
+
+constexpr char ascii_lower_char(char ch) noexcept {
+  return (ch >= 'A' && ch <= 'Z') ? static_cast<char>(ch - 'A' + 'a') : ch;
+}
+
+std::string ascii_lower_string(std::string_view text) {
+  std::string out;
+  out.reserve(text.size());
+  for (const char ch : text) {
+    out.push_back(ascii_lower_char(ch));
+  }
+  return out;
+}
+
+bool is_standard_http_method(std::string_view lower_method) noexcept {
+  for (const char* standard : kAllStandardHttpMethods) {
+    if (lower_method == standard) {
+      return true;
+    }
+  }
+  return false;
+}
+
 }  // namespace
 
 Result<std::string> read_optional_string(ValueView obj, std::string_view field_name) {
@@ -76,6 +102,9 @@ Result<Parameter> OpenApiCompiler::parse_parameter(std::uint32_t doc_index, Valu
   Parameter param;
   param.name = std::string(name_val.as_string());
   param.location = std::string(in_val.as_string());
+  if (param.location == "querystring" && !profile_.allows_querystring) {
+    return Error{ErrorCode::invalid_value, "in: querystring is not supported in this OpenAPI version"};
+  }
   param.required = required.value();
   param.deprecated = deprecated.value();
   param.source = schema::DocumentRef{param_doc, param_view.index()};
@@ -87,6 +116,17 @@ Result<Parameter> OpenApiCompiler::parse_parameter(std::uint32_t doc_index, Valu
       return id.error();
     }
     param.schema = id.value();
+  } else {
+    const ValueView content_val = param_view.find("content");
+    if (content_val.valid()) {
+      Result<std::vector<MediaType>> content = parse_content(param_doc, content_val);
+      if (!content) {
+        return content.error();
+      }
+      if (!content.value().empty()) {
+        param.schema = content.value().front().schema;
+      }
+    }
   }
   return param;
 }
@@ -114,19 +154,41 @@ Result<std::vector<MediaType>> OpenApiCompiler::parse_content(std::uint32_t doc_
   std::vector<MediaType> media_types;
   media_types.reserve(content_val.size());
   for (const ValueView member : content_val) {
-    if (!member.is_object()) {
+    std::uint32_t mt_doc = doc_index;
+    ValueView mt_view = member;
+    if (member.is_object() && member.find("$ref").valid()) {
+      if (!profile_.allows_media_type_ref) {
+        return Error{ErrorCode::unexpected_field, "MediaType $ref is not supported in this OpenAPI version"};
+      }
+      const Result<void> resolved = resolve_ref_object(doc_index, member, mt_doc, mt_view);
+      if (!resolved) {
+        return resolved.error();
+      }
+    } else if (!member.is_object()) {
       return Error{ErrorCode::invalid_type, "media type object must be an object"};
     }
+
     MediaType mt;
     mt.media_type = std::string(member.key());
-    mt.source = schema::DocumentRef{doc_index, member.index()};
-    const ValueView schema_val = member.find("schema");
+    mt.source = schema::DocumentRef{mt_doc, mt_view.index()};
+    const ValueView schema_val = mt_view.find("schema");
     if (schema_val.valid()) {
-      const Result<schema::SchemaId> id = add_schema_entry(schema::DocumentRef{doc_index, schema_val.index()});
+      const Result<schema::SchemaId> id = add_schema_entry(schema::DocumentRef{mt_doc, schema_val.index()});
       if (!id) {
         return id.error();
       }
       mt.schema = id.value();
+    }
+    const ValueView item_schema_val = mt_view.find("itemSchema");
+    if (item_schema_val.valid()) {
+      if (!profile_.allows_item_schema) {
+        return Error{ErrorCode::unexpected_field, "itemSchema is not supported in this OpenAPI version"};
+      }
+      const Result<schema::SchemaId> id = add_schema_entry(schema::DocumentRef{mt_doc, item_schema_val.index()});
+      if (!id) {
+        return id.error();
+      }
+      mt.item_schema = id.value();
     }
     media_types.push_back(std::move(mt));
   }
@@ -233,18 +295,14 @@ Result<void> OpenApiCompiler::compile_path_item(ValueView path_member) {
   path_item.description = std::move(path_description.value());
   path_item.source = schema::DocumentRef{path_doc, path_view.index()};
 
-  for (const char* method : kHttpMethods) {
-    const ValueView op_view = path_view.find(method);
-    if (!op_view.valid()) {
-      continue;
-    }
+  auto compile_operation = [&](std::string_view method, ValueView op_view) -> Result<void> {
     if (!op_view.is_object()) {
       return Error{ErrorCode::invalid_type,
                    "operation " + std::string(method) + " on " + path_item.path_template + " must be an object"};
     }
 
     Operation op;
-    op.method = method;
+    op.method = std::string(method);
     op.path_template = path_item.path_template;
     op.source = schema::DocumentRef{path_doc, op_view.index()};
 
@@ -299,6 +357,20 @@ Result<void> OpenApiCompiler::compile_path_item(ValueView path_member) {
       }
     }
 
+    bool has_query = false;
+    bool has_querystring = false;
+    for (const Parameter& param : op.parameters) {
+      if (param.location == "query") {
+        has_query = true;
+      } else if (param.location == "querystring") {
+        has_querystring = true;
+      }
+    }
+    if (has_query && has_querystring) {
+      return Error{ErrorCode::invalid_value,
+                   "in: querystring cannot coexist with in: query parameters on the same operation"};
+    }
+
     // Parse optional requestBody.
     const ValueView rb_val = op_view.find("requestBody");
     if (rb_val.valid()) {
@@ -331,6 +403,60 @@ Result<void> OpenApiCompiler::compile_path_item(ValueView path_member) {
     }
     doc_.operations_.push_back(std::move(op));
     path_item.operation_indices.push_back(op_index);
+    return Result<void>{};
+  };
+
+  for (const char* method : kHttpMethods) {
+    const ValueView op_view = path_view.find(method);
+    if (!op_view.valid()) {
+      continue;
+    }
+    const Result<void> status = compile_operation(method, op_view);
+    if (!status) {
+      return status.error();
+    }
+  }
+
+  if (profile_.allows_query_method) {
+    const ValueView query_view = path_view.find("query");
+    if (query_view.valid()) {
+      const Result<void> status = compile_operation("query", query_view);
+      if (!status) {
+        return status.error();
+      }
+    }
+  }
+
+  const ValueView additional_ops = path_view.find("additionalOperations");
+  if (additional_ops.valid()) {
+    if (!profile_.allows_additional_operations) {
+      return Error{ErrorCode::unexpected_field, "additionalOperations is not supported in this OpenAPI version"};
+    }
+    if (!additional_ops.is_object()) {
+      return Error{ErrorCode::invalid_type, "additionalOperations must be an object"};
+    }
+    std::vector<std::string> seen_methods;
+    seen_methods.reserve(additional_ops.size());
+    for (const ValueView member : additional_ops) {
+      const std::string_view raw_method = member.key();
+      if (raw_method.empty()) {
+        return Error{ErrorCode::invalid_value, "additionalOperations method name must not be empty"};
+      }
+      std::string lower_method = ascii_lower_string(raw_method);
+      if (is_standard_http_method(lower_method)) {
+        return Error{ErrorCode::invalid_value,
+                     "additionalOperations must not redefine standard HTTP method: " + std::string(raw_method)};
+      }
+      if (std::find(seen_methods.begin(), seen_methods.end(), lower_method) != seen_methods.end()) {
+        return Error{ErrorCode::invalid_value,
+                     "duplicate method in additionalOperations: " + std::string(raw_method)};
+      }
+      seen_methods.push_back(std::move(lower_method));
+      const Result<void> status = compile_operation(raw_method, member);
+      if (!status) {
+        return status.error();
+      }
+    }
   }
 
   const std::size_t path_index = doc_.paths_.size();

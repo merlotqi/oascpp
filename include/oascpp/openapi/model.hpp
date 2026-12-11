@@ -24,6 +24,7 @@ struct Info {
 struct MediaType {
   std::string media_type;
   schema::SchemaId schema = schema::no_schema;
+  schema::SchemaId item_schema = schema::no_schema;
   schema::DocumentRef source;
 };
 
