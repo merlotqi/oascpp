@@ -222,6 +222,43 @@ Result<schema::SchemaId> Document::resolve_response_body_target(const Operation*
   return mt->schema;
 }
 
+Result<schema::SchemaId> Document::resolve_request_item_target(const Operation* op, std::string_view media_type) const {
+  if (op == nullptr) {
+    return Error{ErrorCode::route_not_found, "Operation not found"};
+  }
+  if (!op->request_body.has_value()) {
+    return Error{ErrorCode::request_body_missing, "Operation has no request body"};
+  }
+  const MediaType* mt = op->request_body->find_media_type(media_type);
+  if (mt == nullptr) {
+    return Error{ErrorCode::media_type_unsupported, "Unsupported request media type: " + std::string(media_type)};
+  }
+  if (mt->item_schema == schema::no_schema) {
+    return Error{ErrorCode::schema_invalid, "media type has no itemSchema"};
+  }
+  return mt->item_schema;
+}
+
+Result<schema::SchemaId> Document::resolve_response_item_target(const Operation* op, int status_code,
+                                                                std::string_view media_type) const {
+  if (op == nullptr) {
+    return Error{ErrorCode::route_not_found, "Operation not found"};
+  }
+  const Response* response = op->find_response(status_code);
+  if (response == nullptr) {
+    return Error{ErrorCode::response_status_unmatched,
+                 "No matching response for status code " + std::to_string(status_code)};
+  }
+  const MediaType* mt = response->find_media_type(media_type);
+  if (mt == nullptr) {
+    return Error{ErrorCode::media_type_unsupported, "Unsupported response media type: " + std::string(media_type)};
+  }
+  if (mt->item_schema == schema::no_schema) {
+    return Error{ErrorCode::schema_invalid, "media type has no itemSchema"};
+  }
+  return mt->item_schema;
+}
+
 ValidationResult Document::validate_schema(std::string_view schema_name, ValueView instance,
                                            schema::ValidationOptions options) const {
   const Result<schema::SchemaId> target = resolve_schema_target(schema_name);
@@ -276,6 +313,60 @@ ValidationResult Document::validate_response_body(std::string_view method, std::
                                                   schema::ValidationOptions options) const {
   const Result<schema::SchemaId> target =
       resolve_response_body_target(find_operation(method, path_template), status_code, media_type);
+  if (!target) {
+    return make_error_result(target.error());
+  }
+  if (options.access_mode == schema::AccessMode::none) {
+    options.access_mode = schema::AccessMode::response;
+  }
+  return schema::validate(compiled_schemas_, target.value(), instance, std::move(options));
+}
+
+ValidationResult Document::validate_request_item(std::string_view operation_id, std::string_view media_type,
+                                                 ValueView instance, schema::ValidationOptions options) const {
+  const Result<schema::SchemaId> target = resolve_request_item_target(find_operation(operation_id), media_type);
+  if (!target) {
+    return make_error_result(target.error());
+  }
+  if (options.access_mode == schema::AccessMode::none) {
+    options.access_mode = schema::AccessMode::request;
+  }
+  return schema::validate(compiled_schemas_, target.value(), instance, std::move(options));
+}
+
+ValidationResult Document::validate_request_item(std::string_view method, std::string_view path_template,
+                                                 std::string_view media_type, ValueView instance,
+                                                 schema::ValidationOptions options) const {
+  const Result<schema::SchemaId> target =
+      resolve_request_item_target(find_operation(method, path_template), media_type);
+  if (!target) {
+    return make_error_result(target.error());
+  }
+  if (options.access_mode == schema::AccessMode::none) {
+    options.access_mode = schema::AccessMode::request;
+  }
+  return schema::validate(compiled_schemas_, target.value(), instance, std::move(options));
+}
+
+ValidationResult Document::validate_response_item(std::string_view operation_id, int status_code,
+                                                  std::string_view media_type, ValueView instance,
+                                                  schema::ValidationOptions options) const {
+  const Result<schema::SchemaId> target =
+      resolve_response_item_target(find_operation(operation_id), status_code, media_type);
+  if (!target) {
+    return make_error_result(target.error());
+  }
+  if (options.access_mode == schema::AccessMode::none) {
+    options.access_mode = schema::AccessMode::response;
+  }
+  return schema::validate(compiled_schemas_, target.value(), instance, std::move(options));
+}
+
+ValidationResult Document::validate_response_item(std::string_view method, std::string_view path_template,
+                                                  int status_code, std::string_view media_type, ValueView instance,
+                                                  schema::ValidationOptions options) const {
+  const Result<schema::SchemaId> target =
+      resolve_response_item_target(find_operation(method, path_template), status_code, media_type);
   if (!target) {
     return make_error_result(target.error());
   }

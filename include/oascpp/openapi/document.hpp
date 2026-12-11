@@ -86,6 +86,23 @@ class Document {
                                                         ValueView instance,
                                                         schema::ValidationOptions options = {}) const;
 
+  [[nodiscard]] ValidationResult validate_request_item(std::string_view operation_id, std::string_view media_type,
+                                                       ValueView instance,
+                                                       schema::ValidationOptions options = {}) const;
+
+  [[nodiscard]] ValidationResult validate_request_item(std::string_view method, std::string_view path_template,
+                                                       std::string_view media_type, ValueView instance,
+                                                       schema::ValidationOptions options = {}) const;
+
+  [[nodiscard]] ValidationResult validate_response_item(std::string_view operation_id, int status_code,
+                                                        std::string_view media_type, ValueView instance,
+                                                        schema::ValidationOptions options = {}) const;
+
+  [[nodiscard]] ValidationResult validate_response_item(std::string_view method, std::string_view path_template,
+                                                        int status_code, std::string_view media_type,
+                                                        ValueView instance,
+                                                        schema::ValidationOptions options = {}) const;
+
   template <class T>
   [[nodiscard]] DecodeResult<T> decode_schema(std::string_view schema_name, ValueView instance,
                                               const Bindings& bindings,
@@ -147,6 +164,58 @@ class Document {
         bindings, std::move(validation_options), decode_options);
   }
 
+  template <class T>
+  [[nodiscard]] DecodeResult<T> decode_request_item(std::string_view operation_id, std::string_view media_type,
+                                                    ValueView instance, const Bindings& bindings,
+                                                    schema::ValidationOptions validation_options = {},
+                                                    DecodeOptions decode_options = {}) const {
+    if (validation_options.access_mode == schema::AccessMode::none) {
+      validation_options.access_mode = schema::AccessMode::request;
+    }
+    return decode_with_target<T>(resolve_request_item_target(find_operation(operation_id), media_type), instance,
+                                 bindings, std::move(validation_options), decode_options);
+  }
+
+  template <class T>
+  [[nodiscard]] DecodeResult<T> decode_request_item(std::string_view method, std::string_view path_template,
+                                                    std::string_view media_type, ValueView instance,
+                                                    const Bindings& bindings,
+                                                    schema::ValidationOptions validation_options = {},
+                                                    DecodeOptions decode_options = {}) const {
+    if (validation_options.access_mode == schema::AccessMode::none) {
+      validation_options.access_mode = schema::AccessMode::request;
+    }
+    return decode_with_target<T>(resolve_request_item_target(find_operation(method, path_template), media_type),
+                                 instance, bindings, std::move(validation_options), decode_options);
+  }
+
+  template <class T>
+  [[nodiscard]] DecodeResult<T> decode_response_item(std::string_view operation_id, int status_code,
+                                                     std::string_view media_type, ValueView instance,
+                                                     const Bindings& bindings,
+                                                     schema::ValidationOptions validation_options = {},
+                                                     DecodeOptions decode_options = {}) const {
+    if (validation_options.access_mode == schema::AccessMode::none) {
+      validation_options.access_mode = schema::AccessMode::response;
+    }
+    return decode_with_target<T>(resolve_response_item_target(find_operation(operation_id), status_code, media_type),
+                                 instance, bindings, std::move(validation_options), decode_options);
+  }
+
+  template <class T>
+  [[nodiscard]] DecodeResult<T> decode_response_item(std::string_view method, std::string_view path_template,
+                                                     int status_code, std::string_view media_type, ValueView instance,
+                                                     const Bindings& bindings,
+                                                     schema::ValidationOptions validation_options = {},
+                                                     DecodeOptions decode_options = {}) const {
+    if (validation_options.access_mode == schema::AccessMode::none) {
+      validation_options.access_mode = schema::AccessMode::response;
+    }
+    return decode_with_target<T>(
+        resolve_response_item_target(find_operation(method, path_template), status_code, media_type), instance,
+        bindings, std::move(validation_options), decode_options);
+  }
+
  private:
   friend class detail::OpenApiCompiler;
 
@@ -174,6 +243,10 @@ class Document {
   [[nodiscard]] Result<schema::SchemaId> resolve_request_body_target(const Operation* op,
                                                                      std::string_view media_type) const;
   [[nodiscard]] Result<schema::SchemaId> resolve_response_body_target(const Operation* op, int status_code,
+                                                                      std::string_view media_type) const;
+  [[nodiscard]] Result<schema::SchemaId> resolve_request_item_target(const Operation* op,
+                                                                     std::string_view media_type) const;
+  [[nodiscard]] Result<schema::SchemaId> resolve_response_item_target(const Operation* op, int status_code,
                                                                       std::string_view media_type) const;
 
   std::shared_ptr<const ParsedDocument> root_document_;

@@ -1,7 +1,9 @@
 #include <gtest/gtest.h>
 
+#include <cstdint>
 #include <memory>
 #include <oascpp/openapi/openapi.hpp>
+#include <optional>
 #include <string>
 
 #include "json_dsl.hpp"
@@ -689,6 +691,232 @@ TEST(OascppOpenApi32, supports_querystring_parameter_and_validates_constraints) 
     ASSERT_FALSE(res.has_value());
     EXPECT_EQ(res.error().code, ErrorCode::invalid_value);
   }
+}
+
+struct LogEntry {
+  std::optional<std::int64_t> id;
+  std::string message;
+  std::string level;
+};
+
+struct StreamEvent {
+  std::int64_t seq = 0;
+  std::string type;
+  std::optional<std::string> internal_token;
+};
+
+oascpp::ParsedDocument make_streaming_3_2_doc() {
+  return make_document(Json::object({
+      {"openapi", "3.2.0"},
+      {"info", Json::object({{"title", "Streaming API"}, {"version", "1.0.0"}})},
+      {"paths",
+       Json::object({
+           {"/logs",
+            Json::object({
+                {"post",
+                 Json::object({
+                     {"operationId", "ingestLogs"},
+                     {"requestBody",
+                      Json::object({
+                          {"required", true},
+                          {"content",
+                           Json::object({
+                               {"application/jsonl",
+                                Json::object({
+                                    {"itemSchema",
+                                     Json::object({
+                                         {"type", "object"},
+                                         {"properties",
+                                          Json::object({
+                                              {"id", Json::object({{"type", "integer"}, {"readOnly", true}})},
+                                              {"message", Json::object({{"type", "string"}, {"minLength", 1}})},
+                                              {"level", Json::object({{"type", "string"}, {"default", "info"}})},
+                                          })},
+                                         {"required", Json::array({"message"})},
+                                     })},
+                                })},
+                               {"application/json",
+                                Json::object({
+                                    {"schema", Json::object({{"type", "object"}})},
+                                })},
+                           })},
+                      })},
+                     {"responses", Json::object({{"202", Json::object({{"description", "Accepted"}})}})},
+                 })},
+            })},
+           {"/events",
+            Json::object({
+                {"get",
+                 Json::object({
+                     {"operationId", "streamEvents"},
+                     {"responses",
+                      Json::object({
+                          {"200",
+                           Json::object({
+                               {"description", "Event stream"},
+                               {"content",
+                                Json::object({
+                                    {"text/event-stream",
+                                     Json::object({
+                                         {"itemSchema",
+                                          Json::object({
+                                              {"type", "object"},
+                                              {"properties",
+                                               Json::object({
+                                                   {"seq", Json::object({{"type", "integer"}})},
+                                                   {"type", Json::object({{"type", "string"}})},
+                                                   {"internal_token",
+                                                    Json::object({{"type", "string"}, {"writeOnly", true}})},
+                                               })},
+                                              {"required", Json::array({"seq", "type"})},
+                                          })},
+                                     })},
+                                    {"application/json",
+                                     Json::object({
+                                         {"schema", Json::object({{"type", "object"}})},
+                                     })},
+                                })},
+                           })},
+                      })},
+                 })},
+            })},
+       })},
+  }));
+}
+
+TEST(OascppOpenApi32, validates_and_decodes_streaming_request_items) {
+  const auto compiled = oa::Document::compile(make_streaming_3_2_doc());
+  ASSERT_TRUE(compiled.has_value()) << compiled.error().message;
+  const oa::Document& doc = compiled.value();
+
+  oascpp::Bindings bindings;
+  ASSERT_TRUE(OASCPP_BIND(bindings, LogEntry, oascpp::field("id", &LogEntry::id),
+                          oascpp::field("message", &LogEntry::message), oascpp::field("level", &LogEntry::level))
+                  .has_value());
+
+  const auto valid_item = make_document(Json::object({{"message", "service started"}}));
+  const auto valid_with_level = make_document(Json::object({{"message", "disk low"}, {"level", "warn"}}));
+  const auto readonly_item = make_document(Json::object({{"id", 101}, {"message", "tampered"}}));
+  const auto bad_item = make_document(Json::object({{"message", ""}}));
+
+  // validate_request_item (operationId and method+path overloads)
+  EXPECT_TRUE(doc.validate_request_item("ingestLogs", "application/jsonl", valid_item.root()).ok());
+  EXPECT_TRUE(doc.validate_request_item("POST", "/logs", "application/jsonl; charset=utf-8", valid_item.root()).ok());
+  EXPECT_FALSE(doc.validate_request_item("ingestLogs", "application/jsonl", bad_item.root()).ok());
+
+  const auto ro_val_id = doc.validate_request_item("ingestLogs", "application/jsonl", readonly_item.root());
+  EXPECT_FALSE(ro_val_id.ok());
+  EXPECT_EQ(ro_val_id.first_error_code(), ErrorCode::object_read_only_property);
+
+  const auto ro_val_route = doc.validate_request_item("POST", "/logs", "application/jsonl", readonly_item.root());
+  EXPECT_FALSE(ro_val_route.ok());
+  EXPECT_EQ(ro_val_route.first_error_code(), ErrorCode::object_read_only_property);
+
+  // decode_request_item<T> (operationId overload, including default fallback)
+  const auto dec_by_id =
+      doc.decode_request_item<LogEntry>("ingestLogs", "application/jsonl", valid_item.root(), bindings);
+  ASSERT_TRUE(dec_by_id.has_value());
+  EXPECT_FALSE(dec_by_id.value().id.has_value());
+  EXPECT_EQ(dec_by_id.value().message, "service started");
+  EXPECT_EQ(dec_by_id.value().level, "info");
+
+  // decode_request_item<T> (method+path overload)
+  const auto dec_by_route = doc.decode_request_item<LogEntry>("post", "/logs", "application/jsonl; charset=utf-8",
+                                                              valid_with_level.root(), bindings);
+  ASSERT_TRUE(dec_by_route.has_value());
+  EXPECT_FALSE(dec_by_route.value().id.has_value());
+  EXPECT_EQ(dec_by_route.value().message, "disk low");
+  EXPECT_EQ(dec_by_route.value().level, "warn");
+
+  // readOnly rejection in decode_request_item<T>
+  const auto dec_ro =
+      doc.decode_request_item<LogEntry>("POST", "/logs", "application/jsonl", readonly_item.root(), bindings);
+  ASSERT_FALSE(dec_ro.has_value());
+  EXPECT_EQ(dec_ro.diagnostics().first_error_code(), ErrorCode::object_read_only_property);
+
+  // Media type without itemSchema -> schema_invalid
+  const auto no_item_val = doc.validate_request_item("ingestLogs", "application/json", valid_item.root());
+  EXPECT_FALSE(no_item_val.ok());
+  EXPECT_EQ(no_item_val.first_error_code(), ErrorCode::schema_invalid);
+
+  const auto no_item_dec =
+      doc.decode_request_item<LogEntry>("ingestLogs", "application/json", valid_item.root(), bindings);
+  ASSERT_FALSE(no_item_dec.has_value());
+  EXPECT_EQ(no_item_dec.diagnostics().first_error_code(), ErrorCode::schema_invalid);
+}
+
+TEST(OascppOpenApi32, validates_and_decodes_streaming_response_items) {
+  const auto compiled = oa::Document::compile(make_streaming_3_2_doc());
+  ASSERT_TRUE(compiled.has_value()) << compiled.error().message;
+  const oa::Document& doc = compiled.value();
+
+  oascpp::Bindings bindings;
+  ASSERT_TRUE(OASCPP_BIND(bindings, StreamEvent, oascpp::field("seq", &StreamEvent::seq),
+                          oascpp::field("type", &StreamEvent::type),
+                          oascpp::field("internal_token", &StreamEvent::internal_token))
+                  .has_value());
+
+  const auto valid_event = make_document(Json::object({{"seq", 42}, {"type", "heartbeat"}}));
+  const auto writeonly_event =
+      make_document(Json::object({{"seq", 43}, {"type", "secret"}, {"internal_token", "tok_xyz"}}));
+  const auto bad_event = make_document(Json::object({{"seq", "forty-two"}, {"type", "heartbeat"}}));
+
+  // validate_response_item (operationId and method+path overloads)
+  EXPECT_TRUE(doc.validate_response_item("streamEvents", 200, "text/event-stream", valid_event.root()).ok());
+  EXPECT_TRUE(
+      doc.validate_response_item("GET", "/events", 200, "text/event-stream; charset=utf-8", valid_event.root()).ok());
+  EXPECT_FALSE(doc.validate_response_item("streamEvents", 200, "text/event-stream", bad_event.root()).ok());
+
+  const auto wo_val_id = doc.validate_response_item("streamEvents", 200, "text/event-stream", writeonly_event.root());
+  EXPECT_FALSE(wo_val_id.ok());
+  EXPECT_EQ(wo_val_id.first_error_code(), ErrorCode::object_write_only_property);
+
+  const auto wo_val_route =
+      doc.validate_response_item("GET", "/events", 200, "text/event-stream", writeonly_event.root());
+  EXPECT_FALSE(wo_val_route.ok());
+  EXPECT_EQ(wo_val_route.first_error_code(), ErrorCode::object_write_only_property);
+
+  // decode_response_item<T> (operationId overload)
+  const auto dec_by_id =
+      doc.decode_response_item<StreamEvent>("streamEvents", 200, "text/event-stream", valid_event.root(), bindings);
+  ASSERT_TRUE(dec_by_id.has_value());
+  EXPECT_EQ(dec_by_id.value().seq, 42);
+  EXPECT_EQ(dec_by_id.value().type, "heartbeat");
+  EXPECT_FALSE(dec_by_id.value().internal_token.has_value());
+
+  // decode_response_item<T> (method+path overload)
+  const auto dec_by_route = doc.decode_response_item<StreamEvent>(
+      "get", "/events", 200, "text/event-stream; charset=utf-8", valid_event.root(), bindings);
+  ASSERT_TRUE(dec_by_route.has_value());
+  EXPECT_EQ(dec_by_route.value().seq, 42);
+  EXPECT_EQ(dec_by_route.value().type, "heartbeat");
+  EXPECT_FALSE(dec_by_route.value().internal_token.has_value());
+
+  // writeOnly rejection in decode_response_item<T>
+  const auto dec_wo = doc.decode_response_item<StreamEvent>("streamEvents", 200, "text/event-stream",
+                                                            writeonly_event.root(), bindings);
+  ASSERT_FALSE(dec_wo.has_value());
+  EXPECT_EQ(dec_wo.diagnostics().first_error_code(), ErrorCode::object_write_only_property);
+
+  // Media type without itemSchema -> schema_invalid
+  const auto no_item_val_id = doc.validate_response_item("streamEvents", 200, "application/json", valid_event.root());
+  EXPECT_FALSE(no_item_val_id.ok());
+  EXPECT_EQ(no_item_val_id.first_error_code(), ErrorCode::schema_invalid);
+
+  const auto no_item_val_route =
+      doc.validate_response_item("GET", "/events", 200, "application/json", valid_event.root());
+  EXPECT_FALSE(no_item_val_route.ok());
+  EXPECT_EQ(no_item_val_route.first_error_code(), ErrorCode::schema_invalid);
+
+  const auto no_item_dec_id =
+      doc.decode_response_item<StreamEvent>("streamEvents", 200, "application/json", valid_event.root(), bindings);
+  ASSERT_FALSE(no_item_dec_id.has_value());
+  EXPECT_EQ(no_item_dec_id.diagnostics().first_error_code(), ErrorCode::schema_invalid);
+
+  const auto no_item_dec_route =
+      doc.decode_response_item<StreamEvent>("GET", "/events", 200, "application/json", valid_event.root(), bindings);
+  ASSERT_FALSE(no_item_dec_route.has_value());
+  EXPECT_EQ(no_item_dec_route.diagnostics().first_error_code(), ErrorCode::schema_invalid);
 }
 
 }  // namespace
