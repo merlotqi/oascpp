@@ -122,6 +122,8 @@ needs:
 - `examples/main.cpp` compiles each referenced component once, validates the
   instances with `AccessMode::request` / `AccessMode::response`, and prints
   PASS/FAIL with the first error path.
+- JSON files follow the Prettier configuration in `.prettierrc.json`; check
+  formatting with `npx prettier --check "**/*.json"`.
 
 Build with `-DOASCPP_BUILD_EXAMPLES=ON` (the default) and run the registered test:
 
