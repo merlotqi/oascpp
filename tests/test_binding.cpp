@@ -2,7 +2,11 @@
 
 #include <cstdint>
 #include <limits>
+#include <map>
 #include <oascpp/binding.hpp>
+#include <optional>
+#include <string>
+#include <unordered_map>
 #include <utility>
 
 #include "binding_fixture.hpp"
@@ -90,4 +94,209 @@ TEST(Oascpp, binding_checks_integer_limits_and_missing_registration) {
   const auto object = make_document(Json::object({}));
   const auto missing = bindings.decode<User>(object.root());
   EXPECT_TRUE(!missing && missing.diagnostics().first_error_code() == oascpp::ErrorCode::binding_not_registered);
+}
+
+namespace {
+
+struct MapHolder {
+  std::map<std::string, int> counts;
+  std::unordered_map<std::string, std::string> labels;
+};
+
+enum class PetStatus {
+  available,
+  pending,
+  sold,
+};
+
+enum class UnregisteredEnum {
+  first,
+  second,
+};
+
+struct Pet {
+  std::string name;
+  PetStatus status = PetStatus::available;
+};
+
+struct CustomTag {
+  std::string prefix;
+  std::string value;
+};
+
+struct TaggedItem {
+  CustomTag primary;
+  std::optional<CustomTag> secondary;
+};
+
+}  // namespace
+
+TEST(Oascpp, binding_decodes_maps_and_reports_member_error_paths) {
+  oascpp::Bindings bindings;
+  const auto reg = bindings.bind<MapHolder>(oascpp::field("counts", &MapHolder::counts),
+                                            oascpp::field("labels", &MapHolder::labels));
+  EXPECT_TRUE(reg.has_value());
+
+  const auto valid_doc = make_document(Json::object({
+      {"counts", Json::object({{"apples", 3}, {"oranges", 5}})},
+      {"labels", Json::object({{"env", "prod"}, {"tier", "gold"}})},
+  }));
+  const auto decoded = bindings.decode<MapHolder>(valid_doc.root());
+  ASSERT_TRUE(decoded.has_value());
+  EXPECT_EQ(decoded.value().counts.size(), 2u);
+  EXPECT_EQ(decoded.value().counts.at("apples"), 3);
+  EXPECT_EQ(decoded.value().counts.at("oranges"), 5);
+  EXPECT_EQ(decoded.value().labels.size(), 2u);
+  EXPECT_EQ(decoded.value().labels.at("env"), "prod");
+  EXPECT_EQ(decoded.value().labels.at("tier"), "gold");
+
+  const auto invalid_doc = make_document(Json::object({
+      {"counts", Json::object({{"good", 1}, {"bad", "not-an-int"}})},
+      {"labels", Json::array({})},
+  }));
+  const auto failed = bindings.decode<MapHolder>(invalid_doc.root());
+  ASSERT_FALSE(failed.has_value());
+  const auto& errors = failed.diagnostics().errors();
+  ASSERT_EQ(errors.size(), 2u);
+  EXPECT_EQ(errors[0].instance_path.to_string(), "/counts/bad");
+  EXPECT_EQ(errors[0].code, oascpp::ErrorCode::type_mismatch);
+  EXPECT_EQ(errors[1].instance_path.to_string(), "/labels");
+  EXPECT_EQ(errors[1].code, oascpp::ErrorCode::type_mismatch);
+}
+
+TEST(Oascpp, binding_decodes_enums_and_reports_errors) {
+  oascpp::Bindings bindings;
+  const auto enum_reg = bindings.bind_enum<PetStatus>({
+      {"available", PetStatus::available},
+      {"pending", PetStatus::pending},
+      {"sold", PetStatus::sold},
+  });
+  EXPECT_TRUE(enum_reg.has_value());
+  const auto pet_reg = bindings.bind<Pet>(oascpp::field("name", &Pet::name), oascpp::field("status", &Pet::status));
+  EXPECT_TRUE(pet_reg.has_value());
+
+  const auto valid_doc = make_document(Json::object({{"name", "Fido"}, {"status", "pending"}}));
+  const auto ok = bindings.decode<Pet>(valid_doc.root());
+  ASSERT_TRUE(ok.has_value());
+  EXPECT_EQ(ok.value().name, "Fido");
+  EXPECT_EQ(ok.value().status, PetStatus::pending);
+
+  const auto unknown_doc = make_document(Json::object({{"name", "Fido"}, {"status", "adopted"}}));
+  const auto unknown = bindings.decode<Pet>(unknown_doc.root());
+  ASSERT_FALSE(unknown.has_value());
+  ASSERT_EQ(unknown.diagnostics().errors().size(), 1u);
+  EXPECT_EQ(unknown.diagnostics().errors()[0].instance_path.to_string(), "/status");
+  EXPECT_EQ(unknown.diagnostics().errors()[0].code, oascpp::ErrorCode::enum_mismatch);
+
+  const auto non_string_doc = make_document(Json::object({{"name", "Fido"}, {"status", 42}}));
+  const auto non_string = bindings.decode<Pet>(non_string_doc.root());
+  ASSERT_FALSE(non_string.has_value());
+  ASSERT_EQ(non_string.diagnostics().errors().size(), 1u);
+  EXPECT_EQ(non_string.diagnostics().errors()[0].instance_path.to_string(), "/status");
+  EXPECT_EQ(non_string.diagnostics().errors()[0].code, oascpp::ErrorCode::type_mismatch);
+
+  const auto unreg_doc = make_document(Json("first"));
+  const auto unreg = bindings.decode<UnregisteredEnum>(unreg_doc.root());
+  ASSERT_FALSE(unreg.has_value());
+  EXPECT_EQ(unreg.diagnostics().first_error_code(), oascpp::ErrorCode::binding_not_registered);
+}
+
+TEST(Oascpp, binding_decodes_custom_types_including_optional) {
+  oascpp::Bindings bindings;
+  const auto custom_reg = bindings.bind_custom<CustomTag>([](oascpp::ValueView input) -> oascpp::Result<CustomTag> {
+    if (!input.is_string()) {
+      return oascpp::Error{oascpp::ErrorCode::type_mismatch, "expected prefix:value string"};
+    }
+    const std::string_view text = input.as_string();
+    const std::size_t colon = text.find(':');
+    if (colon == std::string_view::npos) {
+      return oascpp::Error{oascpp::ErrorCode::invalid_value, "missing ':' separator"};
+    }
+    return CustomTag{std::string(text.substr(0, colon)), std::string(text.substr(colon + 1))};
+  });
+  EXPECT_TRUE(custom_reg.has_value());
+
+  const auto item_reg = bindings.bind<TaggedItem>(oascpp::field("primary", &TaggedItem::primary),
+                                                  oascpp::field("secondary", &TaggedItem::secondary));
+  EXPECT_TRUE(item_reg.has_value());
+
+  // Both present
+  const auto present_doc = make_document(Json::object({{"primary", "env:prod"}, {"secondary", "team:core"}}));
+  const auto present = bindings.decode<TaggedItem>(present_doc.root());
+  ASSERT_TRUE(present.has_value());
+  EXPECT_EQ(present.value().primary.prefix, "env");
+  EXPECT_EQ(present.value().primary.value, "prod");
+  ASSERT_TRUE(present.value().secondary.has_value());
+  EXPECT_EQ(present.value().secondary->prefix, "team");
+  EXPECT_EQ(present.value().secondary->value, "core");
+
+  // Optional missing -> std::nullopt
+  const auto missing_opt_doc = make_document(Json::object({{"primary", "env:dev"}}));
+  const auto missing_opt = bindings.decode<TaggedItem>(missing_opt_doc.root());
+  ASSERT_TRUE(missing_opt.has_value());
+  EXPECT_FALSE(missing_opt.value().secondary.has_value());
+
+  // Optional null -> std::nullopt
+  const auto null_opt_doc = make_document(Json::object({{"primary", "env:dev"}, {"secondary", nullptr}}));
+  const auto null_opt = bindings.decode<TaggedItem>(null_opt_doc.root());
+  ASSERT_TRUE(null_opt.has_value());
+  EXPECT_FALSE(null_opt.value().secondary.has_value());
+
+  // Invalid custom value -> type_mismatch
+  const auto bad_type_doc = make_document(Json::object({{"primary", 123}}));
+  const auto bad_type = bindings.decode<TaggedItem>(bad_type_doc.root());
+  ASSERT_FALSE(bad_type.has_value());
+  ASSERT_EQ(bad_type.diagnostics().errors().size(), 1u);
+  EXPECT_EQ(bad_type.diagnostics().errors()[0].instance_path.to_string(), "/primary");
+  EXPECT_EQ(bad_type.diagnostics().errors()[0].code, oascpp::ErrorCode::type_mismatch);
+}
+
+TEST(Oascpp, binding_returns_error_on_duplicate_registration) {
+  oascpp::Bindings bindings;
+  EXPECT_TRUE(bindings.bind<Pet>(oascpp::field("name", &Pet::name)).has_value());
+  const auto dup_struct = bindings.bind<Pet>(oascpp::field("name", &Pet::name));
+  EXPECT_FALSE(dup_struct.has_value());
+  EXPECT_EQ(dup_struct.error().code, oascpp::ErrorCode::invalid_value);
+
+  const auto dup_custom_over_struct = bindings.bind_custom<Pet>([](oascpp::ValueView) -> oascpp::Result<Pet> {
+    return Pet{};
+  });
+  EXPECT_FALSE(dup_custom_over_struct.has_value());
+  EXPECT_EQ(dup_custom_over_struct.error().code, oascpp::ErrorCode::invalid_value);
+
+  EXPECT_TRUE(bindings.bind_enum<PetStatus>({{"available", PetStatus::available}}).has_value());
+  const auto dup_enum = bindings.bind_enum<PetStatus>({{"sold", PetStatus::sold}});
+  EXPECT_FALSE(dup_enum.has_value());
+  EXPECT_EQ(dup_enum.error().code, oascpp::ErrorCode::invalid_value);
+
+  EXPECT_TRUE(bindings.bind_custom<CustomTag>([](oascpp::ValueView) -> oascpp::Result<CustomTag> {
+    return CustomTag{};
+  }).has_value());
+  const auto dup_custom = bindings.bind_custom<CustomTag>([](oascpp::ValueView) -> oascpp::Result<CustomTag> {
+    return CustomTag{};
+  });
+  EXPECT_FALSE(dup_custom.has_value());
+  EXPECT_EQ(dup_custom.error().code, oascpp::ErrorCode::invalid_value);
+
+  const auto dup_struct_over_custom = bindings.bind<CustomTag>(oascpp::field("prefix", &CustomTag::prefix));
+  EXPECT_FALSE(dup_struct_over_custom.has_value());
+  EXPECT_EQ(dup_struct_over_custom.error().code, oascpp::ErrorCode::invalid_value);
+}
+
+TEST(Oascpp, decode_result_static_factories) {
+  const auto ok = oascpp::DecodeResult<int>::from_value(42);
+  EXPECT_TRUE(ok.has_value());
+  EXPECT_TRUE(static_cast<bool>(ok));
+  EXPECT_EQ(ok.value(), 42);
+
+  oascpp::ValidationResult errors;
+  oascpp::ValidationError err;
+  err.code = oascpp::ErrorCode::type_mismatch;
+  err.message = "bad value";
+  errors.add_error(std::move(err));
+
+  const auto fail = oascpp::DecodeResult<int>::from_diagnostics(std::move(errors));
+  EXPECT_FALSE(fail.has_value());
+  EXPECT_FALSE(static_cast<bool>(fail));
+  EXPECT_EQ(fail.diagnostics().first_error_code(), oascpp::ErrorCode::type_mismatch);
 }

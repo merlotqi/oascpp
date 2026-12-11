@@ -4,12 +4,14 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <initializer_list>
 #include <limits>
+#include <map>
 #include <memory>
 #include <oascpp/error.hpp>
+#include <oascpp/result.hpp>
 #include <oascpp/value.hpp>
 #include <optional>
-#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -24,6 +26,13 @@ namespace oascpp {
 template <class T>
 class DecodeResult {
  public:
+  [[nodiscard]] static DecodeResult<T> from_value(T value) {
+    return DecodeResult<T>(std::in_place_index<0>, std::move(value));
+  }
+  [[nodiscard]] static DecodeResult<T> from_diagnostics(ValidationResult errors) {
+    return DecodeResult<T>(std::in_place_index<1>, std::move(errors));
+  }
+
   [[nodiscard]] bool has_value() const noexcept { return storage_.index() == 0; }
   explicit operator bool() const noexcept { return has_value(); }
 
@@ -66,6 +75,15 @@ inline constexpr bool is_bound_vector = false;
 
 template <class T, class Allocator>
 inline constexpr bool is_bound_vector<std::vector<T, Allocator>> = true;
+
+template <class T>
+inline constexpr bool is_bound_map = false;
+
+template <class V, class Compare, class Allocator>
+inline constexpr bool is_bound_map<std::map<std::string, V, Compare, Allocator>> = true;
+
+template <class V, class Hash, class KeyEqual, class Allocator>
+inline constexpr bool is_bound_map<std::unordered_map<std::string, V, Hash, KeyEqual, Allocator>> = true;
 
 struct DecodeContext {
   ErrorPath path;
@@ -122,7 +140,12 @@ bool assign_integer(NumberView number, T& output) {
 class Bindings {
  public:
   template <class T, class... Fields>
-  void bind(Fields... fields) {
+  Result<void> bind(Fields... fields) {
+    static_assert(!std::is_const_v<T> && !std::is_volatile_v<T> && !std::is_reference_v<T>,
+                  "bound type must be an unqualified non-reference type");
+    if (decoders_.find(typeid(T)) != decoders_.end() || custom_decoders_.find(typeid(T)) != custom_decoders_.end()) {
+      return Error{ErrorCode::invalid_value, "C++ type is already registered"};
+    }
     const auto decode = [fields...](const Bindings& bindings, detail::DecodeContext& context, ValueView input,
                                     void* destination) {
       auto& output = *static_cast<T*>(destination);
@@ -131,13 +154,67 @@ class Bindings {
       ((ok = bindings.decode_member(context, input, output, fields) && ok), ...);
       return ok;
     };
-    if (!decoders_.emplace(typeid(T), decode).second) {
-      throw std::logic_error("oascpp: C++ type is already registered");
+    decoders_.emplace(typeid(T), decode);
+    return Result<void>{};
+  }
+
+  template <class E>
+  Result<void> bind_enum(std::initializer_list<std::pair<std::string_view, E>> entries) {
+    static_assert(!std::is_const_v<E> && !std::is_volatile_v<E> && !std::is_reference_v<E>,
+                  "bound type must be an unqualified non-reference type");
+    static_assert(std::is_enum_v<E>, "bind_enum requires an enum type");
+    if (decoders_.find(typeid(E)) != decoders_.end() || custom_decoders_.find(typeid(E)) != custom_decoders_.end()) {
+      return Error{ErrorCode::invalid_value, "C++ type is already registered"};
     }
+    std::vector<std::pair<std::string, E>> table;
+    table.reserve(entries.size());
+    for (const auto& entry : entries) {
+      table.emplace_back(std::string(entry.first), entry.second);
+    }
+    const auto decode = [table = std::move(table)](const Bindings&, detail::DecodeContext& context, ValueView input,
+                                                   void* destination) {
+      if (!input.is_string()) {
+        return context.report(ErrorCode::type_mismatch, "expected a string for enum", input, "string");
+      }
+      const std::string_view text = input.as_string();
+      for (const auto& entry : table) {
+        if (entry.first == text) {
+          *static_cast<E*>(destination) = entry.second;
+          return true;
+        }
+      }
+      return context.report(ErrorCode::enum_mismatch, "unknown enum value", input);
+    };
+    decoders_.emplace(typeid(E), decode);
+    return Result<void>{};
+  }
+
+  template <class T, class Fn>
+  Result<void> bind_custom(Fn&& decoder) {
+    static_assert(!std::is_const_v<T> && !std::is_volatile_v<T> && !std::is_reference_v<T>,
+                  "bound type must be an unqualified non-reference type");
+    static_assert(!detail::is_bound_optional<T>, "bind_custom registers T directly, not std::optional<T>");
+    if (custom_decoders_.find(typeid(T)) != custom_decoders_.end() || decoders_.find(typeid(T)) != decoders_.end()) {
+      return Error{ErrorCode::invalid_value, "C++ type is already registered"};
+    }
+    auto fn = std::make_shared<std::decay_t<Fn>>(std::forward<Fn>(decoder));
+    const auto decode = [fn = std::move(fn)](const Bindings&, detail::DecodeContext& context, ValueView input,
+                                             void* destination) {
+      Result<T> res = (*fn)(input);
+      if (!res) {
+        return context.report(res.error().code, res.error().message, input);
+      }
+      *static_cast<T*>(destination) = std::move(res).value();
+      return true;
+    };
+    custom_decoders_.emplace(typeid(T), decode);
+    return Result<void>{};
   }
 
   template <class T>
   [[nodiscard]] DecodeResult<T> decode(ValueView input) const {
+    static_assert(!std::is_const_v<T> && !std::is_volatile_v<T> && !std::is_reference_v<T>,
+                  "bound type must be an unqualified non-reference type");
     detail::DecodeContext context;
     T output{};
     if (decode_value(context, input, output)) {
@@ -158,6 +235,8 @@ class Bindings {
 
   template <class T>
   bool decode_value(detail::DecodeContext& context, ValueView input, T& output) const {
+    static_assert(!std::is_const_v<T> && !std::is_volatile_v<T> && !std::is_reference_v<T>,
+                  "bound type must be an unqualified non-reference type");
     if (!input.valid() && !detail::is_bound_optional<T>) {
       return context.report(ErrorCode::missing_field, "value needed by the C++ binding is missing", input);
     }
@@ -167,72 +246,103 @@ class Bindings {
         return true;
       }
       return decode_value(context, input, output.emplace());
-    } else if constexpr (std::is_same_v<T, bool>) {
-      if (!input.is_boolean()) {
-        return context.report(ErrorCode::type_mismatch, "expected a boolean", input, "boolean");
-      }
-      output = input.as_boolean();
-      return true;
-    } else if constexpr (std::is_integral_v<T>) {
-      if (!input.is_number()) {
-        return context.report(ErrorCode::type_mismatch, "expected an integer", input, "integer");
-      }
-      if (!detail::assign_integer(input.as_number(), output)) {
-        return context.report(ErrorCode::invalid_value, "value cannot be represented as the C++ integer type", input,
-                              "integer in range");
-      }
-      return true;
-    } else if constexpr (std::is_floating_point_v<T>) {
-      if (!input.is_number()) {
-        return context.report(ErrorCode::type_mismatch, "expected a number", input, "number");
-      }
-      const double value = input.as_double();
-      if (!std::isfinite(value) || value < std::numeric_limits<T>::lowest() || value > std::numeric_limits<T>::max()) {
-        return context.report(ErrorCode::invalid_value, "value is outside the C++ floating-point range", input,
-                              "finite number in range");
-      }
-      output = static_cast<T>(value);
-      return true;
-    } else if constexpr (std::is_same_v<T, std::string>) {
-      if (!input.is_string()) {
-        return context.report(ErrorCode::type_mismatch, "expected a string", input, "string");
-      }
-      output = input.as_string();
-      return true;
-    } else if constexpr (detail::is_bound_vector<T>) {
-      if (!input.is_array()) {
-        return context.report(ErrorCode::type_mismatch, "expected an array", input, "array");
-      }
-      output.clear();
-      output.reserve(input.size());
-      bool ok = true;
-      std::size_t index = 0;
-      for (ValueView child : input) {
-        context.path.push_index(index++);
-        typename T::value_type element{};
-        if (decode_value(context, child, element)) {
-          output.push_back(std::move(element));
-        } else {
-          ok = false;
-        }
-        context.path.pop_back();
-      }
-      return ok;
     } else {
-      static_assert(std::is_class_v<T>, "Unsupported oascpp binding type");
-      const auto decoder = decoders_.find(typeid(T));
-      if (decoder == decoders_.end()) {
-        return context.report(ErrorCode::binding_not_registered, "C++ type has no registered object binding", input);
+      const auto custom = custom_decoders_.find(typeid(T));
+      if (custom != custom_decoders_.end()) {
+        return custom->second(*this, context, input, std::addressof(output));
       }
-      if (!input.is_object()) {
-        return context.report(ErrorCode::type_mismatch, "expected an object", input, "object");
+      if constexpr (std::is_same_v<T, bool>) {
+        if (!input.is_boolean()) {
+          return context.report(ErrorCode::type_mismatch, "expected a boolean", input, "boolean");
+        }
+        output = input.as_boolean();
+        return true;
+      } else if constexpr (std::is_integral_v<T>) {
+        if (!input.is_number()) {
+          return context.report(ErrorCode::type_mismatch, "expected an integer", input, "integer");
+        }
+        if (!detail::assign_integer(input.as_number(), output)) {
+          return context.report(ErrorCode::invalid_value, "value cannot be represented as the C++ integer type", input,
+                                "integer in range");
+        }
+        return true;
+      } else if constexpr (std::is_floating_point_v<T>) {
+        if (!input.is_number()) {
+          return context.report(ErrorCode::type_mismatch, "expected a number", input, "number");
+        }
+        const double value = input.as_double();
+        if (!std::isfinite(value) || value < std::numeric_limits<T>::lowest() ||
+            value > std::numeric_limits<T>::max()) {
+          return context.report(ErrorCode::invalid_value, "value is outside the C++ floating-point range", input,
+                                "finite number in range");
+        }
+        output = static_cast<T>(value);
+        return true;
+      } else if constexpr (std::is_same_v<T, std::string>) {
+        if (!input.is_string()) {
+          return context.report(ErrorCode::type_mismatch, "expected a string", input, "string");
+        }
+        output = input.as_string();
+        return true;
+      } else if constexpr (detail::is_bound_vector<T>) {
+        if (!input.is_array()) {
+          return context.report(ErrorCode::type_mismatch, "expected an array", input, "array");
+        }
+        output.clear();
+        output.reserve(input.size());
+        bool ok = true;
+        std::size_t index = 0;
+        for (ValueView child : input) {
+          context.path.push_index(index++);
+          typename T::value_type element{};
+          if (decode_value(context, child, element)) {
+            output.push_back(std::move(element));
+          } else {
+            ok = false;
+          }
+          context.path.pop_back();
+        }
+        return ok;
+      } else if constexpr (detail::is_bound_map<T>) {
+        if (!input.is_object()) {
+          return context.report(ErrorCode::type_mismatch, "expected an object", input, "object");
+        }
+        output.clear();
+        bool ok = true;
+        for (ValueView member : input) {
+          context.path.push_key(member.key());
+          typename T::mapped_type val{};
+          if (decode_value(context, member, val)) {
+            output.insert_or_assign(std::string(member.key()), std::move(val));
+          } else {
+            ok = false;
+          }
+          context.path.pop_back();
+        }
+        return ok;
+      } else if constexpr (std::is_enum_v<T>) {
+        const auto decoder = decoders_.find(typeid(T));
+        if (decoder == decoders_.end()) {
+          return context.report(ErrorCode::binding_not_registered, "C++ enum type has no registered binding", input);
+        }
+        return decoder->second(*this, context, input, std::addressof(output));
+      } else {
+        static_assert(std::is_class_v<T>, "Unsupported oascpp binding type");
+        const auto decoder = decoders_.find(typeid(T));
+        if (decoder == decoders_.end()) {
+          return context.report(ErrorCode::binding_not_registered, "C++ type has no registered object binding", input);
+        }
+        if (!input.is_object()) {
+          return context.report(ErrorCode::type_mismatch, "expected an object", input, "object");
+        }
+        return decoder->second(*this, context, input, std::addressof(output));
       }
-      return decoder->second(*this, context, input, std::addressof(output));
     }
   }
 
   using Decoder = std::function<bool(const Bindings&, detail::DecodeContext&, ValueView, void*)>;
   std::unordered_map<std::type_index, Decoder> decoders_;
+  std::unordered_map<std::type_index, Decoder> custom_decoders_;
 };
 
 }  // namespace oascpp
