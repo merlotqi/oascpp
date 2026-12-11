@@ -52,8 +52,7 @@ class Document {
 
   [[nodiscard]] schema::SchemaId find_schema(std::string_view name) const noexcept;
   [[nodiscard]] const Operation* find_operation(std::string_view operation_id) const noexcept;
-  [[nodiscard]] const Operation* find_operation(std::string_view method,
-                                                std::string_view path_template) const noexcept;
+  [[nodiscard]] const Operation* find_operation(std::string_view method, std::string_view path_template) const noexcept;
   [[nodiscard]] const PathItem* find_path(std::string_view path_template) const noexcept;
 
   [[nodiscard]] const std::vector<Operation>& operations() const noexcept;
@@ -84,8 +83,8 @@ class Document {
                                               const Bindings& bindings,
                                               schema::ValidationOptions validation_options = {},
                                               DecodeOptions decode_options = {}) const {
-    return decode_with_target<T>(resolve_schema_target(schema_name), instance, bindings,
-                                 std::move(validation_options), decode_options);
+    return decode_with_target<T>(resolve_schema_target(schema_name), instance, bindings, std::move(validation_options),
+                                 decode_options);
   }
 
   template <class T>

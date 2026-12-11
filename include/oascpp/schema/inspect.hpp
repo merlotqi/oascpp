@@ -21,8 +21,7 @@ struct TypeHint {
 
 // Candidate subschemas that apply to a member value / array element. Each
 // SchemaId in the result applies (conjunctively) by the static rules below.
-[[nodiscard]] std::vector<SchemaId> property_schemas(const CompiledSchema& schema, SchemaId id,
-                                                     std::string_view name);
+[[nodiscard]] std::vector<SchemaId> property_schemas(const CompiledSchema& schema, SchemaId id, std::string_view name);
 
 [[nodiscard]] std::vector<SchemaId> item_schemas(const CompiledSchema& schema, SchemaId id, std::size_t index);
 

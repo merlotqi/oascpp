@@ -7,7 +7,7 @@
 #include <string>
 #include <string_view>
 
-namespace oascpp::schema::detail {
+namespace oascpp::detail {
 
 struct ParsedUri {
   std::string scheme;
@@ -28,4 +28,4 @@ struct ParsedUri {
 [[nodiscard]] bool has_uri_fragment(std::string_view uri) noexcept;
 [[nodiscard]] std::string percent_decode(std::string_view input);
 
-}  // namespace oascpp::schema::detail
+}  // namespace oascpp::detail

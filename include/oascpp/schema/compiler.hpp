@@ -175,8 +175,6 @@ class SchemaCompiler {
   [[nodiscard]] SchemaId resolve_dynamic_reference(std::string_view ref, ResourceId current_resource,
                                                    std::string& out_dynamic_anchor, bool& out_dispatch);
 
-  [[nodiscard]] ValueView descend(ValueView container, const std::string& token);
-
   // --- pools --------------------------------------------------------------
 
   [[nodiscard]] SchemaRun compile_schema_run(ValueView array, const char* keyword);

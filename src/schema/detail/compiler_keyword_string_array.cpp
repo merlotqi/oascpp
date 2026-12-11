@@ -7,8 +7,7 @@ void SchemaCompiler::read_string_keywords(SchemaNode& node, ValueView view) {
     return;
   }
   const bool validation = vocabulary_active(vocab_validation);
-  const bool format_active =
-      vocabulary_active(vocab_format_annotation) || vocabulary_active(vocab_format_assertion);
+  const bool format_active = vocabulary_active(vocab_format_annotation) || vocabulary_active(vocab_format_assertion);
 
   if (validation) {
     const ValueView min_length = view.find("minLength");

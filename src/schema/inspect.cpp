@@ -1,6 +1,5 @@
-#include <oascpp/schema/inspect.hpp>
-
 #include <algorithm>
+#include <oascpp/schema/inspect.hpp>
 
 namespace oascpp::schema {
 namespace {
@@ -154,8 +153,8 @@ class HintWalker {
 
 class MemberWalker {
  public:
-  MemberWalker(const CompiledSchema& schema, std::vector<SchemaId>& out, std::string_view name,
-               bool by_index, std::size_t index)
+  MemberWalker(const CompiledSchema& schema, std::vector<SchemaId>& out, std::string_view name, bool by_index,
+               std::size_t index)
       : schema_(schema), out_(out), name_(name), by_index_(by_index), index_(index) {}
 
   void walk(SchemaId id) {

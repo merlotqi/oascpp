@@ -2,7 +2,7 @@
 
 #include <cstddef>
 
-namespace oascpp::schema::detail {
+namespace oascpp::detail {
 namespace {
 
 [[nodiscard]] bool is_alpha(char character) noexcept {
@@ -237,4 +237,4 @@ std::string percent_decode(std::string_view input) {
   return out;
 }
 
-}  // namespace oascpp::schema::detail
+}  // namespace oascpp::detail

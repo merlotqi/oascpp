@@ -232,8 +232,7 @@ void SchemaCompiler::read_metadata(SchemaNode& node, ValueView view) {
       return;
     }
     const std::string_view keyword_view(keyword);
-    if (value.is_boolean() && value.as_boolean() &&
-        (keyword_view == "readOnly" || keyword_view == "writeOnly")) {
+    if (value.is_boolean() && value.as_boolean() && (keyword_view == "readOnly" || keyword_view == "writeOnly")) {
       schema_.has_access_keywords_ = true;
     }
     AnnotationEntry entry;

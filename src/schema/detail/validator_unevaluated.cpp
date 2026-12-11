@@ -27,7 +27,7 @@ bool ValidationRun::check_unevaluated(const SchemaNode& node, ValueView instance
 }
 
 bool ValidationRun::check_unevaluated_properties(const SchemaNode& node, ValueView instance, ErrorPath* path,
-                                                std::size_t checkpoint) {
+                                                 std::size_t checkpoint) {
   if (!instance.is_object() || !has_keyword(node.present, Keyword::unevaluated_properties)) {
     return true;
   }
@@ -75,7 +75,7 @@ bool ValidationRun::check_unevaluated_properties(const SchemaNode& node, ValueVi
 }
 
 bool ValidationRun::check_unevaluated_items(const SchemaNode& node, ValueView instance, ErrorPath* path,
-                                           std::size_t checkpoint) {
+                                            std::size_t checkpoint) {
   if (!instance.is_array() || !has_keyword(node.present, Keyword::unevaluated_items)) {
     return true;
   }

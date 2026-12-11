@@ -9,14 +9,13 @@
 #include <cstdint>
 #include <cstdlib>
 #include <exception>
-#include <stdexcept>
-#include <string>
-#include <string_view>
-
 #include <oascpp/document_builder.hpp>
 #include <oascpp/error.hpp>
 #include <oascpp/result.hpp>
 #include <oascpp/value.hpp>
+#include <stdexcept>
+#include <string>
+#include <string_view>
 
 #if defined(__has_include)
 #if __has_include(<yaml-cpp/yaml.h>)

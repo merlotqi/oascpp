@@ -1,8 +1,8 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
-#include <variant>
 #include <oascpp/document_builder.hpp>
+#include <variant>
 
 #include "validation_run.hpp"
 

@@ -1,9 +1,8 @@
 #include <oascpp/schema/compiler.hpp>
-
 #include <string>
 #include <utility>
 
-#include "detail/uri.hpp"
+#include "../detail/uri.hpp"
 
 namespace oascpp::schema {
 
@@ -34,8 +33,8 @@ SchemaCompiler::SchemaCompiler(const ParsedDocument& document, const CompileOpti
 
   // Index 0 is the built-in OAS 3.1 base vocabulary; every openapi31 resource
   // activates it without any $vocabulary declaration.
-  all_extension_vocabularies_.push_back(ExtensionVocabulary{
-      "https://spec.openapis.org/oas/3.1/vocab/base", {"discriminator", "xml", "externalDocs", "example"}});
+  all_extension_vocabularies_.push_back(ExtensionVocabulary{"https://spec.openapis.org/oas/3.1/vocab/base",
+                                                            {"discriminator", "xml", "externalDocs", "example"}});
   all_extension_vocabularies_.insert(all_extension_vocabularies_.end(), options_.extension_vocabularies.begin(),
                                      options_.extension_vocabularies.end());
 }
@@ -262,7 +261,7 @@ Result<std::uint32_t> SchemaCompileSession::add_document(std::string_view uri,
     return Error{compiler_.error_code_, compiler_.error_message_};
   }
 
-  const std::string canonical = detail::canonical_uri(uri);
+  const std::string canonical = oascpp::detail::canonical_uri(uri);
   const std::uint32_t doc_index = static_cast<std::uint32_t>(compiler_.schema_.documents_.size());
   compiler_.schema_.documents_.push_back(document.get());
   compiler_.schema_.owned_external_documents_.push_back(std::move(document));

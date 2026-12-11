@@ -8,19 +8,21 @@ project(oascpp
 include(GNUInstallDirs)
 
 add_library(oascpp STATIC
-  src/document_builder.cpp
-  src/error.cpp
-  src/json_pointer.cpp
-  src/value.cpp
+  src/core/document_builder.cpp
+  src/core/error.cpp
+  src/core/json_pointer.cpp
+  src/core/value.cpp
+  src/detail/json_pointer_nav.cpp
+  src/detail/uri.cpp
   src/schema/compiler.cpp
   src/schema/inspect.cpp
+  src/schema/detail/compiler_dialect.cpp
   src/schema/detail/compiler_keyword_core.cpp
   src/schema/detail/compiler_keyword_object_composition.cpp
   src/schema/detail/compiler_keyword_string_array.cpp
   src/schema/detail/compiler_references.cpp
   src/schema/detail/compiler_resources.cpp
   src/schema/detail/compiler_storage.cpp
-  src/schema/detail/uri.cpp
   src/schema/validator.cpp
   src/schema/detail/validator_composition.cpp
   src/schema/detail/validator_helpers.cpp
@@ -31,6 +33,8 @@ add_library(oascpp STATIC
   src/schema/registry.cpp
   src/schema/schema.cpp
   src/openapi/compiler.cpp
+  src/openapi/detail/compiler_objects.cpp
+  src/openapi/detail/compiler_references.cpp
   src/openapi/document.cpp)
 add_library(oascpp::oascpp ALIAS oascpp)
 

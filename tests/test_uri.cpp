@@ -2,15 +2,15 @@
 
 #include <string_view>
 
-#include "../src/schema/detail/uri.hpp"
+#include "../src/detail/uri.hpp"
 
 namespace {
 
-using oascpp::schema::detail::canonical_uri;
-using oascpp::schema::detail::parse_uri;
-using oascpp::schema::detail::ParsedUri;
-using oascpp::schema::detail::percent_decode;
-using oascpp::schema::detail::resolve_uri;
+using oascpp::detail::canonical_uri;
+using oascpp::detail::parse_uri;
+using oascpp::detail::ParsedUri;
+using oascpp::detail::percent_decode;
+using oascpp::detail::resolve_uri;
 
 TEST(OascppUri, parses_full_uri) {
   const ParsedUri u = parse_uri("https://example.com:8080/a/b?q=1#frag");

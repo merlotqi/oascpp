@@ -288,8 +288,7 @@ ValidationResult validate(const CompiledSchema& schema, ValueView instance, Vali
   return validator.validate(instance);
 }
 
-ValidationResult validate(const CompiledSchema& schema, SchemaId entry, ValueView instance,
-                           ValidationOptions options) {
+ValidationResult validate(const CompiledSchema& schema, SchemaId entry, ValueView instance, ValidationOptions options) {
   Validator validator(schema, std::move(options));
   return validator.validate(entry, instance);
 }
@@ -299,8 +298,7 @@ EvaluationResult evaluate(const CompiledSchema& schema, ValueView instance, Vali
   return validator.evaluate(instance);
 }
 
-EvaluationResult evaluate(const CompiledSchema& schema, SchemaId entry, ValueView instance,
-                          ValidationOptions options) {
+EvaluationResult evaluate(const CompiledSchema& schema, SchemaId entry, ValueView instance, ValidationOptions options) {
   Validator validator(schema, std::move(options));
   return validator.evaluate(entry, instance);
 }
