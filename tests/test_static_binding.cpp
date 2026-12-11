@@ -4,6 +4,7 @@
 #include <limits>
 #include <map>
 #include <oascpp/binding.hpp>
+#include <oascpp/openapi/openapi.hpp>
 #include <oascpp/schema/compiler.hpp>
 #include <optional>
 #include <string>
@@ -110,6 +111,25 @@ struct ContainerDefaultsConfig {
   std::map<std::string, NestedRetryConfig> by_name;
 };
 
+struct ApiItem {
+  std::optional<int> id;
+  std::string name;
+  std::string tier;
+  std::optional<std::string> secret;
+};
+
+struct StreamLogItem {
+  std::optional<int> id;
+  std::string message;
+  std::string level;
+};
+
+struct StreamEventItem {
+  int seq = 0;
+  std::string type;
+  std::optional<std::string> internal_token;
+};
+
 }  // namespace static_binding_test
 
 OASCPP_STATIC_BIND(static_binding_test::Address,
@@ -201,6 +221,22 @@ OASCPP_STATIC_BIND(static_binding_test::OptionalDefaultConfig,
 OASCPP_STATIC_BIND(static_binding_test::ContainerDefaultsConfig,
                    oascpp::static_field("items", &static_binding_test::ContainerDefaultsConfig::items),
                    oascpp::static_field("by_name", &static_binding_test::ContainerDefaultsConfig::by_name));
+
+OASCPP_STATIC_BIND(static_binding_test::ApiItem,
+                   oascpp::static_field("id", &static_binding_test::ApiItem::id),
+                   oascpp::static_field("name", &static_binding_test::ApiItem::name),
+                   oascpp::static_field("tier", &static_binding_test::ApiItem::tier),
+                   oascpp::static_field("secret", &static_binding_test::ApiItem::secret));
+
+OASCPP_STATIC_BIND(static_binding_test::StreamLogItem,
+                   oascpp::static_field("id", &static_binding_test::StreamLogItem::id),
+                   oascpp::static_field("message", &static_binding_test::StreamLogItem::message),
+                   oascpp::static_field("level", &static_binding_test::StreamLogItem::level));
+
+OASCPP_STATIC_BIND(static_binding_test::StreamEventItem,
+                   oascpp::static_field("seq", &static_binding_test::StreamEventItem::seq),
+                   oascpp::static_field("type", &static_binding_test::StreamEventItem::type),
+                   oascpp::static_field("internal_token", &static_binding_test::StreamEventItem::internal_token));
 
 namespace {
 
@@ -504,6 +540,236 @@ TEST(StaticBinding, schema_defaults_optional_null_and_containers) {
   ASSERT_EQ(decoded.value().by_name.size(), 2u);
   EXPECT_EQ(decoded.value().by_name.at("alpha").retries, 6);
   EXPECT_EQ(decoded.value().by_name.at("beta").retries, 2);
+}
+
+TEST(StaticBinding, openapi_document_decodes_all_entry_points_without_bindings) {
+  auto spec = make_document(Json::object({
+      {"openapi", "3.2.0"},
+      {"info", Json::object({{"title", "Static Binding E2E"}, {"version", "1.0.0"}})},
+      {"components",
+       Json::object({
+           {"schemas",
+            Json::object({
+                {"Item",
+                 Json::object({
+                     {"type", "object"},
+                     {"properties",
+                      Json::object({
+                          {"id", Json::object({{"type", "integer"}, {"readOnly", true}})},
+                          {"name", Json::object({{"type", "string"}, {"minLength", 1}})},
+                          {"tier", Json::object({{"type", "string"}, {"default", "standard"}})},
+                          {"secret", Json::object({{"type", "string"}, {"writeOnly", true}})},
+                      })},
+                     {"required", Json::array({"name"})},
+                 })},
+            })},
+       })},
+      {"paths",
+       Json::object({
+           {"/items",
+            Json::object({
+                {"post",
+                 Json::object({
+                     {"operationId", "createItem"},
+                     {"requestBody",
+                      Json::object({
+                          {"required", true},
+                          {"content",
+                           Json::object({
+                               {"application/json",
+                                Json::object({
+                                    {"schema", Json::object({{"$ref", "#/components/schemas/Item"}})},
+                                })},
+                           })},
+                      })},
+                     {"responses",
+                      Json::object({
+                          {"201",
+                           Json::object({
+                               {"description", "Created"},
+                               {"content",
+                                Json::object({
+                                    {"application/json",
+                                     Json::object({
+                                         {"schema", Json::object({{"$ref", "#/components/schemas/Item"}})},
+                                     })},
+                                })},
+                           })},
+                      })},
+                 })},
+            })},
+           {"/logs",
+            Json::object({
+                {"post",
+                 Json::object({
+                     {"operationId", "ingestLogs"},
+                     {"requestBody",
+                      Json::object({
+                          {"required", true},
+                          {"content",
+                           Json::object({
+                               {"application/jsonl",
+                                Json::object({
+                                    {"itemSchema",
+                                     Json::object({
+                                         {"type", "object"},
+                                         {"properties",
+                                          Json::object({
+                                              {"id", Json::object({{"type", "integer"}, {"readOnly", true}})},
+                                              {"message", Json::object({{"type", "string"}, {"minLength", 1}})},
+                                              {"level", Json::object({{"type", "string"}, {"default", "info"}})},
+                                          })},
+                                         {"required", Json::array({"message"})},
+                                     })},
+                                })},
+                           })},
+                      })},
+                     {"responses", Json::object({{"202", Json::object({{"description", "Accepted"}})}})},
+                 })},
+            })},
+           {"/events",
+            Json::object({
+                {"get",
+                 Json::object({
+                     {"operationId", "streamEvents"},
+                     {"responses",
+                      Json::object({
+                          {"200",
+                           Json::object({
+                               {"description", "Event stream"},
+                               {"content",
+                                Json::object({
+                                    {"text/event-stream",
+                                     Json::object({
+                                         {"itemSchema",
+                                          Json::object({
+                                              {"type", "object"},
+                                              {"properties",
+                                               Json::object({
+                                                   {"seq", Json::object({{"type", "integer"}})},
+                                                   {"type", Json::object({{"type", "string"}})},
+                                                   {"internal_token",
+                                                    Json::object({{"type", "string"}, {"writeOnly", true}})},
+                                               })},
+                                              {"required", Json::array({"seq", "type"})},
+                                          })},
+                                     })},
+                                })},
+                           })},
+                      })},
+                 })},
+            })},
+       })},
+  }));
+
+  const auto compiled = oascpp::openapi::Document::compile(std::move(spec));
+  ASSERT_TRUE(compiled.has_value()) << compiled.error().message;
+  const oascpp::openapi::Document& api = compiled.value();
+
+  // 1. decode_schema<T> (with default fallback and missing schema error)
+  const auto schema_input = make_document(Json::object({{"name", "Widget"}}));
+  const auto schema_res = api.decode_schema<ApiItem>("Item", schema_input.root());
+  ASSERT_TRUE(schema_res.has_value());
+  EXPECT_FALSE(schema_res.value().id.has_value());
+  EXPECT_EQ(schema_res.value().name, "Widget");
+  EXPECT_EQ(schema_res.value().tier, "standard");
+  EXPECT_FALSE(schema_res.value().secret.has_value());
+
+  const auto missing_schema = api.decode_schema<ApiItem>("NoSuchSchema", schema_input.root());
+  ASSERT_FALSE(missing_schema.has_value());
+  EXPECT_EQ(missing_schema.diagnostics().first_error_code(), oascpp::ErrorCode::schema_invalid);
+
+  // 2. decode_request_body<T> (both overloads, default fallback, and readOnly rejection)
+  const auto req_ok_doc = make_document(Json::object({{"name", "Gadget"}, {"secret", "s3cr3t"}}));
+  const auto req_by_id = api.decode_request_body<ApiItem>("createItem", "application/json", req_ok_doc.root());
+  ASSERT_TRUE(req_by_id.has_value());
+  EXPECT_EQ(req_by_id.value().name, "Gadget");
+  EXPECT_EQ(req_by_id.value().tier, "standard");
+  ASSERT_TRUE(req_by_id.value().secret.has_value());
+  EXPECT_EQ(*req_by_id.value().secret, "s3cr3t");
+
+  const auto req_custom_tier = make_document(Json::object({{"name", "Gadget"}, {"tier", "pro"}}));
+  const auto req_by_route =
+      api.decode_request_body<ApiItem>("POST", "/items", "application/json", req_custom_tier.root());
+  ASSERT_TRUE(req_by_route.has_value());
+  EXPECT_EQ(req_by_route.value().tier, "pro");
+
+  const auto req_readonly_doc = make_document(Json::object({{"id", 99}, {"name", "Gadget"}}));
+  const auto req_ro_id = api.decode_request_body<ApiItem>("createItem", "application/json", req_readonly_doc.root());
+  ASSERT_FALSE(req_ro_id.has_value());
+  EXPECT_EQ(req_ro_id.diagnostics().first_error_code(), oascpp::ErrorCode::object_read_only_property);
+
+  const auto req_ro_route =
+      api.decode_request_body<ApiItem>("POST", "/items", "application/json", req_readonly_doc.root());
+  ASSERT_FALSE(req_ro_route.has_value());
+  EXPECT_EQ(req_ro_route.diagnostics().first_error_code(), oascpp::ErrorCode::object_read_only_property);
+
+  // 3. decode_response_body<T> (both overloads and writeOnly rejection)
+  const auto resp_ok_doc = make_document(Json::object({{"id", 7}, {"name", "Gadget"}}));
+  const auto resp_by_id = api.decode_response_body<ApiItem>("createItem", 201, "application/json", resp_ok_doc.root());
+  ASSERT_TRUE(resp_by_id.has_value());
+  ASSERT_TRUE(resp_by_id.value().id.has_value());
+  EXPECT_EQ(*resp_by_id.value().id, 7);
+  EXPECT_EQ(resp_by_id.value().name, "Gadget");
+  EXPECT_EQ(resp_by_id.value().tier, "standard");
+
+  const auto resp_by_route =
+      api.decode_response_body<ApiItem>("POST", "/items", 201, "application/json", resp_ok_doc.root());
+  ASSERT_TRUE(resp_by_route.has_value());
+  EXPECT_EQ(*resp_by_route.value().id, 7);
+
+  const auto resp_writeonly_doc = make_document(Json::object({{"id", 7}, {"name", "Gadget"}, {"secret", "leaked"}}));
+  const auto resp_wo_id =
+      api.decode_response_body<ApiItem>("createItem", 201, "application/json", resp_writeonly_doc.root());
+  ASSERT_FALSE(resp_wo_id.has_value());
+  EXPECT_EQ(resp_wo_id.diagnostics().first_error_code(), oascpp::ErrorCode::object_write_only_property);
+
+  const auto resp_wo_route =
+      api.decode_response_body<ApiItem>("POST", "/items", 201, "application/json", resp_writeonly_doc.root());
+  ASSERT_FALSE(resp_wo_route.has_value());
+  EXPECT_EQ(resp_wo_route.diagnostics().first_error_code(), oascpp::ErrorCode::object_write_only_property);
+
+  // 4. decode_request_item<T> (both overloads, default fallback, and readOnly rejection)
+  const auto log_ok_doc = make_document(Json::object({{"message", "started"}}));
+  const auto log_by_id = api.decode_request_item<StreamLogItem>("ingestLogs", "application/jsonl", log_ok_doc.root());
+  ASSERT_TRUE(log_by_id.has_value());
+  EXPECT_FALSE(log_by_id.value().id.has_value());
+  EXPECT_EQ(log_by_id.value().message, "started");
+  EXPECT_EQ(log_by_id.value().level, "info");
+
+  const auto log_warn_doc = make_document(Json::object({{"message", "low disk"}, {"level", "warn"}}));
+  const auto log_by_route = api.decode_request_item<StreamLogItem>("POST", "/logs", "application/jsonl; charset=utf-8",
+                                                                   log_warn_doc.root());
+  ASSERT_TRUE(log_by_route.has_value());
+  EXPECT_EQ(log_by_route.value().message, "low disk");
+  EXPECT_EQ(log_by_route.value().level, "warn");
+
+  const auto log_ro_doc = make_document(Json::object({{"id", 1}, {"message", "tampered"}}));
+  const auto log_ro = api.decode_request_item<StreamLogItem>("ingestLogs", "application/jsonl", log_ro_doc.root());
+  ASSERT_FALSE(log_ro.has_value());
+  EXPECT_EQ(log_ro.diagnostics().first_error_code(), oascpp::ErrorCode::object_read_only_property);
+
+  // 5. decode_response_item<T> (both overloads and writeOnly rejection)
+  const auto evt_ok_doc = make_document(Json::object({{"seq", 42}, {"type", "heartbeat"}}));
+  const auto evt_by_id =
+      api.decode_response_item<StreamEventItem>("streamEvents", 200, "text/event-stream", evt_ok_doc.root());
+  ASSERT_TRUE(evt_by_id.has_value());
+  EXPECT_EQ(evt_by_id.value().seq, 42);
+  EXPECT_EQ(evt_by_id.value().type, "heartbeat");
+  EXPECT_FALSE(evt_by_id.value().internal_token.has_value());
+
+  const auto evt_by_route = api.decode_response_item<StreamEventItem>(
+      "GET", "/events", 200, "text/event-stream; charset=utf-8", evt_ok_doc.root());
+  ASSERT_TRUE(evt_by_route.has_value());
+  EXPECT_EQ(evt_by_route.value().seq, 42);
+  EXPECT_EQ(evt_by_route.value().type, "heartbeat");
+
+  const auto evt_wo_doc =
+      make_document(Json::object({{"seq", 43}, {"type", "secret"}, {"internal_token", "tok_xyz"}}));
+  const auto evt_wo =
+      api.decode_response_item<StreamEventItem>("streamEvents", 200, "text/event-stream", evt_wo_doc.root());
+  ASSERT_FALSE(evt_wo.has_value());
+  EXPECT_EQ(evt_wo.diagnostics().first_error_code(), oascpp::ErrorCode::object_write_only_property);
 }
 
 }  // namespace
