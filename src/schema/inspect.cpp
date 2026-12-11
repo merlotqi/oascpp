@@ -1,0 +1,253 @@
+#include <oascpp/schema/inspect.hpp>
+
+#include <algorithm>
+
+namespace oascpp::schema {
+namespace {
+
+std::uint8_t intersect_types(std::uint8_t a, std::uint8_t b) noexcept {
+  if (a == 0) {
+    return b;
+  }
+  if (b == 0) {
+    return a;
+  }
+  // `integer` is a subset of `number`: a branch admitting numbers admits
+  // integers too, so widen the number side before intersecting.
+  const std::uint8_t a_eff = (a & type_bit_number) != 0 ? static_cast<std::uint8_t>(a | type_bit_integer) : a;
+  const std::uint8_t b_eff = (b & type_bit_number) != 0 ? static_cast<std::uint8_t>(b | type_bit_integer) : b;
+  return static_cast<std::uint8_t>(a_eff & b_eff);
+}
+
+TypeHint make_hint(std::uint8_t types, bool never) noexcept {
+  TypeHint hint;
+  hint.never = never;
+  if (never) {
+    return hint;
+  }
+  hint.possible_types = types;
+  hint.nullable = types != 0 && (types & type_bit_null) != 0;
+  return hint;
+}
+
+TypeHint intersect_hints(const TypeHint& a, const TypeHint& b) noexcept {
+  if (a.never || b.never) {
+    return make_hint(0, true);
+  }
+  const std::uint8_t both = intersect_types(a.possible_types, b.possible_types);
+  if (a.possible_types != 0 && b.possible_types != 0 && both == 0) {
+    return make_hint(0, true);
+  }
+  return make_hint(both, false);
+}
+
+TypeHint union_hints(const TypeHint& a, const TypeHint& b) noexcept {
+  if (a.never) {
+    return b;
+  }
+  if (b.never) {
+    return a;
+  }
+  if (a.possible_types == 0 || b.possible_types == 0) {
+    return make_hint(0, false);
+  }
+  return make_hint(static_cast<std::uint8_t>(a.possible_types | b.possible_types), false);
+}
+
+std::uint8_t kind_mask(const ValueView& value) noexcept {
+  if (value.is_null()) {
+    return type_bit_null;
+  }
+  if (value.is_boolean()) {
+    return type_bit_boolean;
+  }
+  if (value.is_integer()) {
+    return type_bit_integer;
+  }
+  if (value.is_number()) {
+    return type_bit_number;
+  }
+  if (value.is_string()) {
+    return type_bit_string;
+  }
+  if (value.is_array()) {
+    return type_bit_array;
+  }
+  if (value.is_object()) {
+    return type_bit_object;
+  }
+  return 0;
+}
+
+class HintWalker {
+ public:
+  explicit HintWalker(const CompiledSchema& schema) : schema_(schema) {}
+
+  TypeHint hint(SchemaId id) { return hint_impl(id); }
+
+ private:
+  TypeHint hint_impl(SchemaId id) {
+    if (!schema_.contains(id)) {
+      return make_hint(0, false);
+    }
+    if (std::find(visiting_.begin(), visiting_.end(), id) != visiting_.end()) {
+      // A cycle contributes "any" and terminates the walk.
+      return make_hint(0, false);
+    }
+    visiting_.push_back(id);
+    const SchemaNode& node = schema_.node(id);
+
+    TypeHint result = make_hint(node.types, false);
+    if ((node.flags & schema_flag_false) != 0) {
+      result = make_hint(0, true);
+    } else {
+      if (node.ref != no_schema) {
+        result = intersect_hints(result, hint_impl(node.ref));
+      }
+      if (node.dynamic_ref != no_schema) {
+        // Dynamic scope is a runtime concept; the static fallback target is the
+        // best a compile-time hint can do.
+        result = intersect_hints(result, hint_impl(node.dynamic_ref));
+      }
+      for (std::uint32_t index = 0; index < node.all_of.count; ++index) {
+        result = intersect_hints(result, hint_impl(schema_.subschema_at(node.all_of, index)));
+      }
+      result = intersect_hints(result, union_run(node.any_of));
+      result = intersect_hints(result, union_run(node.one_of));
+      if (node.if_schema != no_schema) {
+        // The absent branch counts as "any".
+        const TypeHint then_hint = node.then_schema != no_schema ? hint_impl(node.then_schema) : make_hint(0, false);
+        const TypeHint else_hint = node.else_schema != no_schema ? hint_impl(node.else_schema) : make_hint(0, false);
+        result = intersect_hints(result, union_hints(then_hint, else_hint));
+      }
+      if (has_keyword(node.present, Keyword::enum_values)) {
+        TypeHint branches = make_hint(0, true);
+        for (std::uint32_t index = 0; index < node.enum_values.count; ++index) {
+          branches = union_hints(branches, make_hint(kind_mask(schema_.value_at(node.enum_values, index)), false));
+        }
+        result = intersect_hints(result, branches);
+      }
+      if (has_keyword(node.present, Keyword::const_value)) {
+        result = intersect_hints(result, make_hint(kind_mask(schema_.const_value(node)), false));
+      }
+      // `not` is ignored: it can only narrow at runtime.
+    }
+
+    visiting_.pop_back();
+    return result;
+  }
+
+  TypeHint union_run(const SchemaRun& run) {
+    if (run.count == 0) {
+      return make_hint(0, false);  // absent keyword: no restriction
+    }
+    TypeHint branches = make_hint(0, true);
+    for (std::uint32_t index = 0; index < run.count; ++index) {
+      branches = union_hints(branches, hint_impl(schema_.subschema_at(run, index)));
+    }
+    return branches;
+  }
+
+  const CompiledSchema& schema_;
+  std::vector<SchemaId> visiting_;
+};
+
+class MemberWalker {
+ public:
+  MemberWalker(const CompiledSchema& schema, std::vector<SchemaId>& out, std::string_view name,
+               bool by_index, std::size_t index)
+      : schema_(schema), out_(out), name_(name), by_index_(by_index), index_(index) {}
+
+  void walk(SchemaId id) {
+    if (!schema_.contains(id)) {
+      return;
+    }
+    if (std::find(visited_.begin(), visited_.end(), id) != visited_.end()) {
+      return;
+    }
+    visited_.push_back(id);
+    const SchemaNode& node = schema_.node(id);
+
+    if (node.ref != no_schema) {
+      walk(node.ref);
+    }
+    if (node.dynamic_ref != no_schema) {
+      walk(node.dynamic_ref);
+    }
+    for (std::uint32_t at = 0; at < node.all_of.count; ++at) {
+      walk(schema_.subschema_at(node.all_of, at));
+    }
+    for (std::uint32_t at = 0; at < node.any_of.count; ++at) {
+      walk(schema_.subschema_at(node.any_of, at));
+    }
+    for (std::uint32_t at = 0; at < node.one_of.count; ++at) {
+      walk(schema_.subschema_at(node.one_of, at));
+    }
+
+    if (by_index_) {
+      if (index_ < node.prefix_items.count) {
+        add(schema_.subschema_at(node.prefix_items, static_cast<std::uint32_t>(index_)));
+      } else if (node.items != no_schema) {
+        add(node.items);
+      }
+      return;
+    }
+
+    bool matched = false;
+    for (std::uint32_t at = 0; at < node.properties.count; ++at) {
+      const MemberEntry& member = schema_.member_at(node.properties, at);
+      if (schema_.key(member) == name_) {
+        add(member.schema);
+        matched = true;
+      }
+    }
+    // Without a caller-supplied matcher every patternProperties entry may apply.
+    for (std::uint32_t at = 0; at < node.pattern_properties.count; ++at) {
+      add(schema_.member_at(node.pattern_properties, at).schema);
+      matched = true;
+    }
+    if (!matched && node.additional_properties != no_schema) {
+      add(node.additional_properties);
+    }
+  }
+
+ private:
+  void add(SchemaId id) {
+    if (id == no_schema) {
+      return;
+    }
+    if (std::find(out_.begin(), out_.end(), id) == out_.end()) {
+      out_.push_back(id);
+    }
+  }
+
+  const CompiledSchema& schema_;
+  std::vector<SchemaId>& out_;
+  std::string_view name_;
+  bool by_index_;
+  std::size_t index_;
+  std::vector<SchemaId> visited_;
+};
+
+}  // namespace
+
+TypeHint type_hint(const CompiledSchema& schema, SchemaId id) {
+  HintWalker walker(schema);
+  return walker.hint(id);
+}
+
+std::vector<SchemaId> property_schemas(const CompiledSchema& schema, SchemaId id, std::string_view name) {
+  std::vector<SchemaId> out;
+  MemberWalker walker(schema, out, name, false, 0);
+  walker.walk(id);
+  return out;
+}
+
+std::vector<SchemaId> item_schemas(const CompiledSchema& schema, SchemaId id, std::size_t index) {
+  std::vector<SchemaId> out;
+  MemberWalker walker(schema, out, std::string_view(), true, index);
+  walker.walk(id);
+  return out;
+}
+
+}  // namespace oascpp::schema

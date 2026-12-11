@@ -13,6 +13,7 @@ add_library(oascpp STATIC
   src/json_pointer.cpp
   src/value.cpp
   src/schema/compiler.cpp
+  src/schema/inspect.cpp
   src/schema/detail/compiler_keyword_core.cpp
   src/schema/detail/compiler_keyword_object_composition.cpp
   src/schema/detail/compiler_keyword_string_array.cpp

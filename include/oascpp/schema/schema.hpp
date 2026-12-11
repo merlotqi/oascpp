@@ -8,6 +8,7 @@
 #include <oascpp/schema/compiled_schema.hpp>
 #include <oascpp/schema/compiler.hpp>
 #include <oascpp/schema/dialect.hpp>
+#include <oascpp/schema/inspect.hpp>
 #include <oascpp/schema/registry.hpp>
 #include <oascpp/schema/validator.hpp>
 #include <vector>
