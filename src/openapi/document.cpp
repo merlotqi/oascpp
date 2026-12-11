@@ -115,6 +115,8 @@ const Response* Operation::find_response(int status_code) const noexcept {
 
 bool Document::valid() const noexcept { return root_document_ != nullptr && !openapi_version_.empty(); }
 
+SpecVersion Document::spec_version() const noexcept { return spec_version_; }
+
 std::string_view Document::openapi_version() const noexcept { return openapi_version_; }
 
 const Info& Document::info() const noexcept { return info_; }

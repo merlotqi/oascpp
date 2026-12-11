@@ -179,6 +179,7 @@ TEST(OascppOpenApiDocument, compiles_petstore_and_validates_requests_and_respons
   const oa::Document& doc = compiled.value();
 
   EXPECT_TRUE(doc.valid());
+  EXPECT_EQ(doc.spec_version(), oa::SpecVersion::openapi_3_1);
   EXPECT_EQ(doc.openapi_version(), "3.1.0");
   EXPECT_EQ(doc.info().title, "Petstore");
   EXPECT_EQ(doc.info().summary, "Sample Petstore API");
@@ -254,15 +255,17 @@ TEST(OascppOpenApiDocument, compiles_petstore_and_validates_requests_and_respons
   EXPECT_EQ(unmatched_status.first_error_code(), ErrorCode::response_status_unmatched);
 }
 
-TEST(OascppOpenApiDocument, rejects_openapi_3_0_with_unsupported_dialect) {
-  auto doc = make_document(Json::object({
-      {"openapi", "3.0.3"},
-      {"info", Json::object({{"title", "Old"}, {"version", "1.0"}})},
-      {"paths", Json::object({})},
-  }));
-  const auto res = oa::Document::compile(std::move(doc));
-  ASSERT_FALSE(res.has_value());
-  EXPECT_EQ(res.error().code, ErrorCode::unsupported_dialect);
+TEST(OascppOpenApiDocument, rejects_unsupported_openapi_version_2_0) {
+  for (const char* unsupported_ver : {"2.0", "4.0.0"}) {
+    auto doc = make_document(Json::object({
+        {"openapi", unsupported_ver},
+        {"info", Json::object({{"title", "Old"}, {"version", "1.0"}})},
+        {"paths", Json::object({})},
+    }));
+    const auto res = oa::Document::compile(std::move(doc));
+    ASSERT_FALSE(res.has_value()) << unsupported_ver;
+    EXPECT_EQ(res.error().code, ErrorCode::unsupported_dialect) << unsupported_ver;
+  }
 }
 
 TEST(OascppOpenApiDocument, rejects_missing_info_title) {
@@ -879,6 +882,215 @@ TEST(OascppOpenApiDocument, decode_schema_decodes_named_component_and_reports_un
   const auto missing = doc.decode_schema<PetDto>("NoSuchSchema", pet.root(), bindings);
   ASSERT_FALSE(missing.has_value());
   EXPECT_EQ(missing.diagnostics().first_error_code(), ErrorCode::schema_invalid);
+}
+
+struct Pet30 {
+  std::optional<int> id;
+  std::string name;
+  std::optional<std::string> nickname;
+  std::optional<double> weight;
+};
+
+TEST(OascppOpenApiDocument, compiles_openapi_3_0_document_and_validates_decodes_with_nullable_and_access_modes) {
+  auto spec = make_document(Json::object({
+      {"openapi", "3.0.3"},
+      {"info", Json::object({{"title", "Petstore30"}, {"version", "1.0.0"}})},
+      {"components",
+       Json::object({
+           {"schemas",
+            Json::object({
+                {"Pet",
+                 Json::object({
+                     {"type", "object"},
+                     {"required", Json::array({"id", "name"})},
+                     {"properties",
+                      Json::object({
+                          {"id", Json::object({{"type", "integer"}, {"readOnly", true}})},
+                          {"name", Json::object({{"type", "string"}})},
+                          {"nickname", Json::object({{"type", "string"}, {"nullable", true}})},
+                          {"weight", Json::object({{"type", "number"}, {"minimum", 0}, {"exclusiveMinimum", true}})},
+                      })},
+                 })},
+            })},
+       })},
+      {"paths",
+       Json::object({
+           {"/pets",
+            Json::object({
+                {"post",
+                 Json::object({
+                     {"operationId", "createPet"},
+                     {"requestBody",
+                      Json::object({
+                          {"required", true},
+                          {"content",
+                           Json::object({
+                               {"application/json",
+                                Json::object({
+                                    {"schema", Json::object({{"$ref", "#/components/schemas/Pet"}})},
+                                })},
+                           })},
+                      })},
+                     {"responses",
+                      Json::object({
+                          {"201",
+                           Json::object({
+                               {"description", "Created"},
+                               {"content",
+                                Json::object({
+                                    {"application/json",
+                                     Json::object({
+                                         {"schema", Json::object({{"$ref", "#/components/schemas/Pet"}})},
+                                     })},
+                                })},
+                           })},
+                      })},
+                 })},
+            })},
+       })},
+  }));
+
+  auto compiled = oa::Document::compile(std::move(spec));
+  ASSERT_TRUE(compiled.has_value()) << compiled.error().message;
+  const oa::Document& api = compiled.value();
+
+  EXPECT_TRUE(api.valid());
+  EXPECT_EQ(api.spec_version(), oa::SpecVersion::openapi_3_0);
+  EXPECT_EQ(api.openapi_version(), "3.0.3");
+  EXPECT_EQ(api.schemas().profile().dialect, js::Dialect::openapi30);
+
+  oascpp::Bindings bindings;
+  ASSERT_TRUE(OASCPP_BIND(bindings, Pet30, oascpp::field("id", &Pet30::id), oascpp::field("name", &Pet30::name),
+                          oascpp::field("nickname", &Pet30::nickname), oascpp::field("weight", &Pet30::weight))
+                  .has_value());
+
+  // Valid request: readOnly `id` omitted despite being in `required`, nullable `nickname` is null, `weight` > 0.
+  const auto valid_req = make_document(Json::object({
+      {"name", "Milo"},
+      {"nickname", nullptr},
+      {"weight", 4.5},
+  }));
+  const auto req_ok = api.decode_request_body<Pet30>("createPet", "application/json", valid_req.root(), bindings);
+  ASSERT_TRUE(req_ok.has_value());
+  EXPECT_FALSE(req_ok.value().id.has_value());
+  EXPECT_EQ(req_ok.value().name, "Milo");
+  EXPECT_FALSE(req_ok.value().nickname.has_value());
+  ASSERT_TRUE(req_ok.value().weight.has_value());
+  EXPECT_DOUBLE_EQ(*req_ok.value().weight, 4.5);
+
+  // Invalid request: weight == 0 violates OAS 3.0 boolean exclusiveMinimum: true with minimum: 0.
+  const auto zero_weight_req = make_document(Json::object({
+      {"name", "Milo"},
+      {"weight", 0},
+  }));
+  const auto req_zero =
+      api.decode_request_body<Pet30>("createPet", "application/json", zero_weight_req.root(), bindings);
+  ASSERT_FALSE(req_zero.has_value());
+  EXPECT_EQ(req_zero.diagnostics().first_error_code(), ErrorCode::numeric_exclusive_minimum);
+
+  // Invalid request: readOnly `id` sent in request body.
+  const auto readonly_req = make_document(Json::object({
+      {"id", 7},
+      {"name", "Milo"},
+      {"weight", 4.5},
+  }));
+  const auto req_ro = api.decode_request_body<Pet30>("createPet", "application/json", readonly_req.root(), bindings);
+  ASSERT_FALSE(req_ro.has_value());
+  EXPECT_EQ(req_ro.diagnostics().first_error_code(), ErrorCode::object_read_only_property);
+
+  // Valid response: readOnly `id` present, nullable `nickname` is null, `weight` is 4.5.
+  const auto valid_resp = make_document(Json::object({
+      {"id", 7},
+      {"name", "Milo"},
+      {"nickname", nullptr},
+      {"weight", 4.5},
+  }));
+  const auto resp_ok =
+      api.decode_response_body<Pet30>("createPet", 201, "application/json", valid_resp.root(), bindings);
+  ASSERT_TRUE(resp_ok.has_value());
+  ASSERT_TRUE(resp_ok.value().id.has_value());
+  EXPECT_EQ(*resp_ok.value().id, 7);
+  EXPECT_EQ(resp_ok.value().name, "Milo");
+  EXPECT_FALSE(resp_ok.value().nickname.has_value());
+  ASSERT_TRUE(resp_ok.value().weight.has_value());
+  EXPECT_DOUBLE_EQ(*resp_ok.value().weight, 4.5);
+}
+
+TEST(OascppOpenApiDocument, strictly_rejects_invalid_openapi_3_0_documents) {
+  // Missing `paths` -> missing_field.
+  {
+    auto doc = make_document(Json::object({
+        {"openapi", "3.0.3"},
+        {"info", Json::object({{"title", "NoPaths"}, {"version", "1.0.0"}})},
+        {"components", Json::object({})},
+    }));
+    const auto res = oa::Document::compile(std::move(doc));
+    ASSERT_FALSE(res.has_value());
+    EXPECT_EQ(res.error().code, ErrorCode::missing_field);
+  }
+
+  // Non-object `paths` -> invalid_type.
+  {
+    auto doc = make_document(Json::object({
+        {"openapi", "3.0.3"},
+        {"info", Json::object({{"title", "BadPaths"}, {"version", "1.0.0"}})},
+        {"paths", Json::array({})},
+    }));
+    const auto res = oa::Document::compile(std::move(doc));
+    ASSERT_FALSE(res.has_value());
+    EXPECT_EQ(res.error().code, ErrorCode::invalid_type);
+  }
+
+  // Root `webhooks` -> unexpected_field.
+  {
+    auto doc = make_document(Json::object({
+        {"openapi", "3.0.3"},
+        {"info", Json::object({{"title", "WithWebhooks"}, {"version", "1.0.0"}})},
+        {"paths", Json::object({})},
+        {"webhooks", Json::object({})},
+    }));
+    const auto res = oa::Document::compile(std::move(doc));
+    ASSERT_FALSE(res.has_value());
+    EXPECT_EQ(res.error().code, ErrorCode::unexpected_field);
+  }
+
+  // Root `jsonSchemaDialect` -> unexpected_field.
+  {
+    auto doc = make_document(Json::object({
+        {"openapi", "3.0.3"},
+        {"jsonSchemaDialect", "https://json-schema.org/draft/2020-12/schema"},
+        {"info", Json::object({{"title", "WithDialect"}, {"version", "1.0.0"}})},
+        {"paths", Json::object({})},
+    }));
+    const auto res = oa::Document::compile(std::move(doc));
+    ASSERT_FALSE(res.has_value());
+    EXPECT_EQ(res.error().code, ErrorCode::unexpected_field);
+  }
+
+  // `components.pathItems` -> unexpected_field.
+  {
+    auto doc = make_document(Json::object({
+        {"openapi", "3.0.3"},
+        {"info", Json::object({{"title", "WithPathItems"}, {"version", "1.0.0"}})},
+        {"components", Json::object({{"pathItems", Json::object({})}})},
+        {"paths", Json::object({})},
+    }));
+    const auto res = oa::Document::compile(std::move(doc));
+    ASSERT_FALSE(res.has_value());
+    EXPECT_EQ(res.error().code, ErrorCode::unexpected_field);
+  }
+
+  // Malformed "3.0." and "3.0.abc" -> invalid_value.
+  for (const char* bad_ver : {"3.0.", "3.0.abc"}) {
+    auto doc = make_document(Json::object({
+        {"openapi", bad_ver},
+        {"info", Json::object({{"title", "BadVer30"}, {"version", "1.0.0"}})},
+        {"paths", Json::object({})},
+    }));
+    const auto res = oa::Document::compile(std::move(doc));
+    ASSERT_FALSE(res.has_value()) << bad_ver;
+    EXPECT_EQ(res.error().code, ErrorCode::invalid_value) << bad_ver;
+  }
 }
 
 }  // namespace

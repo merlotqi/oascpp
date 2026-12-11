@@ -1,10 +1,11 @@
 #pragma once
 
-// Compiled OpenAPI 3.1 document: owns the root ParsedDocument and the compiled
+// Compiled OpenAPI 3.0 / 3.1 document: owns the root ParsedDocument and the compiled
 // JSON Schema graph for all component and inline schemas, and exposes lookups
 // and validation entry points by component name, operationId, or method+path.
 
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <map>
 #include <memory>
@@ -28,6 +29,11 @@ namespace detail {
 class OpenApiCompiler;
 }  // namespace detail
 
+enum class SpecVersion : std::uint8_t {
+  openapi_3_0 = 0,
+  openapi_3_1 = 1,
+};
+
 struct CompileOptions {
   const schema::SchemaRegistry* registry = nullptr;
   schema::DocumentLoader document_loader;
@@ -45,6 +51,7 @@ class Document {
   [[nodiscard]] static Result<Document> compile(ParsedDocument document, CompileOptions options = {});
 
   [[nodiscard]] bool valid() const noexcept;
+  [[nodiscard]] SpecVersion spec_version() const noexcept;
   [[nodiscard]] std::string_view openapi_version() const noexcept;
   [[nodiscard]] const Info& info() const noexcept;
   [[nodiscard]] const schema::CompiledSchema& schemas() const noexcept;
@@ -171,6 +178,7 @@ class Document {
   std::shared_ptr<const ParsedDocument> root_document_;
   std::vector<std::shared_ptr<const ParsedDocument>> documents_;
   schema::CompiledSchema compiled_schemas_;
+  SpecVersion spec_version_ = SpecVersion::openapi_3_1;
   std::string openapi_version_;
   Info info_;
   std::map<std::string, schema::SchemaId, std::less<>> component_schemas_;

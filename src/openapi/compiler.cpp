@@ -16,11 +16,7 @@ bool starts_with(std::string_view text, std::string_view prefix) noexcept {
   return text.size() >= prefix.size() && text.substr(0, prefix.size()) == prefix;
 }
 
-bool is_valid_openapi_31_version(std::string_view version) noexcept {
-  if (!starts_with(version, "3.1.")) {
-    return false;
-  }
-  const std::string_view rest = version.substr(4);
+bool is_valid_patch_suffix(std::string_view rest) noexcept {
   const std::size_t sep = rest.find_first_of("-+");
   const std::string_view patch = sep == std::string_view::npos ? rest : rest.substr(0, sep);
   if (patch.empty()) {
@@ -34,9 +30,29 @@ bool is_valid_openapi_31_version(std::string_view version) noexcept {
   return true;
 }
 
+Result<SpecVersion> parse_openapi_version(std::string_view version) {
+  if (starts_with(version, "3.0.")) {
+    if (!is_valid_patch_suffix(version.substr(4))) {
+      return Error{ErrorCode::invalid_value, "invalid OpenAPI version: " + std::string(version)};
+    }
+    return SpecVersion::openapi_3_0;
+  }
+  if (starts_with(version, "3.1.")) {
+    if (!is_valid_patch_suffix(version.substr(4))) {
+      return Error{ErrorCode::invalid_value, "invalid OpenAPI version: " + std::string(version)};
+    }
+    return SpecVersion::openapi_3_1;
+  }
+  return Error{ErrorCode::unsupported_dialect, "OpenAPI 3.0 or 3.1 is required; found: " + std::string(version)};
+}
+
 Result<schema::Dialect> detect_default_dialect(ValueView root) {
   if (!root.valid() || !root.is_object()) {
     return schema::Dialect::openapi31;
+  }
+  const ValueView openapi_val = root.find("openapi");
+  if (openapi_val.valid() && openapi_val.is_string() && starts_with(openapi_val.as_string(), "3.0.")) {
+    return schema::Dialect::openapi30;
   }
   const ValueView dialect_val = root.find("jsonSchemaDialect");
   if (!dialect_val.valid()) {
@@ -108,16 +124,20 @@ Result<Document> OpenApiCompiler::compile() {
     return Error{ErrorCode::invalid_value, "openapi field must be a string"};
   }
   const std::string_view version = openapi_val.as_string();
-  if (starts_with(version, "3.0.") || starts_with(version, "2.")) {
-    return Error{ErrorCode::unsupported_dialect, "OpenAPI 3.1 is required; found: " + std::string(version)};
+  const Result<SpecVersion> parsed_version = parse_openapi_version(version);
+  if (!parsed_version) {
+    return parsed_version.error();
   }
-  if (!is_valid_openapi_31_version(version)) {
-    return Error{ErrorCode::invalid_value, "unsupported or invalid OpenAPI version: " + std::string(version)};
-  }
+  const SpecVersion spec_version = parsed_version.value();
+  doc_.spec_version_ = spec_version;
   doc_.openapi_version_ = std::string(version);
 
-  // Validate optional jsonSchemaDialect.
-  if (!default_dialect_) {
+  // Validate optional jsonSchemaDialect (OpenAPI 3.1 only).
+  if (spec_version == SpecVersion::openapi_3_0) {
+    if (root.find("jsonSchemaDialect").valid()) {
+      return Error{ErrorCode::unexpected_field, "jsonSchemaDialect is not supported in OpenAPI 3.0"};
+    }
+  } else if (!default_dialect_) {
     return default_dialect_.error();
   }
 
@@ -157,22 +177,37 @@ Result<Document> OpenApiCompiler::compile() {
   doc_.info_.description = std::move(info_description.value());
   doc_.info_.source = schema::DocumentRef{0, info_val.index()};
 
-  // At least one of paths, components, or webhooks must be present.
+  // Validate root-level paths / components / webhooks according to spec version.
   const ValueView paths_val = root.find("paths");
   const ValueView components_val = root.find("components");
   const ValueView webhooks_val = root.find("webhooks");
-  if (!paths_val.valid() && !components_val.valid() && !webhooks_val.valid()) {
-    return Error{ErrorCode::missing_field,
-                 "OpenAPI document must contain at least one of paths, components, or webhooks"};
-  }
-  if (webhooks_val.valid() && !webhooks_val.is_object()) {
-    return Error{ErrorCode::invalid_type, "webhooks must be an object"};
+  if (spec_version == SpecVersion::openapi_3_0) {
+    if (webhooks_val.valid()) {
+      return Error{ErrorCode::unexpected_field, "webhooks is not supported in OpenAPI 3.0"};
+    }
+    if (!paths_val.valid()) {
+      return Error{ErrorCode::missing_field, "missing required field: paths"};
+    }
+    if (!paths_val.is_object()) {
+      return Error{ErrorCode::invalid_type, "paths must be an object"};
+    }
+  } else {
+    if (!paths_val.valid() && !components_val.valid() && !webhooks_val.valid()) {
+      return Error{ErrorCode::missing_field,
+                   "OpenAPI document must contain at least one of paths, components, or webhooks"};
+    }
+    if (webhooks_val.valid() && !webhooks_val.is_object()) {
+      return Error{ErrorCode::invalid_type, "webhooks must be an object"};
+    }
   }
 
   // Compile components.schemas.
   if (components_val.valid()) {
     if (!components_val.is_object()) {
       return Error{ErrorCode::invalid_type, "components must be an object"};
+    }
+    if (spec_version == SpecVersion::openapi_3_0 && components_val.find("pathItems").valid()) {
+      return Error{ErrorCode::unexpected_field, "components.pathItems is not supported in OpenAPI 3.0"};
     }
     const ValueView schemas_val = components_val.find("schemas");
     if (schemas_val.valid()) {
