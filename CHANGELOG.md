@@ -3,6 +3,79 @@
 All notable changes to `oascpp` are documented here. The project is pre-alpha, so
 version headings mark development milestones rather than tagged releases.
 
+## [0.5.0] - 2026-12-11
+
+Focused OpenAPI 3.1 end-to-end pipeline: **JSON / YAML → OpenAPI 3.1 Semantic
+Model (`openapi::Document`) → JSON Schema Validation → C++ Struct Decoding
+(`Bindings`)**, spanning P1–P4 while keeping the core library free of
+third-party dependencies.
+
+### Added
+
+- **P1: Optional `yaml-cpp` adapter (`oascpp/adapters/yaml_cpp.hpp`)** —
+  self-detecting header (`OASCPP_HAS_YAML_CPP`) that compiles to nothing when
+  `yaml-cpp` is absent. Translates YAML documents into `ParsedDocument` via
+  `parse` / `try_parse` with YAML 1.2 Core Schema scalar typing (null, bool,
+  int64/uint64, finite double, string), preserving quoted scalars (`!` tag) as
+  strings, rejecting non-scalar mapping keys, and enforcing a configurable
+  nesting-depth limit.
+
+- **P2: OpenAPI 3.1 semantic model & compiler (`oascpp/openapi/openapi.hpp`)** —
+  `model.hpp` defines the semantic AST (`Info`, `Server`, `Parameter`,
+  `MediaType`, `RequestBody`, `Response`, `Operation`, `PathItem`,
+  `Discriminator`, `Components`) and `document.hpp` exposes `openapi::Document`:
+  - `Document::compile(ParsedDocument, CompileOptions)` validates OpenAPI 3.1.x
+    structure (`openapi` version, `info`, `paths`, `$ref` resolution for
+    `parameters`, `requestBodies`, `responses`, `pathItems`, cycle detection)
+    and compiles all `components.schemas` and inline operation schemas into a
+    single memoised `schema::CompiledSchema` under the OpenAPI 3.1 dialect.
+  - Lookups: `find_schema`, `find_operation(operation_id)`,
+    `find_operation(method, path_template)`, and `find_path`.
+  - Validation: `validate_schema`, `validate_request_body`, and
+    `validate_response_body`, with request/response helpers automatically
+    defaulting `AccessMode::none` to `AccessMode::request` /
+    `AccessMode::response` and supporting exact status codes, `2XX`-style
+    wildcards, and `default` responses.
+
+- **P3: Full `Bindings` decoding features (`oascpp/binding.hpp`)** —
+  - `bind`, `bind_enum`, `bind_custom`, and `bind_variant` return `Result<void>`
+    and reject duplicate type registrations with `ErrorCode::invalid_value`.
+  - Associative map decoding for `std::map<std::string, V>` and
+    `std::unordered_map<std::string, V>` with recursive value decoding.
+  - `bind_enum<E>({{"name", E::value}, ...})` for string-to-enum decoding with
+    `ErrorCode::enum_mismatch` diagnostics.
+  - `bind_custom<T>(fn)` for user-supplied `ValueView -> Result<T>` decoders
+    (also composable inside `std::optional`, `std::vector`, maps, and variants).
+  - Discriminated `bind_variant<Variant>(prop, variant_case<Alt>(tag), ...)`
+    plus generic undiscriminated `std::variant<Ts...>` `oneOf` decoding
+    (succeeds iff exactly one alternative decodes cleanly).
+  - Schema-aware `default` value fallback via `DecodeOptions::apply_defaults`
+    (default `true`) and
+    `Bindings::decode<T>(value, compiled_schema, schema_id, options)`, walking
+    `$ref` / `$dynamicRef` chains and `properties` schemas to apply compiled
+    `default` annotations for missing object fields.
+
+- **P4: One-step validate-and-decode pipeline (`openapi::Document`)** —
+  `decode_schema<T>`, `decode_request_body<T>`, and `decode_response_body<T>`
+  validate an instance against the target schema (with automatic
+  request/response `AccessMode`) and, on success, decode into `T` with
+  schema-aware `default` fallback in a single call.
+
+### Changed
+
+- **`examples/user_registration`** — migrated to `oascpp::openapi::Document`
+  and `Document::decode_request_body<RegistrationRequest>` to demonstrate the
+  one-step validate-and-decode pipeline.
+- **Package version** — bumped to 0.5.0 in `CMakeLists.txt`,
+  `include/oascpp/version.hpp`, and `README.md`.
+
+### Tests
+
+- Added `OascppYamlAdapter` (header-presence & conditional yaml-cpp tests),
+  `OascppOpenApi` (model, compiler, `$ref` resolution, lookups, validation, and
+  one-step decode), and expanded `OascppBinding` (maps, enums, custom decoders,
+  discriminated & `oneOf` variants, and schema `default` fallback).
+
 ## [0.4.0] - 2026-12-11
 
 Phase 0 of the OpenAPI backend: the compiled graph becomes an API that a backend

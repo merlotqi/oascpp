@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.16)
 
 project(oascpp
-  VERSION 0.4.0
+  VERSION 0.5.0
   DESCRIPTION "JSON Schema validation core for OpenAPI-oriented C++ projects"
   LANGUAGES CXX)
 

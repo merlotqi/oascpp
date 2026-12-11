@@ -1,19 +1,19 @@
 # oascpp
 
-Static C++17 library with an early JSON Schema validation core for
-OpenAPI-oriented applications. It does not yet validate complete OpenAPI
-documents or request/response exchanges. Template-based bindings and optional
-backend adapters remain header-based.
+Static C++17 library implementing a focused OpenAPI 3.1 pipeline:
+**JSON / YAML → OpenAPI 3.1 Semantic Model (`openapi::Document`) → JSON Schema 2020-12 Validation → C++ Struct Decoding (`Bindings`)**.
+Template-based bindings and optional parser adapters remain header-only and
+self-detecting, so the core library keeps zero third-party dependencies.
 
-The goal is a library that validates the *document* and the *exchanges* an OpenAPI
-description promises: request parameters and bodies, response payloads, content
-negotiation. The JSON backend is an adapter concern, so the core never depends on
-a specific parser.
+The core never depends on a specific JSON or YAML parser: backend adapters
+translate into `oascpp::ParsedDocument`, which feeds both the JSON Schema
+2020-12 engine and the OpenAPI 3.1 document compiler.
 
 ## Status
 
-Pre-alpha (library version 0.4.0). The JSON Schema 2020-12 engine passes the
-official `draft2020-12` validation suite in full. Available today:
+Pre-alpha (library version 0.5.0). The JSON Schema 2020-12 engine passes the
+official `draft2020-12` validation suite in full, and the OpenAPI 3.1 semantic
+model + validate-and-decode pipeline is available end-to-end. Available today:
 
 - `oascpp/value.hpp` — arena value model (`ParsedDocument`, `ValueView`, `deep_equal`)
 - `oascpp/document_builder.hpp` — arena builder used by adapters and tests
@@ -30,10 +30,18 @@ official `draft2020-12` validation suite in full. Available today:
 - `oascpp/schema/output.hpp` — `OutputFormat`, `Annotation`, `EvaluationResult`
 - `oascpp/schema/std_regex.hpp` — opt-in `<regex>` `PatternMatcher`
 - `oascpp/schema/formats.hpp` — opt-in pure C++17 `FormatChecker`
-- `oascpp/adapters/nlohmann_json.hpp` — optional nlohmann/json adapter
+- `oascpp/openapi/openapi.hpp` — OpenAPI 3.1 semantic model (`model.hpp`) and
+  compiled `openapi::Document` (`document.hpp`) with schema/operation lookups,
+  request/response validation, and one-step validate-and-decode
+- `oascpp/binding.hpp` — type-safe C++ struct decoding (`Bindings`) with maps,
+  `bind_enum`, `bind_custom`, discriminated & `oneOf` `std::variant`, and
+  schema-aware `default` value fallback
+- `oascpp/adapters/nlohmann_json.hpp` — optional self-detecting `nlohmann/json` adapter
+- `oascpp/adapters/yaml_cpp.hpp` — optional self-detecting `yaml-cpp` adapter
+  (YAML 1.2 Core Schema scalar typing)
 
-Not implemented yet: the OpenAPI document model, path matching, parameter
-serialization, request/response pipelines, and arbitrary-precision arithmetic.
+Not implemented yet: HTTP path matching, parameter serialization/deserialization,
+content negotiation, security scheme evaluation, and arbitrary-precision arithmetic.
 
 ### Schema engine notes
 
@@ -121,12 +129,13 @@ target.
   static introspection checks. `main.cpp` compiles each referenced component
   once, validates the instances with `AccessMode::request` /
   `AccessMode::response`, and prints PASS/FAIL with the first error path.
-- `examples/user_registration/` — validates registration requests against
-  `components.schemas.RegistrationRequest` with `AccessMode::request`,
-  `format_assertion` and the standard regex matcher, then decodes a valid
-  instance into C++ structs with `oascpp::Bindings` and prints the stored
-  record. Each file under `data/` is one case: `valid-*.json` must validate and
-  decode, `invalid-<error_code>.json` must fail with that `ErrorCode`.
+- `examples/user_registration/` — compiles an OpenAPI 3.1 document with
+  `oascpp::openapi::Document::compile`, then validates and decodes registration
+  requests in one step via `Document::decode_request_body<RegistrationRequest>`
+  (with `AccessMode::request`, `format_assertion`, and the standard regex
+  matcher) and prints the stored record. Each file under `data/` is one case:
+  `valid-*.json` must validate and decode, `invalid-<error_code>.json` must
+  fail with that `ErrorCode`.
 - JSON files follow the Prettier configuration in `.prettierrc.json`; check
   formatting with `npx prettier --check "**/*.json"`.
 
@@ -151,8 +160,9 @@ build/examples/oascpp_example_user_registration \
   GoogleTest 1.16.0, plus nlohmann/json and the JSON Schema test suite when the
   conformance runner is enabled
 - link applications against the exported `oascpp::oascpp` static-library target
-- optionally [nlohmann/json](https://github.com/nlohmann/json); without it the
-  adapter header compiles to nothing
+- optionally [nlohmann/json](https://github.com/nlohmann/json) and/or
+  [yaml-cpp](https://github.com/jbeder/yaml-cpp); without them the corresponding
+  adapter headers compile to nothing
 
 ## Building the tests
 
@@ -221,10 +231,37 @@ builder.append_member(root, "count", builder.make_integer(3));
 const oascpp::ParsedDocument document = builder.finish();
 ```
 
-### Binding validated JSON to C++ types
+### OpenAPI 3.1 pipeline (JSON / YAML → Document → Validate → Decode)
 
-Define the types in an application header. Register their fields in one
-`.cpp` file and call the registration function at startup.
+```cpp
+#include <oascpp/adapters/yaml_cpp.hpp>  // or nlohmann_json.hpp
+#include <oascpp/binding.hpp>
+#include <oascpp/openapi/openapi.hpp>
+
+auto parsed_spec = oascpp::adapters::yaml_cpp::try_parse(yaml_text);
+auto doc = oascpp::openapi::Document::compile(std::move(*parsed_spec));
+
+// One-step validate (AccessMode::request by default) + decode with schema defaults:
+auto req = doc->decode_request_body<RegistrationRequest>(
+    "registerUser", "application/json", payload.root(), bindings);
+```
+
+`oascpp::openapi::Document` compiles all `components.schemas` and inline
+operation schemas (parameters, request bodies, responses) into a single
+memoised `schema::CompiledSchema`, resolves local OpenAPI `$ref`s, and provides:
+
+- Lookups: `find_schema(name)`, `find_operation(operation_id)`,
+  `find_operation(method, path_template)`, `find_path(path_template)`
+- Validation: `validate_schema(...)`, `validate_request_body(...)`,
+  `validate_response_body(...)` (request/response helpers automatically default
+  `AccessMode::none` to `request`/`response`)
+- One-step validate + decode: `decode_schema<T>(...)`,
+  `decode_request_body<T>(...)`, `decode_response_body<T>(...)`
+
+### Binding validated JSON/YAML to C++ types
+
+Define the types in an application header. Register their bindings once at
+startup (each registration returns `Result<void>` and rejects duplicate types):
 
 ```cpp
 // user_bindings.cpp
@@ -233,18 +270,47 @@ Define the types in an application header. Register their fields in one
 
 void register_user_bindings(oascpp::Bindings& bindings) {
   using oascpp::field;
-  OASCPP_BIND(bindings, User::Address, field("postalCode", &User::Address::postcode));
-  OASCPP_BIND(bindings, User, field("home", &User::home), field("addresses", &User::addresses));
+  using oascpp::variant_case;
+
+  bindings.bind_enum<Role>({{"admin", Role::admin}, {"member", Role::member}});
+  bindings.bind_custom<Timestamp>([](oascpp::ValueView v) -> oascpp::Result<Timestamp> {
+    return parse_iso8601(v);
+  });
+  bindings.bind<User::Address>(field("postalCode", &User::Address::postcode));
+  bindings.bind<User>(field("home", &User::home),
+                      field("addresses", &User::addresses),
+                      field("labels", &User::labels),   // std::map / std::unordered_map
+                      field("role", &User::role));
+  bindings.bind_variant<Notification>(
+      "kind", variant_case<EmailNotification>("email"),
+      variant_case<SmsNotification>("sms"));
 }
 ```
 
-Here `User` defines `Address home` and `std::vector<Address> addresses`, and
-`User::Address` defines `std::string postcode`. Share the populated registry
-with the code that calls `bindings.decode<User>(document.root())` after schema
-validation. The decoder returns a `User` or diagnostics with JSON Pointer paths.
-Vectors decode recursively. Optional members map missing fields and JSON null
-to `std::nullopt`. Bound types must be default-constructible and their mapped
-members writable.
+Supported `Bindings` features:
+
+- **Structs & primitives** — `bind<T>(field(...), ...)` (or `OASCPP_BIND`),
+  integers with exact range checks, floating-point, `bool`, `std::string`.
+- **Containers & optionals** — `std::optional<T>` (missing or `null` →
+  `std::nullopt`), `std::vector<T>`, and associative maps
+  `std::map<std::string, V>` / `std::unordered_map<std::string, V>`.
+- **Enums** — `bind_enum<E>({{"name", E::value}, ...})` decodes JSON strings to
+  C++ enums and reports `ErrorCode::enum_mismatch` on unknown values.
+- **Custom decoders** — `bind_custom<T>(fn)` registers a callback
+  `ValueView -> Result<T>` for domain types (dates, UUIDs, decimals, etc.).
+- **Variants (`oneOf` / discriminated unions)** — `bind_variant<V>(prop,
+  variant_case<Alt>(tag), ...)` dispatches in O(1) on a discriminator property;
+  unregistered `std::variant<Ts...>` fields automatically try each alternative
+  and require exactly one match (`oneOf` semantics).
+- **Schema `default` fallback** — calling
+  `bindings.decode<T>(value, compiled_schema, schema_id, options)` (or using
+  `openapi::Document::decode_*`) fills missing object properties from the
+  compiled schema's `default` annotation when `DecodeOptions::apply_defaults`
+  is `true` (the default).
+
+Bound types must be default-constructible and their mapped members writable.
+The decoder returns a `DecodeResult<T>` carrying either the decoded value or
+diagnostics with JSON Pointer paths.
 
 ## Layout
 
@@ -255,6 +321,10 @@ members writable.
 | `oascpp/json_pointer.hpp` | pointer token escaping |
 | `oascpp/error.hpp` | error codes, paths, results |
 | `oascpp/result.hpp` | `Result<T>` |
+| `oascpp/binding.hpp` | C++ struct/enum/map/variant/custom decoder (`Bindings`) |
+| `oascpp/openapi/openapi.hpp` | OpenAPI 3.1 umbrella header |
+| `oascpp/openapi/model.hpp` | OpenAPI 3.1 semantic AST (`Info`, `Operation`, `PathItem`, …) |
+| `oascpp/openapi/document.hpp` | `openapi::Document` compiler, lookups, validate & decode |
 | `oascpp/schema/registry.hpp` | `SchemaRegistry`, `DocumentLoader` |
 | `oascpp/schema/dialect.hpp` | dialect profiles and vocabulary bits |
 | `oascpp/schema/compiled_schema.hpp` | compiled graph, resources, annotations |
@@ -264,7 +334,8 @@ members writable.
 | `oascpp/schema/output.hpp` | annotations, `OutputFormat`, `EvaluationResult` |
 | `oascpp/schema/std_regex.hpp` | opt-in `<regex>` matcher |
 | `oascpp/schema/formats.hpp` | opt-in format checker |
-| `oascpp/adapters/*.hpp` | JSON backends |
+| `oascpp/adapters/nlohmann_json.hpp` | optional `nlohmann/json` adapter |
+| `oascpp/adapters/yaml_cpp.hpp` | optional `yaml-cpp` adapter |
 
 ## Conventions
 
@@ -279,9 +350,9 @@ members writable.
 ## Roadmap
 
 1. ~~Complete JSON Schema 2020-12 conformance using the official test suite~~
-2. Add OpenAPI dialect handling and document structural validation
-3. Add path matching, parameter serialization, and request validation
-4. Add response validation, content negotiation, and security requirements
+2. ~~Add OpenAPI 3.1 semantic model, YAML adapter, and full C++ Binding pipeline~~
+3. Add HTTP path matching, parameter serialization, and request/response content negotiation
+4. Add security requirements and external OpenAPI `$ref` loading
 
 ## License
 
