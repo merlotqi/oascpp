@@ -21,8 +21,8 @@ namespace detail {
 class ValidationRun {
  public:
   ValidationRun(const CompiledSchema& schema, const ValidationOptions& options);
-  ValidationResult execute(ValueView instance);
-  EvaluationResult execute_evaluate(ValueView instance);
+  ValidationResult execute(SchemaId entry, ValueView instance);
+  EvaluationResult execute_evaluate(SchemaId entry, ValueView instance);
 
  private:
   // One step of the instance location. Kept as a view into the instance document

@@ -32,9 +32,15 @@ class Validator {
 
   [[nodiscard]] ValidationResult validate(ValueView instance) const;
 
+  // Validates the instance against one entry of the compiled graph instead of
+  // the graph root. A handle that is not part of the graph reports
+  // ErrorCode::schema_invalid.
+  [[nodiscard]] ValidationResult validate(SchemaId entry, ValueView instance) const;
+
   // Same validation pass, plus the annotation log and optional Standard Output
   // Format tree selected by options.output_format.
   [[nodiscard]] EvaluationResult evaluate(ValueView instance) const;
+  [[nodiscard]] EvaluationResult evaluate(SchemaId entry, ValueView instance) const;
 
  private:
   const CompiledSchema& schema_;
@@ -44,7 +50,13 @@ class Validator {
 [[nodiscard]] ValidationResult validate(const CompiledSchema& schema, ValueView instance,
                                         ValidationOptions options = ValidationOptions());
 
+[[nodiscard]] ValidationResult validate(const CompiledSchema& schema, SchemaId entry, ValueView instance,
+                                        ValidationOptions options = ValidationOptions());
+
 [[nodiscard]] EvaluationResult evaluate(const CompiledSchema& schema, ValueView instance,
+                                        ValidationOptions options = ValidationOptions());
+
+[[nodiscard]] EvaluationResult evaluate(const CompiledSchema& schema, SchemaId entry, ValueView instance,
                                         ValidationOptions options = ValidationOptions());
 
 }  // namespace oascpp::schema

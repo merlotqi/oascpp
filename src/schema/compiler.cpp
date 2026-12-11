@@ -53,6 +53,7 @@ void SchemaCompiler::compile_root(ValueView root) {
     return;
   }
   schema_.root_ = root_id;
+  schema_.entries_.push_back(root_id);
   // Sentinel so text() can always form a valid view from data() + offset.
   schema_.text_.push_back('\0');
 }

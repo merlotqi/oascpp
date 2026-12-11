@@ -23,11 +23,18 @@ std::size_t utf8_length(std::string_view text) noexcept {
 ValidationRun::ValidationRun(const CompiledSchema& schema, const ValidationOptions& options)
     : schema_(schema), options_(options) {}
 
-ValidationResult ValidationRun::execute(ValueView instance) {
+ValidationResult ValidationRun::execute(SchemaId entry, ValueView instance) {
   if (!schema_.valid()) {
     ValidationError error;
     error.code = ErrorCode::schema_invalid;
     error.message = "compiled schema is invalid";
+    result_.add_error(std::move(error));
+    return std::move(result_);
+  }
+  if (!schema_.contains(entry)) {
+    ValidationError error;
+    error.code = ErrorCode::schema_invalid;
+    error.message = "entry schema is not part of this compiled graph";
     result_.add_error(std::move(error));
     return std::move(result_);
   }
@@ -39,13 +46,13 @@ ValidationResult ValidationRun::execute(ValueView instance) {
     return std::move(result_);
   }
   ErrorPath path;
-  check(schema_.root(), instance, &path);
+  check(entry, instance, &path);
   return std::move(result_);
 }
 
-EvaluationResult ValidationRun::execute_evaluate(ValueView instance) {
+EvaluationResult ValidationRun::execute_evaluate(SchemaId entry, ValueView instance) {
   EvaluationResult evaluation;
-  evaluation.validation = execute(instance);
+  evaluation.validation = execute(entry, instance);
   evaluation.annotations = std::move(annotations_);
   if (options_.output_format == OutputFormat::detailed) {
     evaluation.output = build_output_tree(evaluation.validation, evaluation.annotations);
@@ -251,14 +258,18 @@ bool ValidationRun::type_matches(std::uint8_t types, ValueView instance) const {
 Validator::Validator(const CompiledSchema& schema, ValidationOptions options)
     : schema_(schema), options_(std::move(options)) {}
 
-ValidationResult Validator::validate(ValueView instance) const {
+ValidationResult Validator::validate(ValueView instance) const { return validate(schema_.root(), instance); }
+
+ValidationResult Validator::validate(SchemaId entry, ValueView instance) const {
   detail::ValidationRun run(schema_, options_);
-  return run.execute(instance);
+  return run.execute(entry, instance);
 }
 
-EvaluationResult Validator::evaluate(ValueView instance) const {
+EvaluationResult Validator::evaluate(ValueView instance) const { return evaluate(schema_.root(), instance); }
+
+EvaluationResult Validator::evaluate(SchemaId entry, ValueView instance) const {
   detail::ValidationRun run(schema_, options_);
-  return run.execute_evaluate(instance);
+  return run.execute_evaluate(entry, instance);
 }
 
 ValidationResult validate(const CompiledSchema& schema, ValueView instance, ValidationOptions options) {
@@ -266,9 +277,21 @@ ValidationResult validate(const CompiledSchema& schema, ValueView instance, Vali
   return validator.validate(instance);
 }
 
+ValidationResult validate(const CompiledSchema& schema, SchemaId entry, ValueView instance,
+                           ValidationOptions options) {
+  Validator validator(schema, std::move(options));
+  return validator.validate(entry, instance);
+}
+
 EvaluationResult evaluate(const CompiledSchema& schema, ValueView instance, ValidationOptions options) {
   Validator validator(schema, std::move(options));
   return validator.evaluate(instance);
+}
+
+EvaluationResult evaluate(const CompiledSchema& schema, SchemaId entry, ValueView instance,
+                          ValidationOptions options) {
+  Validator validator(schema, std::move(options));
+  return validator.evaluate(entry, instance);
 }
 
 }  // namespace oascpp::schema

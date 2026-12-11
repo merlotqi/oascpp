@@ -228,9 +228,17 @@ class CompiledSchema {
  public:
   CompiledSchema() = default;
 
-  [[nodiscard]] bool valid() const noexcept { return root_ != no_schema; }
+  [[nodiscard]] bool valid() const noexcept { return !entries_.empty() || root_ != no_schema; }
   [[nodiscard]] SchemaId root() const noexcept { return root_; }
   [[nodiscard]] std::size_t size() const noexcept { return nodes_.size(); }
+
+  // True when id names a compiled node of this graph. Handles outlive the
+  // compiler, so a handle taken from a different graph is simply not contained.
+  [[nodiscard]] bool contains(SchemaId id) const noexcept { return id != no_schema && id < nodes_.size(); }
+
+  // Entry points the compiler exposed, in registration order.
+  [[nodiscard]] std::size_t entry_count() const noexcept { return entries_.size(); }
+  [[nodiscard]] SchemaId entry(std::size_t index) const { return entries_.at(index); }
   [[nodiscard]] const DialectProfile& profile() const noexcept { return profile_; }
 
   // Throws std::out_of_range when id is not part of this compiled graph.
@@ -323,6 +331,9 @@ class CompiledSchema {
   // Documents fetched through a DocumentLoader, retained so the raw pointers in
   // documents_ never dangle after the compiler is destroyed.
   std::vector<std::shared_ptr<const ParsedDocument>> owned_external_documents_;
+  // Entry points registered by the compiler. A single-entry compile holds just
+  // the caller's root, so root_ == entries_.front().
+  std::vector<SchemaId> entries_;
   SchemaId root_ = no_schema;
   DialectProfile profile_;
 
