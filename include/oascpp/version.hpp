@@ -6,9 +6,9 @@
 #include <string_view>
 
 #define OASCPP_VERSION_MAJOR 0
-#define OASCPP_VERSION_MINOR 8
+#define OASCPP_VERSION_MINOR 9
 #define OASCPP_VERSION_PATCH 0
-#define OASCPP_VERSION_STRING "0.8.0"
+#define OASCPP_VERSION_STRING "0.9.0"
 
 namespace oascpp {
 

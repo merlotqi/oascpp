@@ -3,6 +3,49 @@
 All notable changes to `oascpp` are documented here. The project is pre-alpha, so
 version headings mark development milestones rather than tagged releases.
 
+## [0.9.0] - 2026-12-12
+
+Validation and decoding hot-path zero-allocation optimizations, compile-time
+sorted `properties` binary search, and a standalone micro-benchmark suite
+(`oascpp_benchmarks`).
+
+### Added
+
+- **Stack-backed `SmallVector<T, N>` (`oascpp/detail/small_vector.hpp`)** —
+  lightweight inline-buffer vector that keeps small stacks on the stack with
+  zero heap allocations and falls back to heap storage when capacity exceeds `N`.
+- **Micro-benchmark suite (`benchmarks/bench_validate_decode.cpp`)** —
+  optional `oascpp_benchmarks` target gated behind `-DOASCPP_BUILD_BENCHMARKS=ON`
+  (default `OFF`) measuring schema validation, large-object property lookup,
+  runtime `Bindings` vs. compile-time `oascpp::decode<T>`, and `openapi::Document`
+  validate-and-decode throughput.
+
+### Changed
+
+- **Zero-allocation path & scope stacks (`src/schema/detail/validation_run.hpp`,
+  `oascpp/binding/detail/decode_helpers.hpp`)** — switched the validator instance
+  path, dynamic-scope stack, and `DecodeContext` path to `detail::SmallVector`.
+- **Zero-copy `const ValidationOptions&` (`oascpp/schema/validator.hpp`,
+  `src/schema/validator.cpp`, `src/schema/detail/validation_run.hpp`)** —
+  `ValidationRun` and validator entry points now borrow `const ValidationOptions&`
+  instead of copying options per validation run.
+- **Compile-time sorted `properties` & binary search
+  (`src/schema/detail/compiler_storage.cpp`,
+  `src/schema/detail/validator_helpers.cpp`)** — compiled `properties` tables
+  are sorted by key at compile time, enabling `O(log N)` binary search on large
+  property maps while preserving linear scan for small objects.
+- **Flag-mode `validator_object` allocation elimination
+  (`src/schema/detail/validator_object.cpp`)** — skips dead-path per-object
+  annotation vector writes and allocations in `OutputFormat::flag` when
+  annotation tracking is inactive.
+- **Package version** — bumped to 0.9.0 in `CMakeLists.txt`,
+  `include/oascpp/version.hpp`, and `README.md`.
+
+### Tests
+
+- Expanded `tests/test_schema.cpp` with large-object `properties` binary search
+  coverage (existing, missing, and boundary property lookups).
+
 ## [0.8.0] - 2026-12-12
 
 Zero-cost compile-time static bindings (`BindingTraits<T>` and `oascpp::decode<T>`)

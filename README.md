@@ -12,7 +12,7 @@ document compiler.
 
 ## Status
 
-Pre-alpha (library version 0.8.0). The JSON Schema 2020-12 engine passes the
+Pre-alpha (library version 0.9.0). The JSON Schema 2020-12 engine passes the
 official `draft2020-12` validation suite in full, and the OpenAPI 3.0 / 3.1 / 3.2
 semantic model + validate-and-decode pipeline is available end-to-end. Available today:
 
@@ -75,8 +75,13 @@ content negotiation, security scheme evaluation, and arbitrary-precision arithme
   later branches can still annotate properties.
 - `EvaluationResult` exposes that log plus the Standard Output Format:
   `OutputFormat::flag` (fastest), `basic` (flat list) and `detailed` (tree).
-  `OutputFormat::flag` skips annotation bookkeeping entirely unless the schema
-  uses `unevaluated*`.
+  `OutputFormat::flag` skips annotation bookkeeping and per-object annotation
+  allocations entirely unless the schema uses `unevaluated*`.
+- Hot-path zero-allocation optimizations: `detail::SmallVector<T, N>` inline
+  stack buffers back the validator instance path, dynamic-scope stack, and
+  `DecodeContext` path; `ValidationRun` borrows `const ValidationOptions&`
+  without copying; and compiled `properties` tables are sorted at compile time
+  for binary search on large object schemas.
 - Integer constraints and integer equality preserve the stored 64-bit value.
   `multipleOf` uses exact integer arithmetic when both operands are integers and
   falls back to `fmod` when the floating-point quotient would overflow.
@@ -222,6 +227,20 @@ domain formats, IDNA punycode host-name labels, full RFC 3986 authority grammar
 for `uri`/`uri-reference`, RFC 6570 `uri-template`, and ECMAScript regex features
 `std::regex` does not implement. Individual cases can be isolated with
 `--gtest_filter='Draft202012/ConformanceTest.validates/unevaluatedProperties_*'`.
+
+## Benchmarks
+
+An optional micro-benchmark executable (`oascpp_benchmarks`, off by default)
+measures validation and decode hot paths (flag-mode validation, large-object
+`properties` lookup, dynamic `Bindings` vs. compile-time `oascpp::decode<T>`,
+and `openapi::Document` validate-and-decode). Enable it with
+`-DOASCPP_BUILD_BENCHMARKS=ON`:
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DOASCPP_BUILD_BENCHMARKS=ON
+cmake --build build --target oascpp_benchmarks
+./build/benchmarks/oascpp_benchmarks
+```
 
 ## Usage
 
