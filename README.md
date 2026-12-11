@@ -109,26 +109,38 @@ serialization, request/response pipelines, and arbitrary-precision arithmetic.
 
 ## Examples
 
-`examples/` contains an end-to-end runner for an OpenAPI 3.1 Petstore description
-(`examples/openapi.json`). It exercises the parts of the engine an API backend
-needs:
+`examples/` holds one folder per case; each folder has an `openapi.json`, a
+`data/` directory and a `main.cpp` runner that CMake registers as a CTest
+target.
 
-- `examples/schemas/location.json` is registered as a second document with
+- `examples/petstore/` — an OpenAPI 3.1 Petstore description.
+  `schemas/location.json` is registered as a second document with
   `SchemaCompileSession::add_document`, so a component can `$ref` an external
-  schema resource.
-- `examples/data/petstore-cases.json` holds validation cases — schema pointer,
-  access direction, expected `ErrorCode` name, inline instance — and static
-  introspection checks.
-- `examples/main.cpp` compiles each referenced component once, validates the
-  instances with `AccessMode::request` / `AccessMode::response`, and prints
-  PASS/FAIL with the first error path.
+  schema resource. `data/petstore-cases.json` holds validation cases — schema
+  pointer, access direction, expected `ErrorCode` name, inline instance — and
+  static introspection checks. `main.cpp` compiles each referenced component
+  once, validates the instances with `AccessMode::request` /
+  `AccessMode::response`, and prints PASS/FAIL with the first error path.
+- `examples/user_registration/` — validates registration requests against
+  `components.schemas.RegistrationRequest` with `AccessMode::request`,
+  `format_assertion` and the standard regex matcher, then decodes a valid
+  instance into C++ structs with `oascpp::Bindings` and prints the stored
+  record. Each file under `data/` is one case: `valid-*.json` must validate and
+  decode, `invalid-<error_code>.json` must fail with that `ErrorCode`.
 - JSON files follow the Prettier configuration in `.prettierrc.json`; check
   formatting with `npx prettier --check "**/*.json"`.
 
 Build with `-DOASCPP_BUILD_EXAMPLES=ON` (the default) and run the registered test:
 
 ```
-ctest --test-dir build -R oascpp_examples --output-on-failure
+ctest --test-dir build -R oascpp_example --output-on-failure
+```
+
+or run one example directly:
+
+```
+build/examples/oascpp_example_user_registration \
+  examples/user_registration/openapi.json examples/user_registration/data
 ```
 
 ## Requirements

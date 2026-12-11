@@ -1,4 +1,4 @@
-# The examples program reads its input with nlohmann/json.
+# The examples read their input with nlohmann/json.
 if(NOT TARGET nlohmann_json::nlohmann_json)
   find_package(nlohmann_json QUIET)
 endif()
@@ -12,19 +12,26 @@ if(NOT TARGET nlohmann_json::nlohmann_json)
   FetchContent_MakeAvailable(nlohmann_json)
 endif()
 
-add_executable(oascpp_examples main.cpp)
-target_link_libraries(oascpp_examples PRIVATE oascpp::oascpp nlohmann_json::nlohmann_json)
+# Every example lives in its own folder with an openapi.json, a data directory
+# and a main.cpp. The runner receives both paths; CTest registers it when the
+# test tree is built.
+function(oascpp_add_example name)
+  set(target "oascpp_example_${name}")
+  add_executable(${target} "${name}/main.cpp")
+  target_link_libraries(${target} PRIVATE oascpp::oascpp nlohmann_json::nlohmann_json)
+  if(MSVC)
+    target_compile_options(${target} PRIVATE /W4)
+  else()
+    target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)
+  endif()
+  if(OASCPP_BUILD_TESTS)
+    add_test(
+      NAME ${target}
+      COMMAND ${target}
+        "${CMAKE_CURRENT_SOURCE_DIR}/${name}/openapi.json"
+        "${CMAKE_CURRENT_SOURCE_DIR}/${name}/data")
+  endif()
+endfunction()
 
-if(MSVC)
-  target_compile_options(oascpp_examples PRIVATE /W4)
-else()
-  target_compile_options(oascpp_examples PRIVATE -Wall -Wextra -Wpedantic)
-endif()
-
-if(OASCPP_BUILD_TESTS)
-  add_test(
-    NAME oascpp_examples
-    COMMAND oascpp_examples
-      "${CMAKE_CURRENT_SOURCE_DIR}/openapi.json"
-      "${CMAKE_CURRENT_SOURCE_DIR}/data/petstore-cases.json")
-endif()
+oascpp_add_example(petstore)
+oascpp_add_example(user_registration)

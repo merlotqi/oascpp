@@ -1,0 +1,15 @@
+{
+  "username": "grace_hopper",
+  "email": "grace-at-example.com",
+  "password": "Compiler-1952!",
+  "age": 45,
+  "profile": { "displayName": "Grace", "interests": ["security"] },
+  "billingAddress": {
+    "street": "2 Navy Yard",
+    "city": "Arlington",
+    "postalCode": "22202",
+    "country": "US"
+  },
+  "contactChannels": [{ "kind": "phone", "value": "+1-703-555-0101", "verified": true }],
+  "notifications": { "digest": "instant" }
+}

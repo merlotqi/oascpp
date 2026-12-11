@@ -1,7 +1,7 @@
 // Example runner: compile the Petstore OpenAPI document with oascpp, then replay
 // the validation cases stored in data/petstore-cases.json.
 //
-// Usage: oascpp_examples <openapi.json> <petstore-cases.json>
+// Usage: oascpp_example_petstore <openapi.json> <data-dir>
 
 #include <cstddef>
 #include <cstdint>
@@ -78,13 +78,14 @@ int report(std::string_view message) {
 
 int main(int argc, char** argv) {
   if (argc != 3) {
-    std::cerr << "usage: oascpp_examples <openapi.json> <petstore-cases.json>\n";
+    std::cerr << "usage: oascpp_example_petstore <openapi.json> <data-dir>\n";
     return 2;
   }
 
   std::string error;
   const std::filesystem::path document_path = argv[1];
-  const std::filesystem::path cases_path = argv[2];
+  const std::filesystem::path data_dir = argv[2];
+  const std::filesystem::path cases_path = data_dir / "petstore-cases.json";
   const std::filesystem::path location_path =
       document_path.parent_path() / "schemas" / "location.json";
 

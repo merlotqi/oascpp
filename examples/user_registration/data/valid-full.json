@@ -1,0 +1,25 @@
+{
+  "username": "ada_lovelace",
+  "email": "ada@example.com",
+  "password": "Analytical-Engine-1843",
+  "age": 36,
+  "profile": {
+    "displayName": "Ada",
+    "avatarUrl": "https://example.com/avatars/ada.png",
+    "interests": ["backend", "security", "databases"]
+  },
+  "billingAddress": {
+    "street": "1 Infinite Loop",
+    "city": "Cupertino",
+    "postalCode": "95014",
+    "country": "US",
+    "region": "CA"
+  },
+  "shippingAddress": null,
+  "contactChannels": [
+    { "kind": "email", "value": "ada@example.com", "verified": true },
+    { "kind": "phone", "value": "+1-408-555-0117", "verified": false }
+  ],
+  "notifications": { "marketing": true, "security": true, "digest": "daily" },
+  "tags": ["graphs", "compilers"]
+}

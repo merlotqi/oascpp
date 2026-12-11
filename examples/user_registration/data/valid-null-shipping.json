@@ -1,0 +1,18 @@
+{
+  "username": "katherine_johnson",
+  "email": "katherine@example.com",
+  "password": "Orbital-Mechanics-1962",
+  "age": 52,
+  "profile": { "displayName": "Katherine", "avatarUrl": null, "interests": ["backend"] },
+  "billingAddress": {
+    "street": "100 Exploration Way",
+    "city": "Hampton",
+    "postalCode": "23666",
+    "country": "US",
+    "region": null
+  },
+  "shippingAddress": null,
+  "contactChannels": [{ "kind": "email", "value": "katherine@example.com", "verified": true }],
+  "notifications": { "digest": "weekly" },
+  "tags": []
+}

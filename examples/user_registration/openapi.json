@@ -1,0 +1,176 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "User registration",
+    "version": "1.0.0",
+    "description": "Registration endpoint used by the example to exercise request validation and C++ binding. oascpp compiles components.schemas.RegistrationRequest; the OpenAPI document itself is not a JSON Schema."
+  },
+  "jsonSchemaDialect": "https://spec.openapis.org/oas/3.1/dialect/base",
+  "paths": {
+    "/registrations": {
+      "post": {
+        "operationId": "registerUser",
+        "summary": "Register a user",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/RegistrationRequest" }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The stored registration, including the fields assigned by the server.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/RegistrationRequest" }
+              }
+            }
+          },
+          "400": { "description": "The registration failed validation." }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Account": {
+        "type": "object",
+        "required": ["username", "email"],
+        "properties": {
+          "username": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{2,23}$",
+            "description": "3-24 characters, lower case, starts with a letter."
+          },
+          "email": { "type": "string", "format": "email" }
+        }
+      },
+      "Address": {
+        "type": "object",
+        "required": ["street", "city", "postalCode", "country"],
+        "properties": {
+          "street": { "type": "string", "minLength": 3, "maxLength": 80 },
+          "city": { "type": "string", "minLength": 2, "maxLength": 60 },
+          "postalCode": { "type": "string", "pattern": "^[0-9]{5}(-[0-9]{4})?$" },
+          "country": {
+            "type": "string",
+            "pattern": "^[A-Z]{2}$",
+            "description": "ISO 3166-1 alpha-2 country code."
+          },
+          "region": {
+            "anyOf": [{ "type": "string", "minLength": 2, "maxLength": 60 }, { "type": "null" }]
+          }
+        },
+        "additionalProperties": false
+      },
+      "ContactChannel": {
+        "type": "object",
+        "required": ["kind", "value", "verified"],
+        "properties": {
+          "kind": { "type": "string", "enum": ["email", "phone"] },
+          "value": { "type": "string", "minLength": 5, "maxLength": 120 },
+          "verified": { "type": "boolean" }
+        },
+        "additionalProperties": false
+      },
+      "NotificationPreferences": {
+        "type": "object",
+        "required": ["digest"],
+        "properties": {
+          "marketing": { "type": "boolean", "default": false },
+          "security": { "type": "boolean", "default": true },
+          "digest": { "type": "string", "enum": ["instant", "daily", "weekly"], "default": "daily" }
+        },
+        "additionalProperties": false
+      },
+      "Profile": {
+        "type": "object",
+        "required": ["displayName", "interests"],
+        "properties": {
+          "displayName": { "type": "string", "minLength": 1, "maxLength": 40 },
+          "avatarUrl": {
+            "anyOf": [{ "type": "string", "format": "uri" }, { "type": "null" }]
+          },
+          "interests": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 5,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "enum": [
+                "backend",
+                "frontend",
+                "databases",
+                "distributed-systems",
+                "security",
+                "machine-learning",
+                "observability"
+              ]
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "RegistrationRequest": {
+        "description": "A registration request. The server assigns id and createdAt; password is write-only.",
+        "allOf": [
+          { "$ref": "#/components/schemas/Account" },
+          {
+            "type": "object",
+            "required": [
+              "password",
+              "age",
+              "profile",
+              "billingAddress",
+              "contactChannels",
+              "notifications"
+            ],
+            "properties": {
+              "password": {
+                "type": "string",
+                "writeOnly": true,
+                "minLength": 12,
+                "maxLength": 128
+              },
+              "age": { "type": "integer", "minimum": 18, "maximum": 130 },
+              "profile": { "$ref": "#/components/schemas/Profile" },
+              "billingAddress": { "$ref": "#/components/schemas/Address" },
+              "shippingAddress": {
+                "anyOf": [{ "$ref": "#/components/schemas/Address" }, { "type": "null" }]
+              },
+              "contactChannels": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 3,
+                "items": { "$ref": "#/components/schemas/ContactChannel" }
+              },
+              "notifications": { "$ref": "#/components/schemas/NotificationPreferences" },
+              "tags": {
+                "type": "array",
+                "maxItems": 5,
+                "uniqueItems": true,
+                "items": { "type": "string", "pattern": "^[a-z][a-z0-9-]{1,20}$" }
+              },
+              "id": {
+                "type": "integer",
+                "minimum": 1,
+                "readOnly": true,
+                "description": "Assigned by the server; clients must not send it."
+              },
+              "createdAt": {
+                "type": "string",
+                "format": "date-time",
+                "readOnly": true,
+                "description": "Assigned by the server."
+              }
+            }
+          }
+        ],
+        "unevaluatedProperties": false
+      }
+    }
+  }
+}
