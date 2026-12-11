@@ -325,6 +325,7 @@ class CompiledSchema {
 
  private:
   friend class SchemaCompiler;
+  friend class SchemaCompileSession;
 
   // Index 0 is always the caller's root document, which stays borrowed.
   std::vector<const ParsedDocument*> documents_;

@@ -1,6 +1,9 @@
 #include <gtest/gtest.h>
 
+#include <oascpp/document_builder.hpp>
 #include <oascpp/schema/schema.hpp>
+#include <memory>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -96,6 +99,121 @@ TEST(OascppSchemaSession, validates_different_entries_concurrently_on_one_valida
   for (std::thread& th : threads) {
     th.join();
   }
+}
+
+TEST(OascppSchemaSession, shares_ref_memo_across_multiple_entries_in_one_session) {
+  const auto doc = make_document(Json::object({
+      {"components", Json::object({
+          {"schemas", Json::object({
+              {"Id", Json::object({{"type", "integer"}, {"minimum", 1}})},
+              {"Pet", Json::object({
+                  {"type", "object"},
+                  {"properties", Json::object({{"id", Json::object({{"$ref", "#/components/schemas/Id"}})}})},
+                  {"required", Json::array({"id"})},
+              })},
+              {"Owner", Json::object({
+                  {"type", "object"},
+                  {"properties", Json::object({{"petId", Json::object({{"$ref", "#/components/schemas/Id"}})}})},
+                  {"required", Json::array({"petId"})},
+              })},
+          })},
+      })},
+  }));
+
+  js::SchemaCompileSession session(doc);
+  const auto id_entry = session.add_entry_by_reference("#/components/schemas/Id", "");
+  const auto pet_entry = session.add_entry_by_reference("#/components/schemas/Pet", "");
+  const auto owner_entry = session.add_entry_by_reference("#/components/schemas/Owner", "");
+  ASSERT_TRUE(id_entry.has_value()) << id_entry.error().message;
+  ASSERT_TRUE(pet_entry.has_value()) << pet_entry.error().message;
+  ASSERT_TRUE(owner_entry.has_value()) << owner_entry.error().message;
+
+  // Adding the same location twice returns the exact same SchemaId.
+  const auto id_again = session.add_entry_by_reference("#/components/schemas/Id", "");
+  ASSERT_TRUE(id_again.has_value());
+  EXPECT_EQ(id_again.value(), id_entry.value());
+
+  const auto compiled = std::move(session).finish();
+  ASSERT_TRUE(compiled.has_value()) << compiled.error().message;
+  const js::CompiledSchema& graph = compiled.value();
+  EXPECT_EQ(graph.entry_count(), 3u);
+  EXPECT_EQ(graph.root(), id_entry.value());
+
+  // Both Pet.id and Owner.petId point to the exact same compiled Id node.
+  const js::Validator validator(graph);
+  EXPECT_TRUE(validator.validate(pet_entry.value(), make_document(Json::object({{"id", 5}})).root()).ok());
+  EXPECT_FALSE(validator.validate(pet_entry.value(), make_document(Json::object({{"id", 0}})).root()).ok());
+  EXPECT_TRUE(validator.validate(owner_entry.value(), make_document(Json::object({{"petId", 7}})).root()).ok());
+  EXPECT_FALSE(validator.validate(owner_entry.value(), make_document(Json::object({{"petId", "bad"}})).root()).ok());
+}
+
+TEST(OascppSchemaSession, poisons_session_on_first_error) {
+  const auto doc = make_document(Json::object({
+      {"good", Json::object({{"type", "string"}})},
+      {"bad", Json::object({{"type", 123}})},
+  }));
+  js::SchemaCompileSession session(doc);
+  const auto bad = session.add_entry(js::DocumentRef{0, doc.root().find("bad").index()});
+  EXPECT_FALSE(bad.has_value());
+  EXPECT_EQ(bad.error().code, ErrorCode::schema_invalid);
+
+  const auto after = session.add_entry(js::DocumentRef{0, doc.root().find("good").index()});
+  EXPECT_FALSE(after.has_value());
+  EXPECT_EQ(after.error().code, ErrorCode::schema_invalid);
+
+  const auto finished = std::move(session).finish();
+  EXPECT_FALSE(finished.has_value());
+  EXPECT_EQ(finished.error().code, ErrorCode::schema_invalid);
+}
+
+TEST(OascppSchemaSession, add_document_allows_cross_document_entries) {
+  const auto root_doc = make_document(Json::object({
+      {"entry", Json::object({{"$ref", "https://example.com/types.json#/$defs/Positive"}})},
+  }));
+  auto types_doc = std::make_shared<oascpp::ParsedDocument>(make_document(Json::object({
+      {"$defs", Json::object({{"Positive", Json::object({{"type", "integer"}, {"minimum", 1}})}})},
+  })));
+
+  js::SchemaCompileSession session(root_doc);
+  const auto doc_idx = session.add_document("https://example.com/types.json", types_doc);
+  ASSERT_TRUE(doc_idx.has_value()) << doc_idx.error().message;
+  EXPECT_EQ(doc_idx.value(), 1u);
+
+  const auto entry = session.add_entry(js::DocumentRef{0, root_doc.root().find("entry").index()});
+  ASSERT_TRUE(entry.has_value()) << entry.error().message;
+
+  const auto compiled = std::move(session).finish();
+  ASSERT_TRUE(compiled.has_value()) << compiled.error().message;
+  EXPECT_TRUE(js::validate(compiled.value(), entry.value(), make_document(Json(3)).root()).ok());
+  EXPECT_FALSE(js::validate(compiled.value(), entry.value(), make_document(Json(0)).root()).ok());
+}
+
+TEST(OascppSchemaSession, compiles_ten_thousand_distinct_entries) {
+  oascpp::DocumentBuilder builder;
+  const auto root_id = builder.make_object();
+  std::vector<std::uint32_t> node_indices;
+  node_indices.reserve(10000);
+  for (int i = 0; i < 10000; ++i) {
+    const auto schema_obj = builder.make_object();
+    static_cast<void>(builder.append_member(schema_obj, "type", builder.make_string("integer")));
+    static_cast<void>(builder.append_member(schema_obj, "minimum", builder.make_integer(i)));
+    static_cast<void>(builder.append_member(root_id, "s" + std::to_string(i), schema_obj));
+    node_indices.push_back(schema_obj);
+  }
+  const oascpp::ParsedDocument doc = builder.finish();
+
+  js::SchemaCompileSession session(doc);
+  js::SchemaId last_id = js::no_schema;
+  for (std::uint32_t idx : node_indices) {
+    const auto r = session.add_entry(js::DocumentRef{0, idx});
+    ASSERT_TRUE(r.has_value()) << r.error().message;
+    last_id = r.value();
+  }
+  const auto compiled = std::move(session).finish();
+  ASSERT_TRUE(compiled.has_value()) << compiled.error().message;
+  EXPECT_EQ(compiled.value().entry_count(), 10000u);
+  EXPECT_TRUE(js::validate(compiled.value(), last_id, make_document(Json(9999)).root()).ok());
+  EXPECT_FALSE(js::validate(compiled.value(), last_id, make_document(Json(9998)).root()).ok());
 }
 
 }  // namespace

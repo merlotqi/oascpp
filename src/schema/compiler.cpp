@@ -1,17 +1,24 @@
 #include <oascpp/schema/compiler.hpp>
+
 #include <string>
 #include <utility>
+
+#include "detail/uri.hpp"
 
 namespace oascpp::schema {
 
 Result<CompiledSchema> SchemaCompiler::compile(const ParsedDocument& document, ValueView root,
                                                const CompileOptions& options) {
-  SchemaCompiler compiler(document, options);
-  compiler.compile_root(root);
-  if (compiler.failed_) {
-    return Error{compiler.error_code_, std::move(compiler.error_message_)};
+  if (!root.valid()) {
+    return Error{ErrorCode::schema_invalid, "schema document is empty"};
   }
-  return std::move(compiler.schema_);
+  SchemaCompileSession session(document, options);
+  session.start(root);
+  const auto entry = session.add_entry(DocumentRef{0, root.index()});
+  if (!entry) {
+    return Error{entry.error().code, entry.error().message};
+  }
+  return std::move(session).finish();
 }
 
 SchemaCompiler::SchemaCompiler(const ParsedDocument& document, const CompileOptions& options)
@@ -24,38 +31,6 @@ SchemaCompiler::SchemaCompiler(const ParsedDocument& document, const CompileOpti
     fail(ErrorCode::unsupported_dialect, "this dialect is not supported yet");
   }
   schema_.vocabularies_ = default_vocabularies(options_.dialect);
-}
-
-void SchemaCompiler::compile_root(ValueView root) {
-  if (failed_) {
-    return;
-  }
-  if (!root.valid()) {
-    fail(ErrorCode::schema_invalid, "schema document is empty");
-    return;
-  }
-  active_doc_ = 0;
-  resolve_dialect(root);
-  if (failed_) {
-    return;
-  }
-  build_source_locations(0, root);
-  discover_resources(0, root, options_.base_uri);
-  if (failed_) {
-    return;
-  }
-  const SchemaId root_id = compile_schema(root);
-  if (failed_) {
-    return;
-  }
-  finalize_resources();
-  if (failed_) {
-    return;
-  }
-  schema_.root_ = root_id;
-  schema_.entries_.push_back(root_id);
-  // Sentinel so text() can always form a valid view from data() + offset.
-  schema_.text_.push_back('\0');
 }
 
 void SchemaCompiler::build_source_locations(std::uint32_t doc_index, ValueView root) {
@@ -197,6 +172,153 @@ void SchemaCompiler::fill_node(SchemaNode& node, ValueView view) {
   read_composition(node, view);
   read_value_keywords(node, view);
   read_metadata(node, view);
+}
+
+SchemaCompileSession::SchemaCompileSession(const ParsedDocument& root_document, CompileOptions options)
+    : compiler_(root_document, options) {}
+
+void SchemaCompileSession::start(ValueView root) {
+  if (started_ || compiler_.failed_) {
+    return;
+  }
+  started_ = true;
+  compiler_.active_doc_ = 0;
+  if (!root.valid()) {
+    compiler_.fail(ErrorCode::schema_invalid, "schema document is empty");
+    return;
+  }
+  compiler_.resolve_dialect(root);
+  if (compiler_.failed_) {
+    return;
+  }
+  compiler_.build_source_locations(0, root);
+  compiler_.discover_resources(0, root, compiler_.options_.base_uri);
+}
+
+void SchemaCompileSession::ensure_started() {
+  if (started_ || compiler_.failed_) {
+    return;
+  }
+  start(compiler_.root_document_->root());
+}
+
+Result<SchemaId> SchemaCompileSession::adopt(SchemaId id) {
+  const DocumentRef source = compiler_.schema_.nodes_[id].source;
+  const std::uint64_t key = (static_cast<std::uint64_t>(source.doc_index) << 32) | source.node_index;
+  const auto inserted = entry_ids_.emplace(key, id);
+  if (inserted.second) {
+    compiler_.schema_.entries_.push_back(id);
+  }
+  if (compiler_.schema_.root_ == no_schema) {
+    compiler_.schema_.root_ = id;
+  }
+  return inserted.first->second;
+}
+
+Result<std::uint32_t> SchemaCompileSession::add_document(std::string_view uri,
+                                                         std::shared_ptr<const ParsedDocument> document) {
+  if (finished_) {
+    return Error{ErrorCode::schema_invalid, "compile session is already finished"};
+  }
+  if (compiler_.failed_) {
+    return Error{compiler_.error_code_, compiler_.error_message_};
+  }
+  ensure_started();
+  if (compiler_.failed_) {
+    return Error{compiler_.error_code_, compiler_.error_message_};
+  }
+  if (document == nullptr) {
+    return Error{ErrorCode::invalid_value, "external document is null"};
+  }
+  const ValueView root = document->root();
+  if (!root.valid()) {
+    return Error{ErrorCode::schema_invalid, "external document is empty"};
+  }
+  if (compiler_.schema_.documents_.size() >= compiler_.options_.max_documents) {
+    compiler_.fail(ErrorCode::schema_invalid,
+                   "max_documents (" + std::to_string(compiler_.options_.max_documents) + ") exceeded");
+    return Error{compiler_.error_code_, compiler_.error_message_};
+  }
+
+  const std::string canonical = detail::canonical_uri(uri);
+  const std::uint32_t doc_index = static_cast<std::uint32_t>(compiler_.schema_.documents_.size());
+  compiler_.schema_.documents_.push_back(document.get());
+  compiler_.schema_.owned_external_documents_.push_back(std::move(document));
+  compiler_.build_source_locations(doc_index, root);
+  compiler_.discover_resources(doc_index, root, canonical);
+  if (compiler_.failed_) {
+    return Error{compiler_.error_code_, compiler_.error_message_};
+  }
+  const ResourceId root_resource = compiler_.document_root_resource_[doc_index];
+  if (root_resource != no_resource && !canonical.empty()) {
+    compiler_.resource_by_uri_.emplace(canonical, root_resource);
+  }
+  return doc_index;
+}
+
+Result<SchemaId> SchemaCompileSession::add_entry(DocumentRef location, std::string_view base_uri) {
+  static_cast<void>(base_uri);  // An entry resolves against the resource base recorded for its document.
+  if (finished_) {
+    return Error{ErrorCode::schema_invalid, "compile session is already finished"};
+  }
+  if (compiler_.failed_) {
+    return Error{compiler_.error_code_, compiler_.error_message_};
+  }
+  ensure_started();
+  if (compiler_.failed_) {
+    return Error{compiler_.error_code_, compiler_.error_message_};
+  }
+  if (location.doc_index >= compiler_.schema_.documents_.size()) {
+    return Error{ErrorCode::invalid_value, "schema document index is out of range"};
+  }
+  const ValueView view = compiler_.schema_.value_view(location);
+  if (!view.valid()) {
+    return Error{ErrorCode::invalid_value, "schema location is missing from its document"};
+  }
+  const SchemaId id = compiler_.compile_schema_in(location.doc_index, view);
+  if (compiler_.failed_) {
+    return Error{compiler_.error_code_, compiler_.error_message_};
+  }
+  return adopt(id);
+}
+
+Result<SchemaId> SchemaCompileSession::add_entry_by_reference(std::string_view reference, std::string_view base_uri) {
+  if (finished_) {
+    return Error{ErrorCode::schema_invalid, "compile session is already finished"};
+  }
+  if (compiler_.failed_) {
+    return Error{compiler_.error_code_, compiler_.error_message_};
+  }
+  ensure_started();
+  if (compiler_.failed_) {
+    return Error{compiler_.error_code_, compiler_.error_message_};
+  }
+  const SchemaId id = compiler_.resolve_reference_from_base(reference, base_uri);
+  if (compiler_.failed_) {
+    return Error{compiler_.error_code_, compiler_.error_message_};
+  }
+  return adopt(id);
+}
+
+Result<CompiledSchema> SchemaCompileSession::finish() && {
+  if (finished_) {
+    return Error{ErrorCode::schema_invalid, "compile session is already finished"};
+  }
+  finished_ = true;
+  ensure_started();
+  if (compiler_.failed_) {
+    return Error{compiler_.error_code_, std::move(compiler_.error_message_)};
+  }
+  if (compiler_.schema_.entries_.empty()) {
+    return Error{ErrorCode::schema_invalid, "compile session has no entries"};
+  }
+  compiler_.finalize_resources();
+  if (compiler_.failed_) {
+    return Error{compiler_.error_code_, std::move(compiler_.error_message_)};
+  }
+  // Sentinel so text() can always form a valid view from data() + offset.
+  compiler_.schema_.text_.push_back('\0');
+  return std::move(compiler_.schema_);
 }
 
 Result<CompiledSchema> compile_schema(const ParsedDocument& document, ValueView root, const CompileOptions& options) {

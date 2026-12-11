@@ -14,6 +14,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <oascpp/error.hpp>
 #include <oascpp/json_pointer.hpp>
 #include <oascpp/result.hpp>
@@ -48,11 +49,12 @@ class SchemaCompiler {
                                                       const CompileOptions& options = CompileOptions());
 
  private:
+  friend class SchemaCompileSession;
+
   SchemaCompiler(const ParsedDocument& document, const CompileOptions& options);
 
   // --- driver -------------------------------------------------------------
 
-  void compile_root(ValueView root);
   void build_source_locations(std::uint32_t doc_index, ValueView root);
   [[nodiscard]] std::string source_path(std::uint32_t doc_index, std::uint32_t source) const;
   [[nodiscard]] SchemaId compile_schema(ValueView view);
@@ -118,6 +120,9 @@ class SchemaCompiler {
   // --- reference resolution ----------------------------------------------
 
   [[nodiscard]] SchemaId resolve_reference(std::string_view ref, ResourceId current_resource);
+
+  // Resolves a reference against a document base URI rather than a resource.
+  [[nodiscard]] SchemaId resolve_reference_from_base(std::string_view ref, std::string_view base_uri);
 
   // Resolves a $dynamicRef. Sets out_dynamic_anchor when the target resource
   // declares a matching $dynamicAnchor, which makes the reference dispatch on
@@ -185,6 +190,48 @@ class SchemaCompiler {
   ErrorCode error_code_ = ErrorCode::none;
   std::string error_message_;
   std::size_t depth_ = 0;
+};
+
+// Incremental compile session. Callers register extra documents and entry
+// points one at a time; every entry shares one memoised graph, so a $ref that
+// targets an already-registered entry reuses that exact node.
+class SchemaCompileSession {
+ public:
+  explicit SchemaCompileSession(const ParsedDocument& root_document, CompileOptions options = CompileOptions());
+
+  ~SchemaCompileSession() = default;
+  SchemaCompileSession(SchemaCompileSession&&) noexcept = default;
+  SchemaCompileSession& operator=(SchemaCompileSession&&) noexcept = default;
+  SchemaCompileSession(const SchemaCompileSession&) = delete;
+  SchemaCompileSession& operator=(const SchemaCompileSession&) = delete;
+
+  // Registers a document under a URI and returns its document index.
+  [[nodiscard]] Result<std::uint32_t> add_document(std::string_view uri,
+                                                   std::shared_ptr<const ParsedDocument> document);
+
+  // Compiles the schema at a location and registers it as an entry point.
+  // Registering the same location twice returns the same SchemaId.
+  [[nodiscard]] Result<SchemaId> add_entry(DocumentRef location, std::string_view base_uri = {});
+
+  // Resolves a reference against a base URI and registers the target as an entry.
+  [[nodiscard]] Result<SchemaId> add_entry_by_reference(std::string_view reference, std::string_view base_uri);
+
+  // Finalizes the graph. The session must not be used afterwards.
+  [[nodiscard]] Result<CompiledSchema> finish() &&;
+
+ private:
+  friend class SchemaCompiler;
+
+  // Starts the session from an explicit root; the first entry starts it from
+  // the root document's own root.
+  void start(ValueView root);
+  void ensure_started();
+  [[nodiscard]] Result<SchemaId> adopt(SchemaId id);
+
+  SchemaCompiler compiler_;
+  std::unordered_map<std::uint64_t, SchemaId> entry_ids_;
+  bool started_ = false;
+  bool finished_ = false;
 };
 
 // Convenience wrapper for the common case.

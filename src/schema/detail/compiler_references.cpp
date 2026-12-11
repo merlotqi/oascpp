@@ -70,6 +70,28 @@ namespace oascpp::schema {
   return compile_schema_in(anchor_target.doc_index, schema_.value_view(anchor_target));
 }
 
+[[nodiscard]] SchemaId SchemaCompiler::resolve_reference_from_base(std::string_view ref, std::string_view base_uri) {
+  ResourceId current = no_resource;
+  if (base_uri.empty()) {
+    if (!document_root_resource_.empty()) {
+      current = document_root_resource_.front();
+    }
+  } else {
+    const std::string canonical = detail::canonical_uri(base_uri);
+    const auto known = resource_by_uri_.find(canonical);
+    if (known == resource_by_uri_.end()) {
+      fail(ErrorCode::unresolved_reference, "unknown base URI: " + std::string(base_uri));
+      return no_schema;
+    }
+    current = known->second;
+  }
+  if (current == no_resource) {
+    fail(ErrorCode::unresolved_reference, "session has no schema resource for the base URI");
+    return no_schema;
+  }
+  return resolve_reference(ref, current);
+}
+
 [[nodiscard]] SchemaId SchemaCompiler::resolve_dynamic_reference(std::string_view ref, ResourceId current_resource,
                                                                std::string& out_dynamic_anchor, bool& out_dispatch) {
   out_dispatch = false;
