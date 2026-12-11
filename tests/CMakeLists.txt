@@ -16,6 +16,7 @@ FetchContent_MakeAvailable(googletest)
 add_executable(oascpp_tests
   binding_fixture.cpp
   test_binding.cpp
+  test_static_binding.cpp
   test_value.cpp
   test_json_pointer.cpp
   test_error.cpp
