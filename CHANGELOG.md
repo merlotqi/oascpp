@@ -3,6 +3,56 @@
 All notable changes to `oascpp` are documented here. The project is pre-alpha, so
 version headings mark development milestones rather than tagged releases.
 
+## [0.7.0] - 2026-12-12
+
+OpenAPI 3.2 support backed by a data-driven `SpecProfile`, streaming item
+validation and decoding (`itemSchema`), and discriminated-variant default
+fallback (`variant_default<Alt>()`).
+
+### Added
+
+- **Data-driven `SpecProfile` & OpenAPI 3.2 compilation (`oascpp/openapi/document.hpp`)** —
+  `openapi::Document::compile` now supports OpenAPI `3.2.x` alongside `3.0.x`
+  and `3.1.x` (`SpecVersion::openapi_3_2`), driven by a single `SpecProfile`
+  capability table (`src/openapi/detail/spec_profile.hpp`) instead of scattered
+  version conditionals.
+- **OpenAPI 3.2 document & object features** —
+  - `$self` document base URI (used for relative `$ref` resolution when
+    `CompileOptions::base_uri` is not explicitly overridden; rejected in 3.0/3.1).
+  - `query` HTTP method and `additionalOperations` map for custom HTTP methods
+    on `PathItem` (rejected in 3.0/3.1).
+  - `components.mediaTypes` reusable Media Type Objects with `$ref` resolution
+    (rejected in 3.0/3.1).
+  - `itemSchema` on `MediaType` compiled into the shared schema graph for
+    streaming payloads (rejected in 3.0/3.1).
+  - `in: querystring` parameter location (`ParameterLocation::querystring`,
+    rejected in 3.0/3.1).
+- **Streaming item validation & decode pipeline (`oascpp/openapi/document.hpp`)** —
+  added `validate_request_item`, `validate_response_item`,
+  `decode_request_item<T>`, and `decode_response_item<T>` (each overloaded by
+  `operation_id` and `method + path_template`), targeting `MediaType::item_schema`
+  with automatic `AccessMode::request` / `AccessMode::response` defaults.
+- **Discriminated-variant fallback (`oascpp/binding.hpp`)** —
+  added `variant_default<Alt>()` for `Bindings::bind_variant`, selecting a
+  fallback alternative when the discriminator property is missing or does not
+  match any `variant_case` tag (aligning with OpenAPI 3.2
+  `discriminator.defaultMapping`).
+
+### Changed
+
+- **Package version** — bumped to 0.7.0 in `CMakeLists.txt`,
+  `include/oascpp/version.hpp`, and `README.md`.
+
+### Tests
+
+- Added `OascppOpenApi32` (`tests/test_openapi_3_2.cpp`) covering
+  `SpecVersion::openapi_3_2`, `$self` base URI resolution, `query` +
+  `additionalOperations`, `components.mediaTypes`, `itemSchema`,
+  `in: querystring`, version-gating rejections in 3.0/3.1, and
+  `validate_*_item` / `decode_*_item<T>`.
+- Expanded `OascppBinding` (`tests/test_binding.cpp`) with `variant_default<Alt>()`
+  missing-tag, unknown-tag, and non-string-discriminator tests.
+
 ## [0.6.0] - 2026-12-12
 
 Strict OpenAPI 3.0 compatibility across the schema engine and OpenAPI document

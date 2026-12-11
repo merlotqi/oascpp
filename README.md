@@ -1,19 +1,19 @@
 # oascpp
 
-Static C++17 library implementing a focused OpenAPI 3.0 / 3.1 pipeline:
-**JSON / YAML → OpenAPI 3.0 / 3.1 Semantic Model (`openapi::Document`) → JSON Schema Validation → C++ Struct Decoding (`Bindings`)**.
+Static C++17 library implementing a focused OpenAPI 3.0 / 3.1 / 3.2 pipeline:
+**JSON / YAML → OpenAPI 3.0 / 3.1 / 3.2 Semantic Model (`openapi::Document`) → JSON Schema Validation → C++ Struct Decoding (`Bindings`)**.
 Template-based bindings and optional parser adapters remain header-only and
 self-detecting, so the core library keeps zero third-party dependencies.
 
 The core never depends on a specific JSON or YAML parser: backend adapters
 translate into `oascpp::ParsedDocument`, which feeds both the JSON Schema
-engine (`draft2020-12`, `openapi31`, `openapi30`) and the OpenAPI 3.0 / 3.1
+engine (`draft2020-12`, `openapi31`, `openapi30`) and the OpenAPI 3.0 / 3.1 / 3.2
 document compiler.
 
 ## Status
 
-Pre-alpha (library version 0.6.0). The JSON Schema 2020-12 engine passes the
-official `draft2020-12` validation suite in full, and the OpenAPI 3.0 / 3.1
+Pre-alpha (library version 0.7.0). The JSON Schema 2020-12 engine passes the
+official `draft2020-12` validation suite in full, and the OpenAPI 3.0 / 3.1 / 3.2
 semantic model + validate-and-decode pipeline is available end-to-end. Available today:
 
 - `oascpp/value.hpp` — arena value model (`ParsedDocument`, `ValueView`, `deep_equal`)
@@ -31,13 +31,15 @@ semantic model + validate-and-decode pipeline is available end-to-end. Available
 - `oascpp/schema/output.hpp` — `OutputFormat`, `Annotation`, `EvaluationResult`
 - `oascpp/schema/std_regex.hpp` — opt-in `<regex>` `PatternMatcher`
 - `oascpp/schema/formats.hpp` — opt-in pure C++17 `FormatChecker`
-- `oascpp/openapi/openapi.hpp` — OpenAPI 3.0 / 3.1 semantic model (`model.hpp`)
+- `oascpp/openapi/openapi.hpp` — OpenAPI 3.0 / 3.1 / 3.2 semantic model (`model.hpp`)
   and compiled `openapi::Document` (`document.hpp`) with `SpecVersion`
-  detection, schema/operation lookups, request/response validation, and
+  detection, `$self` base URI resolution, `query` + `additionalOperations`,
+  `components.mediaTypes`, `itemSchema` streaming item validation/decoding,
+  `in: querystring`, schema/operation lookups, request/response validation, and
   one-step validate-and-decode
 - `oascpp/binding.hpp` — type-safe C++ struct decoding (`Bindings`) with maps,
-  `bind_enum`, `bind_custom`, discriminated & `oneOf` `std::variant`, and
-  schema-aware `default` value fallback
+  `bind_enum`, `bind_custom`, discriminated (`variant_case` + `variant_default`)
+  & `oneOf` `std::variant`, and schema-aware `default` value fallback
 - `oascpp/adapters/nlohmann_json.hpp` — optional self-detecting `nlohmann/json` adapter
 - `oascpp/adapters/yaml_cpp.hpp` — optional self-detecting `yaml-cpp` adapter
   (YAML 1.2 Core Schema scalar typing)
@@ -242,7 +244,7 @@ builder.append_member(root, "count", builder.make_integer(3));
 const oascpp::ParsedDocument document = builder.finish();
 ```
 
-### OpenAPI 3.0 / 3.1 pipeline (JSON / YAML → Document → Validate → Decode)
+### OpenAPI 3.0 / 3.1 / 3.2 pipeline (JSON / YAML → Document → Validate → Decode)
 
 ```cpp
 #include <oascpp/adapters/yaml_cpp.hpp>  // or nlohmann_json.hpp
@@ -252,28 +254,40 @@ const oascpp::ParsedDocument document = builder.finish();
 auto parsed_spec = oascpp::adapters::yaml_cpp::try_parse(yaml_text);
 auto doc = oascpp::openapi::Document::compile(std::move(*parsed_spec));
 
-// Inspect detected version: SpecVersion::openapi_3_0 or SpecVersion::openapi_3_1
+// Inspect detected version:
+// SpecVersion::openapi_3_0, SpecVersion::openapi_3_1, or SpecVersion::openapi_3_2
 auto ver = doc->spec_version();
 
 // One-step validate (AccessMode::request by default) + decode with schema defaults:
 auto req = doc->decode_request_body<RegistrationRequest>(
     "registerUser", "application/json", payload.root(), bindings);
+
+// OpenAPI 3.2 streaming item validation + decode (via mediaType.itemSchema):
+auto item = doc->decode_response_item<Event>(
+    "streamEvents", 200, "application/x-ndjson", chunk.root(), bindings);
 ```
 
-`oascpp::openapi::Document` detects OpenAPI `3.0.x` vs `3.1.x` (exposed via
-`spec_version()` as `SpecVersion::openapi_3_0` or `SpecVersion::openapi_3_1`),
-selects `Dialect::openapi30` or `Dialect::openapi31` accordingly, compiles all
+`oascpp::openapi::Document` detects OpenAPI `3.0.x`, `3.1.x`, and `3.2.x`
+(exposed via `spec_version()` as `SpecVersion::openapi_3_0`,
+`SpecVersion::openapi_3_1`, or `SpecVersion::openapi_3_2`), selects
+`Dialect::openapi30` or `Dialect::openapi31` accordingly, compiles all
 `components.schemas` and inline operation schemas (parameters, request bodies,
-responses) into a single memoised `schema::CompiledSchema`, resolves local and
-external OpenAPI `$ref`s, and provides:
+responses, and `itemSchema`) into a single memoised `schema::CompiledSchema`,
+resolves local and external OpenAPI `$ref`s, and provides:
 
+- OpenAPI 3.2 features: `$self` document base URI resolution, `query` HTTP
+  method and `additionalOperations` custom HTTP methods on Path Items,
+  `components.mediaTypes` reusable media type objects, `itemSchema` on
+  `MediaType` for streaming payloads, and `in: querystring` parameter location
 - Lookups: `find_schema(name)`, `find_operation(operation_id)`,
   `find_operation(method, path_template)`, `find_path(path_template)`
 - Validation: `validate_schema(...)`, `validate_request_body(...)`,
-  `validate_response_body(...)` (request/response helpers automatically default
+  `validate_response_body(...)`, `validate_request_item(...)`,
+  `validate_response_item(...)` (request/response helpers automatically default
   `AccessMode::none` to `request`/`response`)
 - One-step validate + decode: `decode_schema<T>(...)`,
-  `decode_request_body<T>(...)`, `decode_response_body<T>(...)`
+  `decode_request_body<T>(...)`, `decode_response_body<T>(...)`,
+  `decode_request_item<T>(...)`, `decode_response_item<T>(...)`
 
 ### Binding validated JSON/YAML to C++ types
 
@@ -300,7 +314,8 @@ void register_user_bindings(oascpp::Bindings& bindings) {
                       field("role", &User::role));
   bindings.bind_variant<Notification>(
       "kind", variant_case<EmailNotification>("email"),
-      variant_case<SmsNotification>("sms"));
+      variant_case<SmsNotification>("sms"),
+      oascpp::variant_default<FallbackNotification>());
 }
 ```
 
@@ -316,9 +331,12 @@ Supported `Bindings` features:
 - **Custom decoders** — `bind_custom<T>(fn)` registers a callback
   `ValueView -> Result<T>` for domain types (dates, UUIDs, decimals, etc.).
 - **Variants (`oneOf` / discriminated unions)** — `bind_variant<V>(prop,
-  variant_case<Alt>(tag), ...)` dispatches in O(1) on a discriminator property;
-  unregistered `std::variant<Ts...>` fields automatically try each alternative
-  and require exactly one match (`oneOf` semantics).
+  variant_case<Alt>(tag), ...)` dispatches in O(1) on a discriminator property
+  and supports an optional `variant_default<Alt>()` fallback when the
+  discriminator property is absent or unrecognized (matching OpenAPI 3.2
+  `discriminator.defaultMapping`); unregistered `std::variant<Ts...>` fields
+  automatically try each alternative and require exactly one match (`oneOf`
+  semantics).
 - **Schema `default` fallback** — calling
   `bindings.decode<T>(value, compiled_schema, schema_id, options)` (or using
   `openapi::Document::decode_*`) fills missing object properties from the
@@ -339,8 +357,8 @@ diagnostics with JSON Pointer paths.
 | `oascpp/error.hpp` | error codes, paths, results |
 | `oascpp/result.hpp` | `Result<T>` |
 | `oascpp/binding.hpp` | C++ struct/enum/map/variant/custom decoder (`Bindings`) |
-| `oascpp/openapi/openapi.hpp` | OpenAPI 3.0 / 3.1 umbrella header |
-| `oascpp/openapi/model.hpp` | OpenAPI 3.0 / 3.1 semantic AST (`Info`, `Operation`, `PathItem`, …) |
+| `oascpp/openapi/openapi.hpp` | OpenAPI 3.0 / 3.1 / 3.2 umbrella header |
+| `oascpp/openapi/model.hpp` | OpenAPI 3.0 / 3.1 / 3.2 semantic AST (`Info`, `Operation`, `PathItem`, …) |
 | `oascpp/openapi/document.hpp` | `openapi::Document` compiler (`SpecVersion`), lookups, validate & decode |
 | `oascpp/schema/registry.hpp` | `SchemaRegistry`, `DocumentLoader` |
 | `oascpp/schema/dialect.hpp` | dialect profiles and vocabulary bits |
