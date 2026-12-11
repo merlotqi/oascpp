@@ -125,6 +125,9 @@ ValueView Document::source_view(schema::DocumentRef ref) const noexcept {
   if (compiled_schemas_.document_count() > ref.doc_index) {
     return compiled_schemas_.value_view(ref);
   }
+  if (ref.doc_index < documents_.size() && documents_[ref.doc_index] != nullptr) {
+    return ValueView(documents_[ref.doc_index].get(), ref.node_index);
+  }
   if (ref.doc_index == 0 && root_document_ != nullptr) {
     return ValueView(root_document_.get(), ref.node_index);
   }

@@ -87,6 +87,7 @@ class Document {
                                                                       std::string_view media_type) const;
 
   std::shared_ptr<const ParsedDocument> root_document_;
+  std::vector<std::shared_ptr<const ParsedDocument>> documents_;
   schema::CompiledSchema compiled_schemas_;
   std::string openapi_version_;
   Info info_;

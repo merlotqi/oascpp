@@ -30,6 +30,7 @@ add_library(oascpp STATIC
   src/schema/detail/validator_unevaluated.cpp
   src/schema/registry.cpp
   src/schema/schema.cpp
+  src/openapi/compiler.cpp
   src/openapi/document.cpp)
 add_library(oascpp::oascpp ALIAS oascpp)
 
