@@ -43,20 +43,38 @@ Result<SpecVersion> parse_openapi_version(std::string_view version) {
     }
     return SpecVersion::openapi_3_1;
   }
-  return Error{ErrorCode::unsupported_dialect, "OpenAPI 3.0 or 3.1 is required; found: " + std::string(version)};
+  if (starts_with(version, "3.2.")) {
+    if (!is_valid_patch_suffix(version.substr(4))) {
+      return Error{ErrorCode::invalid_value, "invalid OpenAPI version: " + std::string(version)};
+    }
+    return SpecVersion::openapi_3_2;
+  }
+  return Error{ErrorCode::unsupported_dialect, "OpenAPI 3.0, 3.1, or 3.2 is required; found: " + std::string(version)};
 }
 
-Result<schema::Dialect> detect_default_dialect(ValueView root) {
-  if (!root.valid() || !root.is_object()) {
-    return schema::Dialect::openapi31;
+SpecProfile detect_spec_profile(ValueView root) {
+  if (root.valid() && root.is_object()) {
+    const ValueView openapi_val = root.find("openapi");
+    if (openapi_val.valid() && openapi_val.is_string()) {
+      const Result<SpecVersion> parsed = parse_openapi_version(openapi_val.as_string());
+      if (parsed) {
+        return profile_for(parsed.value());
+      }
+    }
   }
-  const ValueView openapi_val = root.find("openapi");
-  if (openapi_val.valid() && openapi_val.is_string() && starts_with(openapi_val.as_string(), "3.0.")) {
-    return schema::Dialect::openapi30;
+  return profile_for(SpecVersion::openapi_3_1);
+}
+
+Result<schema::Dialect> detect_default_dialect(ValueView root, const SpecProfile& profile) {
+  if (!root.valid() || !root.is_object()) {
+    return profile.default_schema_dialect;
+  }
+  if (!profile.allows_json_schema_dialect) {
+    return profile.default_schema_dialect;
   }
   const ValueView dialect_val = root.find("jsonSchemaDialect");
   if (!dialect_val.valid()) {
-    return schema::Dialect::openapi31;
+    return profile.default_schema_dialect;
   }
   if (!dialect_val.is_string()) {
     return Error{ErrorCode::invalid_type, "jsonSchemaDialect must be a string"};
@@ -72,13 +90,24 @@ Result<schema::Dialect> detect_default_dialect(ValueView root) {
   return Error{ErrorCode::unsupported_dialect, "unsupported jsonSchemaDialect: " + std::string(dialect_uri)};
 }
 
-schema::CompileOptions make_schema_compile_options(schema::Dialect default_dialect, const CompileOptions& options) {
+std::string compute_effective_base_uri(ValueView root, const SpecProfile& profile, const CompileOptions& options) {
+  if (profile.allows_self && root.valid() && root.is_object()) {
+    const ValueView self_val = root.find("$self");
+    if (self_val.valid() && self_val.is_string() && !self_val.as_string().empty()) {
+      return oascpp::detail::canonical_uri(oascpp::detail::resolve_uri(options.base_uri, self_val.as_string()));
+    }
+  }
+  return oascpp::detail::canonical_uri(options.base_uri);
+}
+
+schema::CompileOptions make_schema_compile_options(schema::Dialect default_dialect, const CompileOptions& options,
+                                                   const std::string& effective_base_uri) {
   schema::CompileOptions schema_opts;
   schema_opts.dialect = schema::Dialect::auto_detect;
   schema_opts.default_dialect = default_dialect;
   schema_opts.registry = options.registry;
   schema_opts.document_loader = options.document_loader;
-  schema_opts.base_uri = options.base_uri;
+  schema_opts.base_uri = effective_base_uri;
   schema_opts.extension_vocabularies = options.extension_vocabularies;
   schema_opts.max_schemas = options.max_schemas;
   schema_opts.max_documents = options.max_documents;
@@ -89,16 +118,18 @@ schema::CompileOptions make_schema_compile_options(schema::Dialect default_diale
 }  // namespace
 
 OpenApiCompiler::OpenApiCompiler(std::shared_ptr<const ParsedDocument> root_doc, CompileOptions options,
-                                 Result<schema::Dialect> default_dialect)
+                                 SpecProfile profile, Result<schema::Dialect> default_dialect,
+                                 std::string effective_base_uri)
     : root_doc_(std::move(root_doc)),
       options_(std::move(options)),
+      profile_(profile),
       default_dialect_(std::move(default_dialect)),
-      session_(*root_doc_,
-               make_schema_compile_options(
-                   default_dialect_.has_value() ? default_dialect_.value() : schema::Dialect::openapi31, options_)) {
+      session_(*root_doc_, make_schema_compile_options(
+                               default_dialect_.has_value() ? default_dialect_.value() : profile_.default_schema_dialect,
+                               options_, effective_base_uri)) {
   docs_.push_back(root_doc_.get());
   owned_docs_.push_back(root_doc_);
-  doc_uris_.push_back(oascpp::detail::canonical_uri(options_.base_uri));
+  doc_uris_.push_back(std::move(effective_base_uri));
   if (!doc_uris_[0].empty()) {
     doc_by_uri_.emplace(doc_uris_[0], 0u);
   }
@@ -129,13 +160,32 @@ Result<Document> OpenApiCompiler::compile() {
     return parsed_version.error();
   }
   const SpecVersion spec_version = parsed_version.value();
+  profile_ = profile_for(spec_version);
   doc_.spec_version_ = spec_version;
   doc_.openapi_version_ = std::string(version);
 
-  // Validate optional jsonSchemaDialect (OpenAPI 3.1 only).
-  if (spec_version == SpecVersion::openapi_3_0) {
+  // Validate optional $self (OpenAPI 3.2+).
+  const ValueView self_val = root.find("$self");
+  if (self_val.valid()) {
+    if (!profile_.allows_self) {
+      return Error{ErrorCode::unexpected_field, "$self is not supported in OpenAPI " + std::string(version)};
+    }
+    if (!self_val.is_string()) {
+      return Error{ErrorCode::invalid_type, "$self must be a string"};
+    }
+    if (self_val.as_string().empty()) {
+      return Error{ErrorCode::invalid_value, "$self must not be empty"};
+    }
+    if (oascpp::detail::has_uri_fragment(self_val.as_string())) {
+      return Error{ErrorCode::invalid_value, "$self must not contain a URI fragment"};
+    }
+  }
+
+  // Validate optional jsonSchemaDialect (OpenAPI 3.1+).
+  if (!profile_.allows_json_schema_dialect) {
     if (root.find("jsonSchemaDialect").valid()) {
-      return Error{ErrorCode::unexpected_field, "jsonSchemaDialect is not supported in OpenAPI 3.0"};
+      return Error{ErrorCode::unexpected_field,
+                   "jsonSchemaDialect is not supported in OpenAPI " + std::string(version)};
     }
   } else if (!default_dialect_) {
     return default_dialect_.error();
@@ -177,14 +227,14 @@ Result<Document> OpenApiCompiler::compile() {
   doc_.info_.description = std::move(info_description.value());
   doc_.info_.source = schema::DocumentRef{0, info_val.index()};
 
-  // Validate root-level paths / components / webhooks according to spec version.
+  // Validate root-level paths / components / webhooks according to spec profile.
   const ValueView paths_val = root.find("paths");
   const ValueView components_val = root.find("components");
   const ValueView webhooks_val = root.find("webhooks");
-  if (spec_version == SpecVersion::openapi_3_0) {
-    if (webhooks_val.valid()) {
-      return Error{ErrorCode::unexpected_field, "webhooks is not supported in OpenAPI 3.0"};
-    }
+  if (!profile_.allows_webhooks && webhooks_val.valid()) {
+    return Error{ErrorCode::unexpected_field, "webhooks is not supported in OpenAPI " + std::string(version)};
+  }
+  if (profile_.paths_required) {
     if (!paths_val.valid()) {
       return Error{ErrorCode::missing_field, "missing required field: paths"};
     }
@@ -206,8 +256,13 @@ Result<Document> OpenApiCompiler::compile() {
     if (!components_val.is_object()) {
       return Error{ErrorCode::invalid_type, "components must be an object"};
     }
-    if (spec_version == SpecVersion::openapi_3_0 && components_val.find("pathItems").valid()) {
-      return Error{ErrorCode::unexpected_field, "components.pathItems is not supported in OpenAPI 3.0"};
+    if (!profile_.allows_component_path_items && components_val.find("pathItems").valid()) {
+      return Error{ErrorCode::unexpected_field,
+                   "components.pathItems is not supported in OpenAPI " + std::string(version)};
+    }
+    if (!profile_.allows_component_media_types && components_val.find("mediaTypes").valid()) {
+      return Error{ErrorCode::unexpected_field,
+                   "components.mediaTypes is not supported in OpenAPI " + std::string(version)};
     }
     const ValueView schemas_val = components_val.find("schemas");
     if (schemas_val.valid()) {
@@ -257,8 +312,11 @@ namespace oascpp::openapi {
 
 Result<Document> Document::compile(ParsedDocument document, CompileOptions options) {
   auto root_doc = std::make_shared<const ParsedDocument>(std::move(document));
-  Result<schema::Dialect> default_dialect = detail::detect_default_dialect(root_doc->root());
-  detail::OpenApiCompiler compiler(std::move(root_doc), std::move(options), std::move(default_dialect));
+  const detail::SpecProfile profile = detail::detect_spec_profile(root_doc->root());
+  Result<schema::Dialect> default_dialect = detail::detect_default_dialect(root_doc->root(), profile);
+  std::string effective_base_uri = detail::compute_effective_base_uri(root_doc->root(), profile, options);
+  detail::OpenApiCompiler compiler(std::move(root_doc), std::move(options), profile, std::move(default_dialect),
+                                   std::move(effective_base_uri));
   return compiler.compile();
 }
 

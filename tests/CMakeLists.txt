@@ -31,7 +31,8 @@ add_executable(oascpp_tests
   test_schema_extensions.cpp
   test_schema_openapi30.cpp
   test_uri.cpp
-  test_openapi_document.cpp)
+  test_openapi_document.cpp
+  test_openapi_3_2.cpp)
 
 target_link_libraries(oascpp_tests PRIVATE oascpp::oascpp GTest::gtest_main)
 

@@ -8,6 +8,8 @@
 #include <unordered_map>
 #include <vector>
 
+#include "spec_profile.hpp"
+
 namespace oascpp::openapi::detail {
 
 Result<std::string> read_optional_string(ValueView obj, std::string_view field_name);
@@ -15,8 +17,8 @@ Result<bool> read_optional_bool(ValueView obj, std::string_view field_name, bool
 
 class OpenApiCompiler {
  public:
-  OpenApiCompiler(std::shared_ptr<const ParsedDocument> root_doc, CompileOptions options,
-                  Result<schema::Dialect> default_dialect);
+  OpenApiCompiler(std::shared_ptr<const ParsedDocument> root_doc, CompileOptions options, SpecProfile profile,
+                  Result<schema::Dialect> default_dialect, std::string effective_base_uri);
 
   Result<Document> compile();
 
@@ -35,6 +37,7 @@ class OpenApiCompiler {
 
   std::shared_ptr<const ParsedDocument> root_doc_;
   CompileOptions options_;
+  SpecProfile profile_;
   Result<schema::Dialect> default_dialect_;
   std::vector<const ParsedDocument*> docs_;
   std::vector<std::shared_ptr<const ParsedDocument>> owned_docs_;

@@ -1,6 +1,6 @@
 #pragma once
 
-// Compiled OpenAPI 3.0 / 3.1 document: owns the root ParsedDocument and the compiled
+// Compiled OpenAPI 3.0 / 3.1 / 3.2 document: owns the root ParsedDocument and the compiled
 // JSON Schema graph for all component and inline schemas, and exposes lookups
 // and validation entry points by component name, operationId, or method+path.
 
@@ -32,6 +32,7 @@ class OpenApiCompiler;
 enum class SpecVersion : std::uint8_t {
   openapi_3_0 = 0,
   openapi_3_1 = 1,
+  openapi_3_2 = 2,
 };
 
 struct CompileOptions {
