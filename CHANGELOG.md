@@ -3,6 +3,56 @@
 All notable changes to `oascpp` are documented here. The project is pre-alpha, so
 version headings mark development milestones rather than tagged releases.
 
+## [0.8.0] - 2026-12-12
+
+Zero-cost compile-time static bindings (`BindingTraits<T>` and `oascpp::decode<T>`)
+with `-fno-rtti` support, zero-allocation `DecodeContext` path tracking, and
+`Bindings`-free `openapi::Document::decode_*<T>` overloads.
+
+### Added
+
+- **Zero-cost compile-time static bindings (`oascpp/binding/static_binding.hpp`)** —
+  header-only compile-time decoder dispatching directly via `BindingTraits<T>`
+  specializations without runtime `Bindings` registration, `std::type_index`, or
+  type-erased callbacks (usable with `-fno-rtti` when included directly):
+  - `OASCPP_STATIC_BIND(Type, ...)` with `oascpp::static_field(name, &Type::member)`
+  - `OASCPP_STATIC_ENUM(EnumType, ...)` with `oascpp::enum_entry(name, EnumType::val)`
+  - `OASCPP_STATIC_VARIANT(VariantType, prop, ...)` with
+    `oascpp::static_variant_case<Alt>(tag)` and `oascpp::variant_default<Alt>()`,
+    including compile-time duplicate discriminator tag rejection via `static_assert`
+  - Custom decoders via `BindingTraits<T>::decode(ValueView) -> Result<T>`
+  - Free-function entry points `oascpp::decode<T>(ValueView)` and
+    `oascpp::decode<T>(ValueView, const schema::CompiledSchema&, schema::SchemaId, DecodeOptions)`
+    supporting primitives, `std::optional`, `std::vector`, associative maps,
+    undiscriminated `oneOf` `std::variant`, and schema-aware `default` fallback.
+- **`Bindings`-free `openapi::Document::decode_*<T>` overloads (`oascpp/openapi/document.hpp`)** —
+  added static-binding overloads of `decode_schema<T>`, `decode_request_body<T>`,
+  `decode_response_body<T>`, `decode_request_item<T>`, and `decode_response_item<T>`
+  that omit `const Bindings&` and dispatch directly to `oascpp::decode<T>`.
+- **`constexpr` binding descriptors (`oascpp/binding/types.hpp`)** —
+  added `StaticField` / `static_field`, `EnumEntry` / `enum_entry`,
+  `StaticVariantCase` / `static_variant_case`, and marked `variant_default<Alt>()`
+  `constexpr`.
+
+### Changed
+
+- **Zero-allocation `DecodeContext` (`oascpp/binding/detail/decode_helpers.hpp`)** —
+  replaced string-allocating path tracking with lightweight `std::string_view` /
+  `std::size_t` path segments so decoding performs zero path allocations on the
+  success path and materializes `ErrorPath` only when reporting diagnostics.
+- **Umbrella header (`oascpp/binding.hpp`)** — now includes
+  `oascpp/binding/static_binding.hpp` alongside `oascpp/binding/bindings.hpp`.
+- **Package version** — bumped to 0.8.0 in `CMakeLists.txt`,
+  `include/oascpp/version.hpp`, and `README.md`.
+
+### Tests
+
+- Added `OascppStaticBinding` (`tests/test_static_binding.cpp`) covering
+  primitives, structs, nested containers/maps/optionals, `OASCPP_STATIC_ENUM`,
+  custom `BindingTraits<T>::decode`, `OASCPP_STATIC_VARIANT` (discriminated +
+  `variant_default`), `oneOf` variants, schema `default` fallback, and all
+  `Bindings`-free `openapi::Document::decode_*<T>` overloads.
+
 ## [0.7.0] - 2026-12-12
 
 OpenAPI 3.2 support backed by a data-driven `SpecProfile`, streaming item

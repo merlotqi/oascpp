@@ -12,7 +12,7 @@ document compiler.
 
 ## Status
 
-Pre-alpha (library version 0.7.0). The JSON Schema 2020-12 engine passes the
+Pre-alpha (library version 0.8.0). The JSON Schema 2020-12 engine passes the
 official `draft2020-12` validation suite in full, and the OpenAPI 3.0 / 3.1 / 3.2
 semantic model + validate-and-decode pipeline is available end-to-end. Available today:
 
@@ -37,9 +37,12 @@ semantic model + validate-and-decode pipeline is available end-to-end. Available
   `components.mediaTypes`, `itemSchema` streaming item validation/decoding,
   `in: querystring`, schema/operation lookups, request/response validation, and
   one-step validate-and-decode
-- `oascpp/binding.hpp` — type-safe C++ struct decoding (`Bindings`) with maps,
-  `bind_enum`, `bind_custom`, discriminated (`variant_case` + `variant_default`)
-  & `oneOf` `std::variant`, and schema-aware `default` value fallback
+- `oascpp/binding.hpp` — type-safe C++ struct decoding: both runtime-registered
+  (`Bindings`) and zero-cost compile-time (`oascpp/binding/static_binding.hpp`,
+  `BindingTraits<T>`, `oascpp::decode<T>`, `-fno-rtti` compatible), supporting
+  maps, enums, custom decoders, discriminated (`variant_case` /
+  `static_variant_case` + `variant_default`) & `oneOf` `std::variant`, and
+  schema-aware `default` value fallback
 - `oascpp/adapters/nlohmann_json.hpp` — optional self-detecting `nlohmann/json` adapter
 - `oascpp/adapters/yaml_cpp.hpp` — optional self-detecting `yaml-cpp` adapter
   (YAML 1.2 Core Schema scalar typing)
@@ -259,8 +262,9 @@ auto doc = oascpp::openapi::Document::compile(std::move(*parsed_spec));
 auto ver = doc->spec_version();
 
 // One-step validate (AccessMode::request by default) + decode with schema defaults:
+// Uses Bindings (runtime registry) or omits it for compile-time BindingTraits<T>:
 auto req = doc->decode_request_body<RegistrationRequest>(
-    "registerUser", "application/json", payload.root(), bindings);
+    "registerUser", "application/json", payload.root());
 
 // OpenAPI 3.2 streaming item validation + decode (via mediaType.itemSchema):
 auto item = doc->decode_response_item<Event>(
@@ -287,7 +291,9 @@ resolves local and external OpenAPI `$ref`s, and provides:
   `AccessMode::none` to `request`/`response`)
 - One-step validate + decode: `decode_schema<T>(...)`,
   `decode_request_body<T>(...)`, `decode_response_body<T>(...)`,
-  `decode_request_item<T>(...)`, `decode_response_item<T>(...)`
+  `decode_request_item<T>(...)`, `decode_response_item<T>(...)` (each available
+  both with a `const Bindings&` parameter and as a `Bindings`-free overload
+  dispatching to compile-time `BindingTraits<T>`)
 
 ### Binding validated JSON/YAML to C++ types
 
@@ -347,6 +353,55 @@ Bound types must be default-constructible and their mapped members writable.
 The decoder returns a `DecodeResult<T>` carrying either the decoded value or
 diagnostics with JSON Pointer paths.
 
+#### Zero-cost compile-time static bindings (`-fno-rtti` compatible)
+
+For zero runtime registration overhead, direct inlined dispatch, and `-fno-rtti`
+compatibility (include `<oascpp/binding/static_binding.hpp>` directly to avoid
+pulling in `<typeindex>` / `Bindings`), specialize `oascpp::BindingTraits<T>`
+with the `OASCPP_STATIC_*` macros and decode via `oascpp::decode<T>` or the
+`Bindings`-free `openapi::Document::decode_*<T>` overloads:
+
+```cpp
+#include <oascpp/binding/static_binding.hpp>
+
+OASCPP_STATIC_ENUM(Role,
+    oascpp::enum_entry("admin", Role::admin),
+    oascpp::enum_entry("member", Role::member));
+
+OASCPP_STATIC_BIND(User::Address,
+    oascpp::static_field("postalCode", &User::Address::postcode));
+
+OASCPP_STATIC_BIND(User,
+    oascpp::static_field("home", &User::home),
+    oascpp::static_field("addresses", &User::addresses),
+    oascpp::static_field("labels", &User::labels),
+    oascpp::static_field("role", &User::role));
+
+OASCPP_STATIC_VARIANT(Notification, "kind",
+    oascpp::static_variant_case<EmailNotification>("email"),
+    oascpp::static_variant_case<SmsNotification>("sms"),
+    oascpp::variant_default<FallbackNotification>());
+
+// Custom decoders specialize BindingTraits<T>::decode(ValueView) -> Result<T>:
+template <>
+struct oascpp::BindingTraits<Timestamp> {
+  static oascpp::Result<Timestamp> decode(oascpp::ValueView v) {
+    return parse_iso8601(v);
+  }
+};
+
+// Decode directly (no Bindings instance needed):
+auto user = oascpp::decode<User>(payload.root());
+auto with_defaults = oascpp::decode<User>(payload.root(), compiled_schema, schema_id);
+
+// Or validate + decode directly on openapi::Document without Bindings:
+auto req = doc->decode_request_body<User>("createUser", "application/json", payload.root());
+```
+
+Duplicate discriminator tags in `OASCPP_STATIC_VARIANT` are rejected at compile
+time via `static_assert`, and `DecodeContext` tracks JSON Pointer path segments
+without heap allocation on the success path.
+
 ## Layout
 
 | Header | Purpose |
@@ -356,7 +411,8 @@ diagnostics with JSON Pointer paths.
 | `oascpp/json_pointer.hpp` | pointer token escaping |
 | `oascpp/error.hpp` | error codes, paths, results |
 | `oascpp/result.hpp` | `Result<T>` |
-| `oascpp/binding.hpp` | C++ struct/enum/map/variant/custom decoder (`Bindings`) |
+| `oascpp/binding.hpp` | C++ struct/enum/map/variant/custom decoder umbrella (`Bindings` + static bindings) |
+| `oascpp/binding/static_binding.hpp` | zero-cost compile-time bindings (`BindingTraits<T>`, `oascpp::decode<T>`, `-fno-rtti`) |
 | `oascpp/openapi/openapi.hpp` | OpenAPI 3.0 / 3.1 / 3.2 umbrella header |
 | `oascpp/openapi/model.hpp` | OpenAPI 3.0 / 3.1 / 3.2 semantic AST (`Info`, `Operation`, `PathItem`, …) |
 | `oascpp/openapi/document.hpp` | `openapi::Document` compiler (`SpecVersion`), lookups, validate & decode |
