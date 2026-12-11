@@ -25,4 +25,13 @@ struct TypeHint {
 
 [[nodiscard]] std::vector<SchemaId> item_schemas(const CompiledSchema& schema, SchemaId id, std::size_t index);
 
+// Zero-allocation fast paths for direct (non-composed) schemas. Return true
+// when the lookup is completely resolved into `out` (which may be `no_schema`);
+// return false if the caller must fall back to `property_schemas` / `item_schemas`.
+[[nodiscard]] bool try_direct_property_schema(const CompiledSchema& schema, SchemaId id, std::string_view name,
+                                              SchemaId& out) noexcept;
+
+[[nodiscard]] bool try_direct_item_schema(const CompiledSchema& schema, SchemaId id, std::size_t index,
+                                          SchemaId& out) noexcept;
+
 }  // namespace oascpp::schema

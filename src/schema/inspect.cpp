@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <oascpp/detail/small_vector.hpp>
 #include <oascpp/schema/inspect.hpp>
 
 namespace oascpp::schema {
@@ -148,7 +149,7 @@ class HintWalker {
   }
 
   const CompiledSchema& schema_;
-  std::vector<SchemaId> visiting_;
+  oascpp::detail::SmallVector<SchemaId, 32> visiting_;
 };
 
 class MemberWalker {
@@ -226,7 +227,7 @@ class MemberWalker {
   std::string_view name_;
   bool by_index_;
   std::size_t index_;
-  std::vector<SchemaId> visited_;
+  oascpp::detail::SmallVector<SchemaId, 32> visited_;
 };
 
 }  // namespace
@@ -248,6 +249,87 @@ std::vector<SchemaId> item_schemas(const CompiledSchema& schema, SchemaId id, st
   MemberWalker walker(schema, out, std::string_view(), true, index);
   walker.walk(id);
   return out;
+}
+
+bool try_direct_property_schema(const CompiledSchema& schema, SchemaId id, std::string_view name,
+                                SchemaId& out) noexcept {
+  constexpr std::size_t kMaxRefHops = 32;
+  for (std::size_t hop = 0; hop < kMaxRefHops; ++hop) {
+    if (!schema.contains(id)) {
+      out = no_schema;
+      return true;
+    }
+    const SchemaNode& node = schema.node(id);
+    if (node.dynamic_ref != no_schema || node.all_of.count != 0 || node.any_of.count != 0 || node.one_of.count != 0 ||
+        node.pattern_properties.count != 0) {
+      return false;
+    }
+    if (node.ref != no_schema) {
+      if (node.properties.count != 0 || node.additional_properties != no_schema) {
+        return false;
+      }
+      id = node.ref;
+      continue;
+    }
+    const SchemaRun& props = node.properties;
+    if (props.count <= 8) {
+      for (std::uint32_t at = 0; at < props.count; ++at) {
+        const MemberEntry& member = schema.member_at(props, at);
+        if (schema.key(member) == name) {
+          out = member.schema;
+          return true;
+        }
+      }
+    } else {
+      std::uint32_t low = 0;
+      std::uint32_t high = props.count;
+      while (low < high) {
+        const std::uint32_t mid = low + (high - low) / 2;
+        const MemberEntry& member = schema.member_at(props, mid);
+        const std::string_view key = schema.key(member);
+        if (key == name) {
+          out = member.schema;
+          return true;
+        }
+        if (key < name) {
+          low = mid + 1;
+        } else {
+          high = mid;
+        }
+      }
+    }
+    out = node.additional_properties;
+    return true;
+  }
+  return false;
+}
+
+bool try_direct_item_schema(const CompiledSchema& schema, SchemaId id, std::size_t index, SchemaId& out) noexcept {
+  constexpr std::size_t kMaxRefHops = 32;
+  for (std::size_t hop = 0; hop < kMaxRefHops; ++hop) {
+    if (!schema.contains(id)) {
+      out = no_schema;
+      return true;
+    }
+    const SchemaNode& node = schema.node(id);
+    if (node.dynamic_ref != no_schema || node.all_of.count != 0 || node.any_of.count != 0 || node.one_of.count != 0) {
+      return false;
+    }
+    if (node.ref != no_schema) {
+      if (node.prefix_items.count != 0 || node.items != no_schema) {
+        return false;
+      }
+      id = node.ref;
+      continue;
+    }
+    if (index < node.prefix_items.count) {
+      out = schema.subschema_at(node.prefix_items, static_cast<std::uint32_t>(index));
+    } else {
+      out = node.items;
+    }
+    return true;
+  }
+  return false;
 }
 
 }  // namespace oascpp::schema

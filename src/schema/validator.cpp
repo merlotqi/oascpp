@@ -45,8 +45,7 @@ ValidationResult ValidationRun::execute(SchemaId entry, ValueView instance) {
     result_.add_error(std::move(error));
     return std::move(result_);
   }
-  ErrorPath path;
-  check(entry, instance, &path);
+  check(entry, instance, true);
   return std::move(result_);
 }
 
@@ -109,12 +108,12 @@ std::string ValidationRun::current_instance_location() const {
   return path;
 }
 
-bool ValidationRun::check(SchemaId id, ValueView instance, ErrorPath* path) {
+bool ValidationRun::check(SchemaId id, ValueView instance, bool record_errors) {
   if (id == no_schema || !instance.valid()) {
     return true;
   }
   if (id >= schema_.size()) {
-    add(path, ErrorCode::schema_invalid, "compiled schema reference is out of range");
+    add(record_errors, ErrorCode::schema_invalid, "compiled schema reference is out of range");
     return false;
   }
   const std::size_t checkpoint = annotations_.size();
@@ -125,7 +124,7 @@ bool ValidationRun::check(SchemaId id, ValueView instance, ErrorPath* path) {
     dynamic_scope_.push_back(node.resource_id);
   }
   if (depth_ >= options_.max_depth) {
-    add(path, ErrorCode::schema_invalid, "validation nesting is too deep");
+    add(record_errors, ErrorCode::schema_invalid, "validation nesting is too deep");
     if (entered_resource) {
       dynamic_scope_.pop_back();
     }
@@ -150,10 +149,10 @@ bool ValidationRun::check(SchemaId id, ValueView instance, ErrorPath* path) {
 
   bool ok = true;
   if ((node.flags & schema_flag_false) != 0) {
-    add(path, ErrorCode::invalid_value, "schema is false");
+    add(record_errors, ErrorCode::invalid_value, "schema is false");
     ok = false;
   } else {
-    ok = check_node(node, instance, path);
+    ok = check_node(node, instance, record_errors);
   }
 
   --depth_;
@@ -205,37 +204,37 @@ ErrorPath ValidationRun::make_schema_path(std::string_view pointer) {
   return path;
 }
 
-bool ValidationRun::check_node(const SchemaNode& node, ValueView instance, ErrorPath* path) {
+bool ValidationRun::check_node(const SchemaNode& node, ValueView instance, bool record_errors) {
   const std::size_t node_checkpoint = annotations_.size();
   bool ok = true;
   if (collect_annotations() || collect_access_annotations()) {
     emit_node_annotations(node, instance);
   }
   if (has_keyword(node.present, Keyword::ref)) {
-    ok = check(node.ref, instance, path) && ok;
+    ok = check(node.ref, instance, record_errors) && ok;
     if (!schema_.resource_profile(node.resource_id).ref_siblings_apply) {
       return ok;
     }
   }
   if (has_keyword(node.present, Keyword::dynamic_ref)) {
-    ok = check(resolve_dynamic_ref(node), instance, path) && ok;
+    ok = check(resolve_dynamic_ref(node), instance, record_errors) && ok;
     if (!schema_.resource_profile(node.resource_id).ref_siblings_apply) {
       return ok;
     }
   }
 
   if (node.types != 0 && !type_matches(node.types, instance)) {
-    add(path, ErrorCode::type_mismatch, "type does not match");
+    add(record_errors, ErrorCode::type_mismatch, "type does not match");
     return false;
   }
 
-  ok = check_number(node, instance, path) && ok;
-  ok = check_string(node, instance, path) && ok;
-  ok = check_array(node, instance, path) && ok;
-  ok = check_object(node, instance, path) && ok;
-  ok = check_composition(node, instance, path) && ok;
-  ok = check_values(node, instance, path) && ok;
-  ok = check_unevaluated(node, instance, path, node_checkpoint) && ok;
+  ok = check_number(node, instance, record_errors) && ok;
+  ok = check_string(node, instance, record_errors) && ok;
+  ok = check_array(node, instance, record_errors) && ok;
+  ok = check_object(node, instance, record_errors) && ok;
+  ok = check_composition(node, instance, record_errors) && ok;
+  ok = check_values(node, instance, record_errors) && ok;
+  ok = check_unevaluated(node, instance, record_errors, node_checkpoint) && ok;
   return ok;
 }
 

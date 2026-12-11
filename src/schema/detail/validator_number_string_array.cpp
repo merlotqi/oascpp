@@ -6,7 +6,7 @@
 namespace oascpp::schema {
 namespace detail {
 
-bool ValidationRun::check_number(const SchemaNode& node, ValueView instance, ErrorPath* path) {
+bool ValidationRun::check_number(const SchemaNode& node, ValueView instance, bool record_errors) {
   if (!instance.is_number()) {
     return true;
   }
@@ -14,31 +14,31 @@ bool ValidationRun::check_number(const SchemaNode& node, ValueView instance, Err
   const auto compare = [&value](const NumberView& bound) { return oascpp::detail::compare_numbers(value, bound); };
   bool ok = true;
   if (has_keyword(node.present, Keyword::minimum) && compare(node.minimum) == oascpp::detail::NumberOrder::less) {
-    add(path, ErrorCode::numeric_minimum, "value is below the minimum");
+    add(record_errors, ErrorCode::numeric_minimum, "value is below the minimum");
     ok = false;
   }
   if (has_keyword(node.present, Keyword::maximum) && compare(node.maximum) == oascpp::detail::NumberOrder::greater) {
-    add(path, ErrorCode::numeric_maximum, "value is above the maximum");
+    add(record_errors, ErrorCode::numeric_maximum, "value is above the maximum");
     ok = false;
   }
   if (has_keyword(node.present, Keyword::exclusive_minimum) &&
       compare(node.exclusive_minimum) != oascpp::detail::NumberOrder::greater) {
-    add(path, ErrorCode::numeric_exclusive_minimum, "value is not above the exclusive minimum");
+    add(record_errors, ErrorCode::numeric_exclusive_minimum, "value is not above the exclusive minimum");
     ok = false;
   }
   if (has_keyword(node.present, Keyword::exclusive_maximum) &&
       compare(node.exclusive_maximum) != oascpp::detail::NumberOrder::less) {
-    add(path, ErrorCode::numeric_exclusive_maximum, "value is not below the exclusive maximum");
+    add(record_errors, ErrorCode::numeric_exclusive_maximum, "value is not below the exclusive maximum");
     ok = false;
   }
   if (has_keyword(node.present, Keyword::multiple_of) && !is_multiple_of(value, node.multiple_of)) {
-    add(path, ErrorCode::numeric_multiple_of, "value is not a multiple");
+    add(record_errors, ErrorCode::numeric_multiple_of, "value is not a multiple");
     ok = false;
   }
   return ok;
 }
 
-bool ValidationRun::check_string(const SchemaNode& node, ValueView instance, ErrorPath* path) {
+bool ValidationRun::check_string(const SchemaNode& node, ValueView instance, bool record_errors) {
   if (!instance.is_string()) {
     return true;
   }
@@ -47,18 +47,18 @@ bool ValidationRun::check_string(const SchemaNode& node, ValueView instance, Err
   if (has_keyword(node.present, Keyword::min_length) || has_keyword(node.present, Keyword::max_length)) {
     const std::size_t length = utf8_length(value);
     if (has_keyword(node.present, Keyword::min_length) && length < node.min_length) {
-      add(path, ErrorCode::string_min_length, "string is too short");
+      add(record_errors, ErrorCode::string_min_length, "string is too short");
       ok = false;
     }
     if (has_keyword(node.present, Keyword::max_length) && length > node.max_length) {
-      add(path, ErrorCode::string_max_length, "string is too long");
+      add(record_errors, ErrorCode::string_max_length, "string is too long");
       ok = false;
     }
   }
   if (has_keyword(node.present, Keyword::pattern)) {
     if (options_.pattern_matcher) {
       if (!options_.pattern_matcher(schema_.text(node.pattern_off, node.pattern_len), value)) {
-        add(path, ErrorCode::string_pattern, "string does not match the pattern");
+        add(record_errors, ErrorCode::string_pattern, "string does not match the pattern");
         ok = false;
       }
     } else {
@@ -73,7 +73,7 @@ bool ValidationRun::check_string(const SchemaNode& node, ValueView instance, Err
     if (assert_format) {
       if (options_.format_checker) {
         if (!options_.format_checker(schema_.text(node.format_off, node.format_len), value)) {
-          add(path, ErrorCode::string_format, "string does not match the format");
+          add(record_errors, ErrorCode::string_format, "string does not match the format");
           ok = false;
         }
       } else {
@@ -87,7 +87,7 @@ bool ValidationRun::check_string(const SchemaNode& node, ValueView instance, Err
   return ok;
 }
 
-bool ValidationRun::check_array(const SchemaNode& node, ValueView instance, ErrorPath* path) {
+bool ValidationRun::check_array(const SchemaNode& node, ValueView instance, bool record_errors) {
   if (!instance.is_array()) {
     return true;
   }
@@ -95,18 +95,18 @@ bool ValidationRun::check_array(const SchemaNode& node, ValueView instance, Erro
   const std::size_t size = instance.size();
   bool ok = true;
   if (has_keyword(node.present, Keyword::min_items) && size < node.min_items) {
-    add(path, ErrorCode::array_min_items, "array has too few items");
+    add(record_errors, ErrorCode::array_min_items, "array has too few items");
     ok = false;
   }
   if (has_keyword(node.present, Keyword::max_items) && size > node.max_items) {
-    add(path, ErrorCode::array_max_items, "array has too many items");
+    add(record_errors, ErrorCode::array_max_items, "array has too many items");
     ok = false;
   }
   if (has_keyword(node.present, Keyword::unique_items)) {
     for (std::size_t left = 0; left < size && ok; ++left) {
       for (std::size_t right = left + 1; right < size; ++right) {
         if (deep_equal(instance.at(left), instance.at(right))) {
-          add(path, ErrorCode::array_unique_items, "array items are not unique");
+          add(record_errors, ErrorCode::array_unique_items, "array items are not unique");
           ok = false;
           break;
         }
@@ -119,7 +119,7 @@ bool ValidationRun::check_array(const SchemaNode& node, ValueView instance, Erro
     const std::size_t limit = std::min<std::size_t>(prefix_count, size);
     for (std::size_t index = 0; index < limit; ++index) {
       ok = check_element(schema_.subschema_at(node.prefix_items, static_cast<std::uint32_t>(index)), instance.at(index),
-                         index, path) &&
+                         index, record_errors) &&
            ok;
     }
     if (collecting && limit != 0) {
@@ -128,7 +128,7 @@ bool ValidationRun::check_array(const SchemaNode& node, ValueView instance, Erro
   }
   if (has_keyword(node.present, Keyword::items)) {
     for (std::size_t index = prefix_count; index < size; ++index) {
-      ok = check_element(node.items, instance.at(index), index, path) && ok;
+      ok = check_element(node.items, instance.at(index), index, record_errors) && ok;
     }
     if (collecting) {
       emit("items", instance, AnnotationValue(true));
@@ -141,7 +141,7 @@ bool ValidationRun::check_array(const SchemaNode& node, ValueView instance, Erro
       // Annotations produced inside `contains` are not visible to
       // unevaluatedItems; only the matched indices are.
       const std::size_t contains_checkpoint = annotations_.size();
-      if (check(node.contains, instance.at(index), nullptr)) {
+      if (check(node.contains, instance.at(index), false)) {
         ++matches;
         matched_indices.push_back(index);
       }
@@ -149,11 +149,11 @@ bool ValidationRun::check_array(const SchemaNode& node, ValueView instance, Erro
     }
     const std::size_t minimum = has_keyword(node.present, Keyword::min_contains) ? node.min_contains : 1;
     if (matches < minimum) {
-      add(path, ErrorCode::array_contains, "array contains too few matching items");
+      add(record_errors, ErrorCode::array_contains, "array contains too few matching items");
       ok = false;
     }
     if (has_keyword(node.present, Keyword::max_contains) && matches > node.max_contains) {
-      add(path, ErrorCode::array_contains, "array contains too many matching items");
+      add(record_errors, ErrorCode::array_contains, "array contains too many matching items");
       ok = false;
     }
     if (collecting && !matched_indices.empty()) {

@@ -35,31 +35,31 @@ class ValidationRun {
     bool is_index = false;
   };
 
-  bool check(SchemaId id, ValueView instance, ErrorPath* path);
-  bool check_node(const SchemaNode& node, ValueView instance, ErrorPath* path);
+  bool check(SchemaId id, ValueView instance, bool record_errors);
+  bool check_node(const SchemaNode& node, ValueView instance, bool record_errors);
   bool type_matches(std::uint8_t types, ValueView instance) const;
-  bool check_number(const SchemaNode& node, ValueView instance, ErrorPath* path);
-  bool check_string(const SchemaNode& node, ValueView instance, ErrorPath* path);
-  bool check_array(const SchemaNode& node, ValueView instance, ErrorPath* path);
-  bool check_object(const SchemaNode& node, ValueView instance, ErrorPath* path);
-  bool check_composition(const SchemaNode& node, ValueView instance, ErrorPath* path);
-  bool check_values(const SchemaNode& node, ValueView instance, ErrorPath* path);
+  bool check_number(const SchemaNode& node, ValueView instance, bool record_errors);
+  bool check_string(const SchemaNode& node, ValueView instance, bool record_errors);
+  bool check_array(const SchemaNode& node, ValueView instance, bool record_errors);
+  bool check_object(const SchemaNode& node, ValueView instance, bool record_errors);
+  bool check_composition(const SchemaNode& node, ValueView instance, bool record_errors);
+  bool check_values(const SchemaNode& node, ValueView instance, bool record_errors);
 
   // Runs strictly after every other applicator on the node: unevaluated* needs
   // the complete annotation log of this node's subtree.
-  bool check_unevaluated(const SchemaNode& node, ValueView instance, ErrorPath* path, std::size_t checkpoint);
-  bool check_unevaluated_properties(const SchemaNode& node, ValueView instance, ErrorPath* path,
+  bool check_unevaluated(const SchemaNode& node, ValueView instance, bool record_errors, std::size_t checkpoint);
+  bool check_unevaluated_properties(const SchemaNode& node, ValueView instance, bool record_errors,
                                     std::size_t checkpoint);
-  bool check_unevaluated_items(const SchemaNode& node, ValueView instance, ErrorPath* path, std::size_t checkpoint);
+  bool check_unevaluated_items(const SchemaNode& node, ValueView instance, bool record_errors, std::size_t checkpoint);
 
   [[nodiscard]] SchemaId find_property(const SchemaRun& run, std::string_view key) const;
   [[nodiscard]] bool property_has_access_flag(const SchemaNode& node, std::string_view prop_name,
                                               std::string_view access_keyword) const noexcept;
-  bool check_member(SchemaId id, ValueView value, std::string_view name, ErrorPath* path);
-  bool check_element(SchemaId id, ValueView value, std::size_t index, ErrorPath* path);
+  bool check_member(SchemaId id, ValueView value, std::string_view name, bool record_errors);
+  bool check_element(SchemaId id, ValueView value, std::size_t index, bool record_errors);
   [[nodiscard]] ValueView make_string_view(std::string_view text);
   [[nodiscard]] bool is_multiple_of(NumberView value, NumberView divisor) const;
-  void add(ErrorPath* path, ErrorCode code, const char* message);
+  void add(bool record_errors, ErrorCode code, const char* message);
 
   // $dynamicRef dispatch: outermost resource first, then inward.
   [[nodiscard]] SchemaId resolve_dynamic_ref(const SchemaNode& node) const;

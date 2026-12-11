@@ -48,6 +48,16 @@ namespace oascpp::schema {
     append_text(entry.off, entry.len, element.as_string());
     entries.push_back(entry);
   }
+  if (std::string_view(keyword) == "required" && entries.size() > 1) {
+    std::stable_sort(entries.begin(), entries.end(), [this](const NameEntry& lhs, const NameEntry& rhs) {
+      return schema_.name(lhs) < schema_.name(rhs);
+    });
+    entries.erase(std::unique(entries.begin(), entries.end(),
+                              [this](const NameEntry& lhs, const NameEntry& rhs) {
+                                return schema_.name(lhs) == schema_.name(rhs);
+                              }),
+                  entries.end());
+  }
   run.off = static_cast<std::uint32_t>(schema_.names_.size());
   run.count = static_cast<std::uint32_t>(entries.size());
   schema_.names_.insert(schema_.names_.end(), entries.begin(), entries.end());

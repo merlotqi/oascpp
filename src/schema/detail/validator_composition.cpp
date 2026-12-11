@@ -3,11 +3,11 @@
 namespace oascpp::schema {
 namespace detail {
 
-bool ValidationRun::check_composition(const SchemaNode& node, ValueView instance, ErrorPath* path) {
+bool ValidationRun::check_composition(const SchemaNode& node, ValueView instance, bool record_errors) {
   bool ok = true;
   if (has_keyword(node.present, Keyword::all_of)) {
     for (std::uint32_t index = 0; index < node.all_of.count; ++index) {
-      ok = check(schema_.subschema_at(node.all_of, index), instance, path) && ok;
+      ok = check(schema_.subschema_at(node.all_of, index), instance, record_errors) && ok;
     }
   }
   if (has_keyword(node.present, Keyword::any_of)) {
@@ -16,14 +16,14 @@ bool ValidationRun::check_composition(const SchemaNode& node, ValueView instance
     bool matched = false;
     for (std::uint32_t index = 0; index < node.any_of.count; ++index) {
       const std::size_t branch_checkpoint = annotations_.size();
-      if (check(schema_.subschema_at(node.any_of, index), instance, nullptr)) {
+      if (check(schema_.subschema_at(node.any_of, index), instance, false)) {
         matched = true;
       } else {
         annotations_.resize(branch_checkpoint);
       }
     }
     if (!matched) {
-      add(path, ErrorCode::composition_any_of, "no anyOf branch matched");
+      add(record_errors, ErrorCode::composition_any_of, "no anyOf branch matched");
       ok = false;
     }
   }
@@ -32,7 +32,7 @@ bool ValidationRun::check_composition(const SchemaNode& node, ValueView instance
     std::size_t matched = 0;
     for (std::uint32_t index = 0; index < node.one_of.count; ++index) {
       const std::size_t branch_checkpoint = annotations_.size();
-      if (check(schema_.subschema_at(node.one_of, index), instance, nullptr)) {
+      if (check(schema_.subschema_at(node.one_of, index), instance, false)) {
         ++matched;
       } else {
         annotations_.resize(branch_checkpoint);
@@ -40,39 +40,39 @@ bool ValidationRun::check_composition(const SchemaNode& node, ValueView instance
     }
     if (matched != 1) {
       annotations_.resize(one_of_checkpoint);
-      add(path, ErrorCode::composition_one_of, "exactly one oneOf branch must match");
+      add(record_errors, ErrorCode::composition_one_of, "exactly one oneOf branch must match");
       ok = false;
     }
   }
   if (has_keyword(node.present, Keyword::not_schema)) {
     const std::size_t not_checkpoint = annotations_.size();
-    const bool inner = check(node.not_schema, instance, nullptr);
+    const bool inner = check(node.not_schema, instance, false);
     // `not` never contributes annotations, whichever way it resolves.
     annotations_.resize(not_checkpoint);
     if (inner) {
-      add(path, ErrorCode::composition_not, "not branch matched");
+      add(record_errors, ErrorCode::composition_not, "not branch matched");
       ok = false;
     }
   }
   if (has_keyword(node.present, Keyword::if_schema)) {
     const std::size_t if_checkpoint = annotations_.size();
-    const bool condition = check(node.if_schema, instance, nullptr);
+    const bool condition = check(node.if_schema, instance, false);
     if (condition) {
       if (has_keyword(node.present, Keyword::then_schema)) {
-        ok = check(node.then_schema, instance, path) && ok;
+        ok = check(node.then_schema, instance, record_errors) && ok;
       }
     } else {
       // A failing `if` leaves nothing behind for unevaluated* to see.
       annotations_.resize(if_checkpoint);
       if (has_keyword(node.present, Keyword::else_schema)) {
-        ok = check(node.else_schema, instance, path) && ok;
+        ok = check(node.else_schema, instance, record_errors) && ok;
       }
     }
   }
   return ok;
 }
 
-bool ValidationRun::check_values(const SchemaNode& node, ValueView instance, ErrorPath* path) {
+bool ValidationRun::check_values(const SchemaNode& node, ValueView instance, bool record_errors) {
   bool ok = true;
   if (has_keyword(node.present, Keyword::enum_values)) {
     bool found = false;
@@ -83,13 +83,13 @@ bool ValidationRun::check_values(const SchemaNode& node, ValueView instance, Err
       }
     }
     if (!found) {
-      add(path, ErrorCode::enum_mismatch, "value is not one of the allowed values");
+      add(record_errors, ErrorCode::enum_mismatch, "value is not one of the allowed values");
       ok = false;
     }
   }
   if (has_keyword(node.present, Keyword::const_value)) {
     if (!deep_equal(schema_.const_value(node), instance)) {
-      add(path, ErrorCode::const_mismatch, "value does not match the constant");
+      add(record_errors, ErrorCode::const_mismatch, "value does not match the constant");
       ok = false;
     }
   }

@@ -18,15 +18,15 @@ void append_names(const Annotation& annotation, std::vector<std::string_view>& o
 
 }  // namespace
 
-bool ValidationRun::check_unevaluated(const SchemaNode& node, ValueView instance, ErrorPath* path,
+bool ValidationRun::check_unevaluated(const SchemaNode& node, ValueView instance, bool record_errors,
                                       std::size_t checkpoint) {
   bool ok = true;
-  ok = check_unevaluated_properties(node, instance, path, checkpoint) && ok;
-  ok = check_unevaluated_items(node, instance, path, checkpoint) && ok;
+  ok = check_unevaluated_properties(node, instance, record_errors, checkpoint) && ok;
+  ok = check_unevaluated_items(node, instance, record_errors, checkpoint) && ok;
   return ok;
 }
 
-bool ValidationRun::check_unevaluated_properties(const SchemaNode& node, ValueView instance, ErrorPath* path,
+bool ValidationRun::check_unevaluated_properties(const SchemaNode& node, ValueView instance, bool record_errors,
                                                  std::size_t checkpoint) {
   if (!instance.is_object() || !has_keyword(node.present, Keyword::unevaluated_properties)) {
     return true;
@@ -64,7 +64,7 @@ bool ValidationRun::check_unevaluated_properties(const SchemaNode& node, ValueVi
     if (covered) {
       continue;
     }
-    ok = check_member(node.unevaluated_properties, member, name, path) && ok;
+    ok = check_member(node.unevaluated_properties, member, name, record_errors) && ok;
     newly_evaluated.push_back(name);
   }
 
@@ -74,7 +74,7 @@ bool ValidationRun::check_unevaluated_properties(const SchemaNode& node, ValueVi
   return ok;
 }
 
-bool ValidationRun::check_unevaluated_items(const SchemaNode& node, ValueView instance, ErrorPath* path,
+bool ValidationRun::check_unevaluated_items(const SchemaNode& node, ValueView instance, bool record_errors,
                                             std::size_t checkpoint) {
   if (!instance.is_array() || !has_keyword(node.present, Keyword::unevaluated_items)) {
     return true;
@@ -125,7 +125,7 @@ bool ValidationRun::check_unevaluated_items(const SchemaNode& node, ValueView in
     if (covered) {
       continue;
     }
-    ok = check_element(node.unevaluated_items, instance.at(index), index, path) && ok;
+    ok = check_element(node.unevaluated_items, instance.at(index), index, record_errors) && ok;
   }
 
   if (collect_annotations()) {

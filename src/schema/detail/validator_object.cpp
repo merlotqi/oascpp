@@ -1,3 +1,4 @@
+#include <cstdint>
 #include <string_view>
 #include <vector>
 
@@ -5,6 +6,36 @@
 
 namespace oascpp::schema {
 namespace detail {
+namespace {
+
+[[nodiscard]] std::uint32_t find_required_index(const CompiledSchema& schema, const SchemaRun& run,
+                                                std::string_view key) noexcept {
+  if (run.count <= 8) {
+    for (std::uint32_t index = 0; index < run.count; ++index) {
+      if (schema.name(schema.name_at(run, index)) == key) {
+        return index;
+      }
+    }
+    return run.count;
+  }
+  std::uint32_t low = 0;
+  std::uint32_t high = run.count;
+  while (low < high) {
+    const std::uint32_t mid = low + (high - low) / 2;
+    const std::string_view entry_name = schema.name(schema.name_at(run, mid));
+    if (entry_name == key) {
+      return mid;
+    }
+    if (entry_name < key) {
+      low = mid + 1;
+    } else {
+      high = mid;
+    }
+  }
+  return run.count;
+}
+
+}  // namespace
 
 bool ValidationRun::property_has_access_flag(const SchemaNode& node, std::string_view prop_name,
                                              std::string_view access_keyword) const noexcept {
@@ -27,7 +58,7 @@ bool ValidationRun::property_has_access_flag(const SchemaNode& node, std::string
   return false;
 }
 
-bool ValidationRun::check_object(const SchemaNode& node, ValueView instance, ErrorPath* path) {
+bool ValidationRun::check_object(const SchemaNode& node, ValueView instance, bool record_errors) {
   if (!instance.is_object()) {
     return true;
   }
@@ -35,35 +66,21 @@ bool ValidationRun::check_object(const SchemaNode& node, ValueView instance, Err
   const std::size_t size = instance.size();
   bool ok = true;
   if (has_keyword(node.present, Keyword::min_properties) && size < node.min_properties) {
-    add(path, ErrorCode::object_min_properties, "object has too few properties");
+    add(record_errors, ErrorCode::object_min_properties, "object has too few properties");
     ok = false;
   }
   if (has_keyword(node.present, Keyword::max_properties) && size > node.max_properties) {
-    add(path, ErrorCode::object_max_properties, "object has too many properties");
+    add(record_errors, ErrorCode::object_max_properties, "object has too many properties");
     ok = false;
   }
 
-  if (has_keyword(node.present, Keyword::required)) {
-    for (std::uint32_t index = 0; index < node.required.count; ++index) {
-      const std::string_view name = schema_.name(schema_.name_at(node.required, index));
-      if (!instance.contains(name)) {
-        if (options_.access_mode == AccessMode::request && property_has_access_flag(node, name, "readOnly")) {
-          continue;
-        }
-        if (options_.access_mode == AccessMode::response && property_has_access_flag(node, name, "writeOnly")) {
-          continue;
-        }
-        if (path != nullptr) {
-          path->push_key(name);
-        }
-        add(path, ErrorCode::object_required, "required property is missing");
-        if (path != nullptr) {
-          path->pop_back();
-        }
-        ok = false;
-      }
-    }
-  }
+  const bool has_required = has_keyword(node.present, Keyword::required) && node.required.count > 0;
+  const bool use_required_mask = has_required && node.required.count <= 64;
+  std::uint64_t seen_required = 0;
+  const std::uint64_t all_required =
+      use_required_mask
+          ? (node.required.count == 64 ? ~std::uint64_t{0} : ((std::uint64_t{1} << node.required.count) - 1))
+          : 0;
 
   const bool has_properties = has_keyword(node.present, Keyword::properties);
   const bool has_pattern_keywords = has_keyword(node.present, Keyword::pattern_properties);
@@ -79,6 +96,12 @@ bool ValidationRun::check_object(const SchemaNode& node, ValueView instance, Err
 
   for (const ValueView member : instance) {
     const std::string_view name = member.key();
+    if (use_required_mask && seen_required != all_required) {
+      const std::uint32_t req_index = find_required_index(schema_, node.required, name);
+      if (req_index < node.required.count) {
+        seen_required |= (std::uint64_t{1} << req_index);
+      }
+    }
     bool covered = false;
     if (has_properties) {
       const SchemaId declared = find_property(node.properties, name);
@@ -87,7 +110,7 @@ bool ValidationRun::check_object(const SchemaNode& node, ValueView instance, Err
         if (collecting) {
           declared_names.push_back(name);
         }
-        ok = check_member(declared, member, name, path) && ok;
+        ok = check_member(declared, member, name, record_errors) && ok;
       }
     }
     if (has_pattern_properties) {
@@ -98,7 +121,7 @@ bool ValidationRun::check_object(const SchemaNode& node, ValueView instance, Err
           if (collecting) {
             pattern_names.push_back(name);
           }
-          ok = check_member(entry.schema, member, name, path) && ok;
+          ok = check_member(entry.schema, member, name, record_errors) && ok;
         }
       }
     }
@@ -106,7 +129,48 @@ bool ValidationRun::check_object(const SchemaNode& node, ValueView instance, Err
       if (collecting) {
         additional_names.push_back(name);
       }
-      ok = check_member(node.additional_properties, member, name, path) && ok;
+      ok = check_member(node.additional_properties, member, name, record_errors) && ok;
+    }
+  }
+
+  if (use_required_mask) {
+    if (seen_required != all_required) {
+      for (std::uint32_t index = 0; index < node.required.count; ++index) {
+        if ((seen_required & (std::uint64_t{1} << index)) != 0) {
+          continue;
+        }
+        const std::string_view name = schema_.name(schema_.name_at(node.required, index));
+        if (options_.access_mode == AccessMode::request && property_has_access_flag(node, name, "readOnly")) {
+          continue;
+        }
+        if (options_.access_mode == AccessMode::response && property_has_access_flag(node, name, "writeOnly")) {
+          continue;
+        }
+        LocationToken token;
+        token.key = name;
+        instance_tokens_.push_back(token);
+        add(record_errors, ErrorCode::object_required, "required property is missing");
+        instance_tokens_.pop_back();
+        ok = false;
+      }
+    }
+  } else if (has_required) {
+    for (std::uint32_t index = 0; index < node.required.count; ++index) {
+      const std::string_view name = schema_.name(schema_.name_at(node.required, index));
+      if (!instance.contains(name)) {
+        if (options_.access_mode == AccessMode::request && property_has_access_flag(node, name, "readOnly")) {
+          continue;
+        }
+        if (options_.access_mode == AccessMode::response && property_has_access_flag(node, name, "writeOnly")) {
+          continue;
+        }
+        LocationToken token;
+        token.key = name;
+        instance_tokens_.push_back(token);
+        add(record_errors, ErrorCode::object_required, "required property is missing");
+        instance_tokens_.pop_back();
+        ok = false;
+      }
     }
   }
 
@@ -126,7 +190,7 @@ bool ValidationRun::check_object(const SchemaNode& node, ValueView instance, Err
     for (const ValueView member : instance) {
       const std::string_view name = member.key();
       const ValueView name_instance = make_string_view(name);
-      ok = check_member(node.property_names, name_instance, name, path) && ok;
+      ok = check_member(node.property_names, name_instance, name, record_errors) && ok;
     }
   }
 
@@ -140,7 +204,7 @@ bool ValidationRun::check_object(const SchemaNode& node, ValueView instance, Err
       for (std::uint32_t name_index = 0; name_index < entry.run.count; ++name_index) {
         const std::string_view name = schema_.name(schema_.name_at(entry.run, name_index));
         if (!instance.contains(name)) {
-          add(path, ErrorCode::object_dependent_required, "property required by dependentRequired is missing");
+          add(record_errors, ErrorCode::object_dependent_required, "property required by dependentRequired is missing");
           ok = false;
         }
       }
@@ -154,7 +218,7 @@ bool ValidationRun::check_object(const SchemaNode& node, ValueView instance, Err
       if (!instance.contains(trigger)) {
         continue;
       }
-      ok = check(schema_.subschema_at(entry.run, 0), instance, path) && ok;
+      ok = check(schema_.subschema_at(entry.run, 0), instance, record_errors) && ok;
     }
   }
 

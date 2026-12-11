@@ -97,18 +97,12 @@ std::string_view keyword_for_error(ErrorCode code) noexcept {
   return no_schema;
 }
 
-bool ValidationRun::check_member(SchemaId id, ValueView value, std::string_view name, ErrorPath* path) {
-  if (path != nullptr) {
-    path->push_key(name);
-  }
-  const bool track = collect_annotations();
-  if (track) {
-    LocationToken token;
-    token.key = name;
-    instance_tokens_.push_back(token);
-  }
+bool ValidationRun::check_member(SchemaId id, ValueView value, std::string_view name, bool record_errors) {
+  LocationToken token;
+  token.key = name;
+  instance_tokens_.push_back(token);
   const std::size_t member_checkpoint = annotations_.size();
-  bool ok = check(id, value, path);
+  bool ok = check(id, value, record_errors);
   if (ok && collect_access_annotations()) {
     const bool request = options_.access_mode == AccessMode::request;
     const std::string_view keyword = request ? "readOnly" : "writeOnly";
@@ -121,40 +115,24 @@ bool ValidationRun::check_member(SchemaId id, ValueView value, std::string_view 
       if (!marker.is_boolean() || !marker.as_boolean()) {
         continue;
       }
-      add(path, request ? ErrorCode::object_read_only_property : ErrorCode::object_write_only_property,
+      add(record_errors, request ? ErrorCode::object_read_only_property : ErrorCode::object_write_only_property,
           request ? "read-only property is not allowed in a request"
                   : "write-only property is not allowed in a response");
       ok = false;
       break;
     }
   }
-  if (track) {
-    instance_tokens_.pop_back();
-  }
-  if (path != nullptr) {
-    path->pop_back();
-  }
+  instance_tokens_.pop_back();
   return ok;
 }
 
-bool ValidationRun::check_element(SchemaId id, ValueView value, std::size_t index, ErrorPath* path) {
-  if (path != nullptr) {
-    path->push_index(index);
-  }
-  const bool track = collect_annotations();
-  if (track) {
-    LocationToken token;
-    token.index = index;
-    token.is_index = true;
-    instance_tokens_.push_back(token);
-  }
-  const bool ok = check(id, value, path);
-  if (track) {
-    instance_tokens_.pop_back();
-  }
-  if (path != nullptr) {
-    path->pop_back();
-  }
+bool ValidationRun::check_element(SchemaId id, ValueView value, std::size_t index, bool record_errors) {
+  LocationToken token;
+  token.index = index;
+  token.is_index = true;
+  instance_tokens_.push_back(token);
+  const bool ok = check(id, value, record_errors);
+  instance_tokens_.pop_back();
   return ok;
 }
 
@@ -212,8 +190,8 @@ bool ValidationRun::check_element(SchemaId id, ValueView value, std::size_t inde
   return std::fabs(quotient - nearest) <= tolerance;
 }
 
-void ValidationRun::add(ErrorPath* path, ErrorCode code, const char* message) {
-  if (path == nullptr) {
+void ValidationRun::add(bool record_errors, ErrorCode code, const char* message) {
+  if (!record_errors) {
     return;
   }
   result_.mark_invalid();
@@ -223,7 +201,13 @@ void ValidationRun::add(ErrorPath* path, ErrorCode code, const char* message) {
   ValidationError error;
   error.code = code;
   error.message = message;
-  error.instance_path = *path;
+  for (const LocationToken& token : instance_tokens_) {
+    if (token.is_index) {
+      error.instance_path.push_index(token.index);
+    } else {
+      error.instance_path.push_key(token.key);
+    }
+  }
   if (!schema_stack_.empty()) {
     const SchemaNode& current_node = schema_.node(schema_stack_.back());
     error.schema_path = make_schema_path(schema_.schema_path(current_node));

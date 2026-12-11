@@ -86,16 +86,29 @@ bool static_decode_member(DecodeContext& context, ValueView input, T& output,
   context.push_key(field.name);
   const schema::SchemaId saved_schema = context.current_schema;
   ValueView member_view = input.find(field.name);
-  if (context.schema != nullptr && saved_schema != schema::no_schema) {
-    const std::vector<schema::SchemaId> candidates =
-        schema::property_schemas(*context.schema, saved_schema, field.name);
-    context.current_schema = candidates.empty() ? schema::no_schema : candidates.front();
-    if (!member_view.valid() && context.options.apply_defaults) {
-      for (const schema::SchemaId cand : candidates) {
-        const ValueView def = lookup_schema_default(*context.schema, cand);
+  const bool want_default = !member_view.valid() && context.options.apply_defaults;
+  if (context.schema != nullptr && saved_schema != schema::no_schema &&
+      (want_default || needs_child_schema<Member>)) {
+    schema::SchemaId direct = schema::no_schema;
+    if (schema::try_direct_property_schema(*context.schema, saved_schema, field.name, direct)) {
+      context.current_schema = direct;
+      if (want_default && direct != schema::no_schema) {
+        const ValueView def = lookup_schema_default(*context.schema, direct);
         if (def.valid()) {
           member_view = def;
-          break;
+        }
+      }
+    } else {
+      const std::vector<schema::SchemaId> candidates =
+          schema::property_schemas(*context.schema, saved_schema, field.name);
+      context.current_schema = candidates.empty() ? schema::no_schema : candidates.front();
+      if (want_default) {
+        for (const schema::SchemaId cand : candidates) {
+          const ValueView def = lookup_schema_default(*context.schema, cand);
+          if (def.valid()) {
+            member_view = def;
+            break;
+          }
         }
       }
     }
@@ -335,9 +348,17 @@ bool static_decode_value(DecodeContext& context, ValueView input, T& output) {
     const schema::SchemaId saved_schema = context.current_schema;
     std::size_t index = 0;
     for (ValueView child : input) {
-      if (context.schema != nullptr && saved_schema != schema::no_schema) {
-        const std::vector<schema::SchemaId> candidates = schema::item_schemas(*context.schema, saved_schema, index);
-        context.current_schema = candidates.empty() ? schema::no_schema : candidates.front();
+      if constexpr (needs_child_schema<typename T::value_type>) {
+        if (context.schema != nullptr && saved_schema != schema::no_schema) {
+          schema::SchemaId direct = schema::no_schema;
+          if (schema::try_direct_item_schema(*context.schema, saved_schema, index, direct)) {
+            context.current_schema = direct;
+          } else {
+            const std::vector<schema::SchemaId> candidates =
+                schema::item_schemas(*context.schema, saved_schema, index);
+            context.current_schema = candidates.empty() ? schema::no_schema : candidates.front();
+          }
+        }
       }
       context.push_index(index++);
       typename T::value_type element{};
@@ -358,10 +379,17 @@ bool static_decode_value(DecodeContext& context, ValueView input, T& output) {
     bool ok = true;
     const schema::SchemaId saved_schema = context.current_schema;
     for (ValueView member : input) {
-      if (context.schema != nullptr && saved_schema != schema::no_schema) {
-        const std::vector<schema::SchemaId> candidates =
-            schema::property_schemas(*context.schema, saved_schema, member.key());
-        context.current_schema = candidates.empty() ? schema::no_schema : candidates.front();
+      if constexpr (needs_child_schema<typename T::mapped_type>) {
+        if (context.schema != nullptr && saved_schema != schema::no_schema) {
+          schema::SchemaId direct = schema::no_schema;
+          if (schema::try_direct_property_schema(*context.schema, saved_schema, member.key(), direct)) {
+            context.current_schema = direct;
+          } else {
+            const std::vector<schema::SchemaId> candidates =
+                schema::property_schemas(*context.schema, saved_schema, member.key());
+            context.current_schema = candidates.empty() ? schema::no_schema : candidates.front();
+          }
+        }
       }
       context.push_key(member.key());
       typename T::mapped_type val{};
