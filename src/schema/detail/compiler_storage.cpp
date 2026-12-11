@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cmath>
 #include <oascpp/schema/compiler.hpp>
 
@@ -71,6 +72,11 @@ namespace oascpp::schema {
       return run;
     }
     entries.push_back(entry);
+  }
+  if (std::string_view(keyword) == "properties" && entries.size() > 1) {
+    std::stable_sort(entries.begin(), entries.end(), [this](const MemberEntry& lhs, const MemberEntry& rhs) {
+      return schema_.key(lhs) < schema_.key(rhs);
+    });
   }
   run.off = static_cast<std::uint32_t>(schema_.members_.size());
   run.count = static_cast<std::uint32_t>(entries.size());

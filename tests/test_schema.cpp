@@ -374,4 +374,49 @@ TEST(Oascpp, schema_boolean_schemas) {
   EXPECT_TRUE(!reject.validate(instance.root()).ok());
 }
 
+TEST(Oascpp, schema_binary_searches_large_property_maps) {
+  const Json int_schema = Json::object({{"type", "integer"}});
+  const js::Schema schema = compile_or_fail(Json::object({
+      {"type", "object"},
+      {"properties",
+       Json::object({
+           {"prop_31", int_schema}, {"prop_00", int_schema}, {"prop_15", int_schema}, {"prop_07", int_schema},
+           {"prop_23", int_schema}, {"prop_03", int_schema}, {"prop_19", int_schema}, {"prop_11", int_schema},
+           {"prop_27", int_schema}, {"prop_01", int_schema}, {"prop_17", int_schema}, {"prop_09", int_schema},
+           {"prop_25", int_schema}, {"prop_05", int_schema}, {"prop_21", int_schema}, {"prop_13", int_schema},
+           {"prop_29", int_schema}, {"prop_02", int_schema}, {"prop_18", int_schema}, {"prop_10", int_schema},
+           {"prop_26", int_schema}, {"prop_06", int_schema}, {"prop_22", int_schema}, {"prop_14", int_schema},
+           {"prop_30", int_schema}, {"prop_04", int_schema}, {"prop_20", int_schema}, {"prop_12", int_schema},
+           {"prop_28", int_schema}, {"prop_08", int_schema}, {"prop_24", int_schema}, {"prop_16", int_schema},
+       })},
+      {"additionalProperties", false},
+  }));
+
+  const auto valid = make_document(Json::object({{"prop_00", 0}, {"prop_15", 15}, {"prop_31", 31}}));
+  EXPECT_TRUE(schema.validate(valid.root()).ok());
+
+  const auto bad_first = make_document(Json::object({{"prop_00", "wrong"}}));
+  const auto bad_first_result = schema.validate(bad_first.root());
+  EXPECT_TRUE(!bad_first_result.ok());
+  EXPECT_TRUE(bad_first_result.first_error_code() == ErrorCode::type_mismatch);
+  EXPECT_TRUE(bad_first_result.first_error()->instance_path.to_string() == "/prop_00");
+
+  const auto bad_middle = make_document(Json::object({{"prop_15", "wrong"}}));
+  const auto bad_middle_result = schema.validate(bad_middle.root());
+  EXPECT_TRUE(!bad_middle_result.ok());
+  EXPECT_TRUE(bad_middle_result.first_error_code() == ErrorCode::type_mismatch);
+  EXPECT_TRUE(bad_middle_result.first_error()->instance_path.to_string() == "/prop_15");
+
+  const auto bad_last = make_document(Json::object({{"prop_31", "wrong"}}));
+  const auto bad_last_result = schema.validate(bad_last.root());
+  EXPECT_TRUE(!bad_last_result.ok());
+  EXPECT_TRUE(bad_last_result.first_error_code() == ErrorCode::type_mismatch);
+  EXPECT_TRUE(bad_last_result.first_error()->instance_path.to_string() == "/prop_31");
+
+  const auto unknown = make_document(Json::object({{"prop_99", 99}}));
+  const auto unknown_result = schema.validate(unknown.root());
+  EXPECT_TRUE(!unknown_result.ok());
+  EXPECT_TRUE(unknown_result.first_error()->instance_path.to_string() == "/prop_99");
+}
+
 }  // namespace

@@ -70,10 +70,28 @@ std::string_view keyword_for_error(ErrorCode code) noexcept {
 }  // namespace
 
 [[nodiscard]] SchemaId ValidationRun::find_property(const SchemaRun& run, std::string_view key) const {
-  for (std::uint32_t index = 0; index < run.count; ++index) {
-    const MemberEntry& entry = schema_.member_at(run, index);
-    if (schema_.key(entry) == key) {
+  if (run.count <= 8) {
+    for (std::uint32_t index = 0; index < run.count; ++index) {
+      const MemberEntry& entry = schema_.member_at(run, index);
+      if (schema_.key(entry) == key) {
+        return entry.schema;
+      }
+    }
+    return no_schema;
+  }
+  std::uint32_t low = 0;
+  std::uint32_t high = run.count;
+  while (low < high) {
+    const std::uint32_t mid = low + (high - low) / 2;
+    const MemberEntry& entry = schema_.member_at(run, mid);
+    const std::string_view entry_key = schema_.key(entry);
+    if (entry_key == key) {
       return entry.schema;
+    }
+    if (entry_key < key) {
+      low = mid + 1;
+    } else {
+      high = mid;
     }
   }
   return no_schema;
