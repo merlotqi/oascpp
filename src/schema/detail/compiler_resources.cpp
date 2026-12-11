@@ -281,6 +281,11 @@ ResourceId SchemaCompiler::load_document(const std::string& canonical_uri) {
     return no_resource;
   }
 
+  if (schema_.documents_.size() >= options_.max_documents) {
+    fail(ErrorCode::schema_invalid, "max_documents (" + std::to_string(options_.max_documents) + ") exceeded");
+    return no_resource;
+  }
+
   const std::uint32_t doc_index = static_cast<std::uint32_t>(schema_.documents_.size());
   schema_.documents_.push_back(document.get());
   const ValueView root = document->root();

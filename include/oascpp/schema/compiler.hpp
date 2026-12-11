@@ -30,7 +30,8 @@ namespace oascpp::schema {
 
 struct CompileOptions {
   Dialect dialect = Dialect::draft2020_12;
-  std::size_t max_schemas = 4096;
+  std::size_t max_schemas = std::size_t{1} << 20;
+  std::size_t max_documents = 1024;
   std::size_t max_depth = 256;
 
   // Optional pre-registered documents, consulted before document_loader.

@@ -1,4 +1,5 @@
 #include <oascpp/schema/compiler.hpp>
+#include <string>
 #include <utility>
 
 namespace oascpp::schema {
@@ -144,11 +145,11 @@ SchemaId SchemaCompiler::compile_schema(ValueView view) {
     return existing->second;
   }
   if (depth_ >= options_.max_depth) {
-    fail(ErrorCode::schema_invalid, "schema nesting is too deep");
+    fail(ErrorCode::schema_invalid, "max_depth (" + std::to_string(options_.max_depth) + ") exceeded");
     return no_schema;
   }
   if (schema_.nodes_.size() >= options_.max_schemas) {
-    fail(ErrorCode::schema_invalid, "schema has too many nodes");
+    fail(ErrorCode::schema_invalid, "max_schemas (" + std::to_string(options_.max_schemas) + ") exceeded");
     return no_schema;
   }
 
