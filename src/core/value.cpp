@@ -4,7 +4,7 @@
  *
  * Two unrelated concerns share this file because both are pure functions over
  * the arena. ValueView is a noexcept accessor: it never throws and returns an
- * invalid view for a wrong kind, a missing key or an out-of-range index, so
+ * invalid view for a wrong type, a missing key or an out-of-range index, so
  * callers can chain lookups without error handling. compare_numbers() is the
  * single ordering behind numeric bounds, enum/const equality, uniqueItems and
  * schema default checks; it compares integer parts directly and never widens an
@@ -186,7 +186,7 @@ bool ParsedDocument::empty() const noexcept { return nodes_.empty(); }
 bool ValueView::valid() const noexcept { return doc_ != nullptr && index_ < doc_->nodes_.size(); }
 
 bool ValueView::as_boolean() const noexcept {
-  return valid() && node().kind == ValueKind::boolean && node().scalar != 0;
+  return valid() && node().type == ValueType::boolean && node().scalar != 0;
 }
 
 std::int64_t ValueView::as_integer() const noexcept { return as_number().as_signed; }
@@ -198,7 +198,7 @@ std::string_view ValueView::as_string() const noexcept {
     return {};
   }
   const detail::Node& current = node();
-  if (current.kind != ValueKind::string) {
+  if (current.type != ValueType::string) {
     return {};
   }
   return std::string_view(doc_->chars_.data() + current.text_off, current.text_len);
@@ -220,7 +220,7 @@ std::size_t ValueView::size() const noexcept {
     return 0;
   }
   const detail::Node& current = node();
-  if (current.kind != ValueKind::array && current.kind != ValueKind::object) {
+  if (current.type != ValueType::array && current.type != ValueType::object) {
     return 0;
   }
   return current.child_count;
@@ -233,7 +233,7 @@ ValueView ValueView::at(std::size_t position) const noexcept {
     return {};
   }
   const detail::Node& current = node();
-  if (current.kind != ValueKind::array || position >= current.child_count) {
+  if (current.type != ValueType::array || position >= current.child_count) {
     return {};
   }
   return child_at(position);
@@ -244,7 +244,7 @@ ValueView ValueView::find(std::string_view key_name) const noexcept {
     return {};
   }
   const detail::Node& current = node();
-  if (current.kind != ValueKind::object) {
+  if (current.type != ValueType::object) {
     return {};
   }
   // Linear scan: the arena has no key index. Keys are stored on child nodes,
@@ -298,8 +298,8 @@ NumberView ValueView::as_number() const noexcept {
     return out;
   }
   const detail::Node& current = node();
-  switch (current.kind) {
-    case ValueKind::integer: {
+  switch (current.type) {
+    case ValueType::integer: {
       out.is_integer = true;
       out.is_unsigned = (current.flags & detail::node_flag_unsigned) != 0;
       out.as_unsigned = current.scalar;
@@ -311,7 +311,7 @@ NumberView ValueView::as_number() const noexcept {
       out.as_real = out.is_unsigned ? static_cast<double>(current.scalar) : static_cast<double>(out.as_signed);
       break;
     }
-    case ValueKind::real:
+    case ValueType::real:
       out.is_integer = false;
       out.is_unsigned = false;
       out.as_real = detail::decode_double(current.scalar);
@@ -353,12 +353,12 @@ bool deep_equal(const ValueView& lhs, const ValueView& rhs) noexcept {
       continue;
     }
 
-    const ValueKind a_kind = a.kind();
-    const ValueKind b_kind = b.kind();
-    const bool a_number = a_kind == ValueKind::integer || a_kind == ValueKind::real;
-    const bool b_number = b_kind == ValueKind::integer || b_kind == ValueKind::real;
+    const ValueType a_type = a.type();
+    const ValueType b_type = b.type();
+    const bool a_number = a_type == ValueType::integer || a_type == ValueType::real;
+    const bool b_number = b_type == ValueType::integer || b_type == ValueType::real;
 
-    // JSON numbers compare by value across kinds, so 1 and 1.0 are equal.
+    // JSON numbers compare by value across types, so 1 and 1.0 are equal.
     // compare_numbers keeps integer-integer comparisons exact.
     if (a_number || b_number) {
       if (!(a_number && b_number)) {
@@ -370,23 +370,23 @@ bool deep_equal(const ValueView& lhs, const ValueView& rhs) noexcept {
       continue;
     }
 
-    if (a_kind != b_kind) {
+    if (a_type != b_type) {
       return false;
     }
-    switch (a_kind) {
-      case ValueKind::null_value:
+    switch (a_type) {
+      case ValueType::null_value:
         break;
-      case ValueKind::boolean:
+      case ValueType::boolean:
         if (a.as_boolean() != b.as_boolean()) {
           return false;
         }
         break;
-      case ValueKind::string:
+      case ValueType::string:
         if (a.as_string() != b.as_string()) {
           return false;
         }
         break;
-      case ValueKind::array:
+      case ValueType::array:
         if (a.size() != b.size()) {
           return false;
         }
@@ -394,7 +394,7 @@ bool deep_equal(const ValueView& lhs, const ValueView& rhs) noexcept {
           stack.push_back(std::make_pair(a.at(index), b.at(index)));
         }
         break;
-      case ValueKind::object:
+      case ValueType::object:
         if (a.size() != b.size()) {
           return false;
         }

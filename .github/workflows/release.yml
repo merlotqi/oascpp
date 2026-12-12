@@ -1,0 +1,90 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  package:
+    name: package-${{ matrix.platform }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux-x64
+            os: ubuntu-latest
+            cmake_args: '-DCMAKE_BUILD_TYPE=Release'
+          - platform: macos
+            os: macos-latest
+            cmake_args: '-DCMAKE_BUILD_TYPE=Release'
+          - platform: windows-x64
+            os: windows-latest
+            cmake_args: ''
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Configure
+        run: >-
+          cmake -S . -B build-release
+          -DOASCPP_BUILD_TESTS=OFF
+          -DOASCPP_BUILD_EXAMPLES=OFF
+          ${{ matrix.cmake_args }}
+
+      - name: Build
+        run: cmake --build build-release --config Release --parallel 4
+
+      - name: Install
+        run: cmake --install build-release --config Release --prefix install
+
+      - name: Package tar.gz
+        if: runner.os != 'Windows'
+        run: |
+          safe_tag="${GITHUB_REF_NAME//\//-}"
+          tar -czf "oascpp-${safe_tag}-${{ matrix.platform }}.tar.gz" -C install .
+
+      - name: Package zip
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $safeTag = $env:GITHUB_REF_NAME -replace '/', '-'
+          Compress-Archive -Path "install/*" -DestinationPath "oascpp-$safeTag-${{ matrix.platform }}.zip"
+
+      - name: Upload package
+        uses: actions/upload-artifact@v4
+        with:
+          name: package-${{ matrix.platform }}
+          path: |
+            *.tar.gz
+            *.zip
+          if-no-files-found: error
+
+  publish:
+    name: publish-release
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download packages
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" release-assets/* --generate-notes --title "$GITHUB_REF_NAME"

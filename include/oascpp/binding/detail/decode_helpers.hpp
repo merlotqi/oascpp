@@ -64,7 +64,7 @@ struct DecodeContext {
     error.instance_path = materialize_path();
     error.message = message;
     error.expected = expected;
-    error.actual = input.valid() ? to_string(input.kind()) : std::string_view("missing");
+    error.actual = input.valid() ? to_string(input.type()) : std::string_view("missing");
     errors.add_error(std::move(error));
     return false;
   }

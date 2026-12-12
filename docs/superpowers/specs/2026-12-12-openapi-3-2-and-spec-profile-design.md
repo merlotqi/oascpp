@@ -37,7 +37,7 @@ Add **OpenAPI 3.2** (`3.2.x`) support to `oascpp` and replace scattered `SpecVer
 
 ### Out of Scope
 - OAuth 2.0 Device Flow, `oauth2MetadataUrl`, URI-based security schemes.
-- Hierarchical Tag trees (`Tag::summary`, `parent`, `kind`).
+- Hierarchical Tag trees (`Tag::summary`, `parent`, `type`).
 - Multipart / `prefixEncoding` / `itemEncoding` wire codecs.
 
 ---

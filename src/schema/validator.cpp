@@ -283,7 +283,7 @@ ErrorPath ValidationRun::make_schema_path(std::string_view pointer) {
  *     $ref replaces its siblings and returns early (`ref_siblings_apply` false);
  *  3. the type gate, which can stop the family checks immediately;
  *  4. number/string/array/object/composition, each of which no-ops when the
- *     instance kind does not match, so all four can be called unconditionally;
+ *     instance type does not match, so all four can be called unconditionally;
  *  5. unevaluated* last, since it reads the annotation log this node just built.
  */
 bool ValidationRun::check_node(const SchemaNode& node, ValueView instance, bool record_errors) {
@@ -325,20 +325,20 @@ bool ValidationRun::check_node(const SchemaNode& node, ValueView instance, bool 
 // `integer` is a subset of `number` in JSON Schema, so an integer instance
 // satisfies both bits and a `number` constraint always admits integers.
 bool ValidationRun::type_matches(std::uint8_t types, ValueView instance) const {
-  switch (instance.kind()) {
-    case ValueKind::null_value:
+  switch (instance.type()) {
+    case ValueType::null_value:
       return (types & type_bit_null) != 0;
-    case ValueKind::boolean:
+    case ValueType::boolean:
       return (types & type_bit_boolean) != 0;
-    case ValueKind::object:
+    case ValueType::object:
       return (types & type_bit_object) != 0;
-    case ValueKind::array:
+    case ValueType::array:
       return (types & type_bit_array) != 0;
-    case ValueKind::string:
+    case ValueType::string:
       return (types & type_bit_string) != 0;
-    case ValueKind::integer:
+    case ValueType::integer:
       return (types & (type_bit_integer | type_bit_number)) != 0;
-    case ValueKind::real: {
+    case ValueType::real: {
       if ((types & type_bit_number) != 0) {
         return true;
       }

@@ -83,9 +83,9 @@ class DocumentBuilder {
   ParsedDocument finish();
 
  private:
-  [[nodiscard]] NodeId push(ValueKind kind);
+  [[nodiscard]] NodeId push(ValueType type);
   void store_text(detail::Node& node, std::string_view text);
-  void validate_link(NodeId parent, NodeId child, ValueKind parent_kind) const;
+  void validate_link(NodeId parent, NodeId child, ValueType parent_type) const;
   void link(NodeId parent, NodeId child);
 
   std::vector<detail::Node> nodes_;

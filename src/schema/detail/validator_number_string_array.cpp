@@ -2,14 +2,14 @@
  * @file validator_number_string_array.cpp
  * @brief Assertions for numbers, strings and arrays.
  *
- * Each function returns true immediately when the instance kind does not match,
+ * Each function returns true immediately when the instance type does not match,
  * so check_node() calls all of them unconditionally and lets the type gate do the
  * filtering. That keeps the applicator order in one place instead of duplicating
- * a kind switch at every call site.
+ * a type switch at every call site.
  *
  * Two choices are deliberate. uniqueItems uses pairwise comparison for small
  * arrays (<= 16 items, zero heap allocations) and switches to a canonical
- * structural hash table for larger arrays, normalizing numbers so cross-kind
+ * structural hash table for larger arrays, normalizing numbers so cross-type
  * equality (1 == 1.0, -0.0 == 0) hashes identically and resolving collisions
  * via deep_equal. `format` is asserted only when the caller asks for
  * it or the resource enables the assertion vocabulary; otherwise it is an
@@ -85,17 +85,17 @@ std::uint64_t hash_value(ValueView v, std::size_t depth) noexcept {
   if (!v.valid()) {
     return 0;
   }
-  switch (v.kind()) {
-    case ValueKind::null_value:
+  switch (v.type()) {
+    case ValueType::null_value:
       return 0x9e3779b97f4a7c15ULL;
-    case ValueKind::boolean:
+    case ValueType::boolean:
       return v.as_boolean() ? 0x517cc1b727220a95ULL : 0x2545f4914f6cdd1dULL;
-    case ValueKind::integer:
-    case ValueKind::real:
+    case ValueType::integer:
+    case ValueType::real:
       return hash_number(v.as_number());
-    case ValueKind::string:
+    case ValueType::string:
       return mix64(0x4000000000000004ULL ^ static_cast<std::uint64_t>(std::hash<std::string_view>{}(v.as_string())));
-    case ValueKind::array: {
+    case ValueType::array: {
       std::uint64_t h = mix64(0x5000000000000005ULL ^ static_cast<std::uint64_t>(v.size()));
       if (depth < kMaxHashDepth) {
         const std::size_t limit = std::min(v.size(), kMaxHashedChildren);
@@ -105,7 +105,7 @@ std::uint64_t hash_value(ValueView v, std::size_t depth) noexcept {
       }
       return h;
     }
-    case ValueKind::object: {
+    case ValueType::object: {
       std::uint64_t h = mix64(0x6000000000000006ULL ^ static_cast<std::uint64_t>(v.size()));
       if (depth < kMaxHashDepth && v.size() <= kMaxHashedChildren) {
         // Commutative sum so object member order never changes the hash.

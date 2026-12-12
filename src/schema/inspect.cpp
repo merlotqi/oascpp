@@ -73,7 +73,7 @@ TypeHint union_hints(const TypeHint& a, const TypeHint& b) noexcept {
   return make_hint(static_cast<std::uint8_t>(a.possible_types | b.possible_types), false);
 }
 
-std::uint8_t kind_mask(const ValueView& value) noexcept {
+std::uint8_t type_mask(const ValueView& value) noexcept {
   if (value.is_null()) {
     return type_bit_null;
   }
@@ -148,12 +148,12 @@ class HintWalker {
       if (has_keyword(node.present, Keyword::enum_values)) {
         TypeHint branches = make_hint(0, true);
         for (std::uint32_t index = 0; index < node.enum_values.count; ++index) {
-          branches = union_hints(branches, make_hint(kind_mask(schema_.value_at(node.enum_values, index)), false));
+          branches = union_hints(branches, make_hint(type_mask(schema_.value_at(node.enum_values, index)), false));
         }
         result = intersect_hints(result, branches);
       }
       if (has_keyword(node.present, Keyword::const_value)) {
-        result = intersect_hints(result, make_hint(kind_mask(schema_.const_value(node)), false));
+        result = intersect_hints(result, make_hint(type_mask(schema_.const_value(node)), false));
       }
       // `not` is ignored: it can only narrow at runtime.
     }

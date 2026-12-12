@@ -307,7 +307,7 @@ valid instance could have.
 | `allOf` | intersect all branches |
 | `anyOf` / `oneOf` | union of branches, then intersect with the node's own `type` |
 | `if`/`then`/`else` | union of `then` and `else` (the absent branch counts as "any"), intersected with the node |
-| `enum` / `const` | mask of the literal values' kinds |
+| `enum` / `const` | mask of the literal values' types |
 | `not` | ignored (no narrowing) |
 | cycles | a revisited `SchemaId` contributes "any" (terminates) |
 
@@ -440,8 +440,8 @@ supersede this section with justification.
 | C7 | **Caller-constructible inputs:** runtime inputs (HTTP views, security evidence) use caller-constructible views (a project-provided C++17 span type plus `std::string_view`), never compiled-pool types such as `SchemaRun`. |
 | C8 | **Diagnostics partitioning:** OpenAPI/HTTP diagnostics do not embed a full `ValidationResult` per item and do not grow the core `ErrorCode` enum without a category scheme. The Phase 1 spec must define `ErrorCode` categories (ranges or a `category()` function) before adding API codes. |
 | C9 | **Ownership:** each top-level compiled artifact has an owning wrapper (as `schema::Schema` does today), e.g. `openapi::Api` holding documents, the shared `CompiledSchema` (from one `SchemaCompileSession`), and the compiled API IR. |
-| C10 | **Structural validation by dogfooding:** OpenAPI document structure is validated by compiling the official OAI-published JSON Schemas for each version with the oascpp schema engine. Semantic rules (uniqueness, path-parameter coverage, reference kinds) are implemented in code. |
-| C11 | **No speculative backends:** no AsyncAPI or other non-HTTP kind appears in enums or IR until a spec for it exists. |
+| C10 | **Structural validation by dogfooding:** OpenAPI document structure is validated by compiling the official OAI-published JSON Schemas for each version with the oascpp schema engine. Semantic rules (uniqueness, path-parameter coverage, reference types) are implemented in code. |
+| C11 | **No speculative backends:** no AsyncAPI or other non-HTTP type appears in enums or IR until a spec for it exists. |
 | C12 | **Parameter coercion** is schema-driven through `inspect.hpp` (D6). It never guesses types from string content alone. |
 | C13 | **Swagger 2.0 lowering** must define an explicit mapping for `collectionFormat` (including the unmapped `tsv`), `formData`/`type: file`, `allowEmptyValue`, and document-level `consumes`/`produces`, or carry source-specific fields in the IR. |
 | C14 | **Routing** supports partial-segment templates (`/files/{name}.{ext}`), rejects equivalent templates that differ only in variable names, defines percent-decoding order relative to matching, and honors path/operation-level `servers` overrides. |

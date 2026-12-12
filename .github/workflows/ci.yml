@@ -1,0 +1,133 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build-test:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: ubuntu-gcc
+            os: ubuntu-latest
+            cmake_args: '-DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ -DCMAKE_BUILD_TYPE=Debug'
+          - name: ubuntu-clang
+            os: ubuntu-latest
+            cmake_args: '-DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_BUILD_TYPE=Debug'
+          - name: macos-appleclang
+            os: macos-latest
+            cmake_args: '-DCMAKE_BUILD_TYPE=Debug'
+          - name: windows-msvc
+            os: windows-latest
+            cmake_args: ''
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Configure
+        run: cmake -S . -B build -DOASCPP_BUILD_TESTS=ON -DOASCPP_BUILD_EXAMPLES=ON ${{ matrix.cmake_args }}
+
+      - name: Build
+        run: cmake --build build --config Debug --parallel 4
+
+      - name: Test
+        run: ctest --test-dir build -C Debug --output-on-failure
+
+  conformance:
+    name: json-schema-conformance
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Configure
+        run: >-
+          cmake -S . -B build
+          -DCMAKE_BUILD_TYPE=Debug
+          -DOASCPP_BUILD_TESTS=ON
+          -DOASCPP_BUILD_EXAMPLES=OFF
+          -DOASCPP_BUILD_CONFORMANCE_TESTS=ON
+
+      - name: Build
+        run: cmake --build build --parallel 4
+
+      - name: Run conformance suite
+        run: ctest --test-dir build -R oascpp_conformance_tests --output-on-failure
+
+  sanitizers:
+    name: asan-ubsan
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Configure
+        run: >-
+          cmake -S . -B build
+          -DCMAKE_C_COMPILER=clang
+          -DCMAKE_CXX_COMPILER=clang++
+          -DCMAKE_BUILD_TYPE=Debug
+          -DOASCPP_BUILD_TESTS=ON
+          -DOASCPP_BUILD_EXAMPLES=OFF
+          -DOASCPP_ENABLE_SANITIZERS=ON
+
+      - name: Build
+        run: cmake --build build --parallel 4
+
+      - name: Test with sanitizers
+        run: ctest --test-dir build -R oascpp_tests --output-on-failure
+        env:
+          ASAN_OPTIONS: detect_leaks=1
+
+  benchmarks:
+    name: benchmarks-build-and-smoke-run
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Configure
+        run: >-
+          cmake -S . -B build
+          -DCMAKE_BUILD_TYPE=Release
+          -DOASCPP_BUILD_TESTS=OFF
+          -DOASCPP_BUILD_EXAMPLES=OFF
+          -DOASCPP_BUILD_BENCHMARKS=ON
+
+      - name: Build benchmarks
+        run: cmake --build build --target oascpp_benchmarks --parallel 4
+
+      - name: Smoke run benchmarks
+        run: ./build/benchmarks/oascpp_benchmarks --benchmark_min_time=0.01s
+
+  format:
+    name: json-format
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Check JSON formatting
+        run: npx --yes prettier --check "**/*.json"

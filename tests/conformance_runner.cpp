@@ -159,7 +159,7 @@ oascpp::DocumentBuilder::NodeId build_node(oascpp::DocumentBuilder& builder, con
 
 // --- case collection -------------------------------------------------------
 
-enum class SuiteKind : std::uint8_t {
+enum class SuiteType : std::uint8_t {
   required = 0,
   optional = 1,
   optional_format = 2,
@@ -169,7 +169,7 @@ struct Case {
   std::string name;
   std::string description;
   std::string file;
-  SuiteKind kind = SuiteKind::required;
+  SuiteType type = SuiteType::required;
   json schema;
   json data;
   bool valid = true;
@@ -196,7 +196,7 @@ struct Case {
   return out;
 }
 
-void load_file(const fs::path& file, SuiteKind kind, std::vector<Case>& cases) {
+void load_file(const fs::path& file, SuiteType type, std::vector<Case>& cases) {
   const json parsed = read_json(file);
   if (parsed.is_null() || !parsed.is_array()) {
     return;
@@ -216,7 +216,7 @@ void load_file(const fs::path& file, SuiteKind kind, std::vector<Case>& cases) {
       entry.description = stem + " | " + group_name + " | " + test_name;
       entry.name = sanitize(stem + "__" + group_name + "__" + test_name);
       entry.file = stem;
-      entry.kind = kind;
+      entry.type = type;
       entry.schema = group.at("schema");
       entry.data = test.at("data");
       entry.valid = test.at("valid").get<bool>();
@@ -225,7 +225,7 @@ void load_file(const fs::path& file, SuiteKind kind, std::vector<Case>& cases) {
   }
 }
 
-void load_directory(const fs::path& directory, SuiteKind kind, std::vector<Case>& cases) {
+void load_directory(const fs::path& directory, SuiteType type, std::vector<Case>& cases) {
   std::error_code error;
   if (!fs::is_directory(directory, error)) {
     return;
@@ -241,7 +241,7 @@ void load_directory(const fs::path& directory, SuiteKind kind, std::vector<Case>
   }
   std::sort(files.begin(), files.end());
   for (const fs::path& file : files) {
-    load_file(file, kind, cases);
+    load_file(file, type, cases);
   }
 }
 
@@ -249,9 +249,9 @@ void load_directory(const fs::path& directory, SuiteKind kind, std::vector<Case>
   static const std::vector<Case> cases = [] {
     std::vector<Case> collected;
     const fs::path root = fs::path(OASCPP_CONFORMANCE_SUITE_DIR) / "tests" / "draft2020-12";
-    load_directory(root, SuiteKind::required, collected);
-    load_directory(root / "optional", SuiteKind::optional, collected);
-    load_directory(root / "optional" / "format", SuiteKind::optional_format, collected);
+    load_directory(root, SuiteType::required, collected);
+    load_directory(root / "optional", SuiteType::optional, collected);
+    load_directory(root / "optional" / "format", SuiteType::optional_format, collected);
     // GoogleTest requires unique parameter names.
     for (std::size_t index = 0; index < collected.size(); ++index) {
       collected[index].name += "_" + std::to_string(index);
@@ -266,7 +266,7 @@ void load_directory(const fs::path& directory, SuiteKind kind, std::vector<Case>
 // Optional suites whose subject matter is outside this library's scope. Each
 // entry is a deliberate, documented exclusion rather than a silent failure.
 [[nodiscard]] bool skip_optional(const Case& test_case) {
-  if (test_case.kind == SuiteKind::required) {
+  if (test_case.type == SuiteType::required) {
     return false;
   }
   static const std::set<std::string> kOutOfScope = {
@@ -325,7 +325,7 @@ TEST_P(ConformanceTest, validates) {
   // The checker is always available; whether `format` asserts is decided by the
   // caller's option and by the dialect's format-assertion vocabulary.
   options.format_checker = oascpp::schema::make_default_format_checker(oascpp::schema::is_valid_std_regex);
-  if (test_case.kind == SuiteKind::optional_format) {
+  if (test_case.type == SuiteType::optional_format) {
     options.format_assertion = true;
   }
 

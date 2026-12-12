@@ -29,24 +29,24 @@ void DocumentBuilder::reserve(std::size_t node_count, std::size_t char_count) {
   chars_.reserve(char_count);
 }
 
-DocumentBuilder::NodeId DocumentBuilder::make_null() { return push(ValueKind::null_value); }
+DocumentBuilder::NodeId DocumentBuilder::make_null() { return push(ValueType::null_value); }
 
 // Booleans are stored in the same scalar word as numbers; as_boolean() reads it
 // as != 0, so a boolean node never carries a numeric payload by accident.
 DocumentBuilder::NodeId DocumentBuilder::make_boolean(bool value) {
-  const NodeId id = push(ValueKind::boolean);
+  const NodeId id = push(ValueType::boolean);
   nodes_[id].scalar = value ? 1u : 0u;
   return id;
 }
 
 DocumentBuilder::NodeId DocumentBuilder::make_integer(std::int64_t value) {
-  const NodeId id = push(ValueKind::integer);
+  const NodeId id = push(ValueType::integer);
   nodes_[id].scalar = static_cast<std::uint64_t>(value);
   return id;
 }
 
 DocumentBuilder::NodeId DocumentBuilder::make_unsigned(std::uint64_t value) {
-  const NodeId id = push(ValueKind::integer);
+  const NodeId id = push(ValueType::integer);
   // The flag distinguishes values above int64_max, which must stay exact in
   // as_unsigned; as_signed is defined as 0 for those nodes.
   nodes_[id].flags |= detail::node_flag_unsigned;
@@ -55,31 +55,31 @@ DocumentBuilder::NodeId DocumentBuilder::make_unsigned(std::uint64_t value) {
 }
 
 DocumentBuilder::NodeId DocumentBuilder::make_real(double value) {
-  const NodeId id = push(ValueKind::real);
+  const NodeId id = push(ValueType::real);
   nodes_[id].scalar = detail::encode_double(value);
   return id;
 }
 
 DocumentBuilder::NodeId DocumentBuilder::make_string(std::string_view value) {
-  const NodeId id = push(ValueKind::string);
+  const NodeId id = push(ValueType::string);
   store_text(nodes_[id], value);
   return id;
 }
 
-DocumentBuilder::NodeId DocumentBuilder::make_array() { return push(ValueKind::array); }
+DocumentBuilder::NodeId DocumentBuilder::make_array() { return push(ValueType::array); }
 
-DocumentBuilder::NodeId DocumentBuilder::make_object() { return push(ValueKind::object); }
+DocumentBuilder::NodeId DocumentBuilder::make_object() { return push(ValueType::object); }
 
 void DocumentBuilder::append(NodeId parent, NodeId child) {
   // Order of children is creation order, which is why finish() can flatten the
   // sibling list without sorting: iteration order must match the source document
   // so that error paths and annotations read naturally.
-  validate_link(parent, child, ValueKind::array);
+  validate_link(parent, child, ValueType::array);
   link(parent, child);
 }
 
 void DocumentBuilder::append_member(NodeId parent, std::string_view key, NodeId child) {
-  validate_link(parent, child, ValueKind::object);
+  validate_link(parent, child, ValueType::object);
   // The member name lives on the child node, so iteration can yield key()
   // directly without a separate entry array.
   const std::uint32_t key_off = static_cast<std::uint32_t>(chars_.size());
@@ -125,11 +125,11 @@ ParsedDocument DocumentBuilder::finish() {
   return doc;
 }
 
-DocumentBuilder::NodeId DocumentBuilder::push(ValueKind kind) {
+DocumentBuilder::NodeId DocumentBuilder::push(ValueType type) {
   assert(nodes_.size() < static_cast<std::size_t>(invalid_node));
   const NodeId id = static_cast<NodeId>(nodes_.size());
   detail::Node node;
-  node.kind = kind;
+  node.type = type;
   nodes_.push_back(node);
   first_child_.push_back(invalid_node);
   last_child_.push_back(invalid_node);
@@ -144,13 +144,13 @@ void DocumentBuilder::store_text(detail::Node& node, std::string_view text) {
   chars_.insert(chars_.end(), text.begin(), text.end());
 }
 
-void DocumentBuilder::validate_link(NodeId parent, NodeId child, ValueKind parent_kind) const {
+void DocumentBuilder::validate_link(NodeId parent, NodeId child, ValueType parent_type) const {
   // A node may be attached once. The ancestor walk also rejects cycles that
   // would otherwise make the finished tree impossible to traverse.
   if (parent >= nodes_.size() || child >= nodes_.size()) {
     throw std::out_of_range("DocumentBuilder node id is out of range");
   }
-  if (nodes_[parent].kind != parent_kind) {
+  if (nodes_[parent].type != parent_type) {
     throw std::invalid_argument("DocumentBuilder parent has the wrong container type");
   }
   if (parent == child || parent_[child] != invalid_node) {

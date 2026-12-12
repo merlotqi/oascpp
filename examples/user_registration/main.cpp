@@ -50,7 +50,7 @@ struct Address {
 };
 
 struct ContactChannel {
-  std::string kind;
+  std::string type;
   std::string value;
   bool verified = false;
 };
@@ -165,7 +165,7 @@ void print_user(const RegisteredUser& user) {
                                                      : std::string("<none>"))
             << '\n';
   for (const ContactChannel& channel : request.contact_channels) {
-    std::cout << "     channel: " << channel.kind << "=" << channel.value
+    std::cout << "     channel: " << channel.type << "=" << channel.value
               << " verified=" << (channel.verified ? "true" : "false") << '\n';
   }
   std::cout << "     notifications: digest=" << request.notifications.digest
@@ -212,7 +212,7 @@ int main(int argc, char** argv) {
               field("country", &Address::country),
               field("region", &Address::region));
   OASCPP_BIND(bindings, ContactChannel,
-              field("kind", &ContactChannel::kind),
+              field("kind", &ContactChannel::type),
               field("value", &ContactChannel::value),
               field("verified", &ContactChannel::verified));
   OASCPP_BIND(bindings, NotificationPreferences,

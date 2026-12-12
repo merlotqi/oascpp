@@ -14,7 +14,7 @@ namespace {
 
 using oascpp::DocumentBuilder;
 using oascpp::ParsedDocument;
-using oascpp::ValueKind;
+using oascpp::ValueType;
 using oascpp::ValueView;
 
 // Children of "tags" are created between the root members on purpose: child
@@ -57,7 +57,7 @@ TEST(Oascpp, value_root_exposes_the_first_node) {
 
   EXPECT_TRUE(root.valid());
   EXPECT_TRUE(root.is_object());
-  EXPECT_TRUE(root.kind() == ValueKind::object);
+  EXPECT_TRUE(root.type() == ValueType::object);
   EXPECT_EQ(root.size(), std::size_t{6});
   EXPECT_TRUE(!root.empty());
   EXPECT_EQ(document.node_count(), std::size_t{9});
@@ -114,7 +114,7 @@ TEST(Oascpp, value_invalid_views_are_safe) {
   const ValueView missing;
 
   EXPECT_TRUE(!missing.valid());
-  EXPECT_TRUE(missing.kind() == ValueKind::null_value);
+  EXPECT_TRUE(missing.type() == ValueType::null_value);
   EXPECT_EQ(missing.size(), std::size_t{0});
   EXPECT_EQ(missing.as_string(), std::string_view());
   EXPECT_TRUE(!missing.find("x").valid());

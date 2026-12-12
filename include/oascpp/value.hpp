@@ -20,7 +20,7 @@
 
 namespace oascpp {
 
-enum class ValueKind : std::uint8_t {
+enum class ValueType : std::uint8_t {
   null_value = 0,
   boolean = 1,
   integer = 2,
@@ -30,21 +30,21 @@ enum class ValueKind : std::uint8_t {
   object = 6,
 };
 
-[[nodiscard]] constexpr std::string_view to_string(ValueKind kind) noexcept {
-  switch (kind) {
-    case ValueKind::null_value:
+[[nodiscard]] constexpr std::string_view to_string(ValueType type) noexcept {
+  switch (type) {
+    case ValueType::null_value:
       return "null";
-    case ValueKind::boolean:
+    case ValueType::boolean:
       return "boolean";
-    case ValueKind::integer:
+    case ValueType::integer:
       return "integer";
-    case ValueKind::real:
+    case ValueType::real:
       return "real";
-    case ValueKind::string:
+    case ValueType::string:
       return "string";
-    case ValueKind::array:
+    case ValueType::array:
       return "array";
-    case ValueKind::object:
+    case ValueType::object:
       return "object";
   }
   return "unknown";
@@ -83,7 +83,7 @@ enum NodeFlags : std::uint8_t {
 
 // Flat arena node. Reachable from adapters, but not part of the stable API.
 struct Node {
-  ValueKind kind = ValueKind::null_value;
+  ValueType type = ValueType::null_value;
   std::uint8_t flags = node_flag_none;
   std::uint32_t key_off = 0;
   std::uint32_t key_len = 0;
@@ -145,20 +145,20 @@ class ValueView {
   /** @brief Arena index, stable for the document lifetime and usable as a memoisation key. */
   [[nodiscard]] std::uint32_t index() const noexcept { return index_; }
 
-  [[nodiscard]] ValueKind kind() const noexcept { return valid() ? node().kind : ValueKind::null_value; }
+  [[nodiscard]] ValueType type() const noexcept { return valid() ? node().type : ValueType::null_value; }
 
-  [[nodiscard]] bool is_null() const noexcept { return kind() == ValueKind::null_value; }
-  [[nodiscard]] bool is_boolean() const noexcept { return kind() == ValueKind::boolean; }
-  [[nodiscard]] bool is_integer() const noexcept { return kind() == ValueKind::integer; }
-  [[nodiscard]] bool is_real() const noexcept { return kind() == ValueKind::real; }
-  [[nodiscard]] bool is_number() const noexcept { return kind() == ValueKind::integer || kind() == ValueKind::real; }
-  [[nodiscard]] bool is_string() const noexcept { return kind() == ValueKind::string; }
-  [[nodiscard]] bool is_array() const noexcept { return kind() == ValueKind::array; }
-  [[nodiscard]] bool is_object() const noexcept { return kind() == ValueKind::object; }
-  [[nodiscard]] bool is_container() const noexcept { return kind() == ValueKind::array || kind() == ValueKind::object; }
+  [[nodiscard]] bool is_null() const noexcept { return type() == ValueType::null_value; }
+  [[nodiscard]] bool is_boolean() const noexcept { return type() == ValueType::boolean; }
+  [[nodiscard]] bool is_integer() const noexcept { return type() == ValueType::integer; }
+  [[nodiscard]] bool is_real() const noexcept { return type() == ValueType::real; }
+  [[nodiscard]] bool is_number() const noexcept { return type() == ValueType::integer || type() == ValueType::real; }
+  [[nodiscard]] bool is_string() const noexcept { return type() == ValueType::string; }
+  [[nodiscard]] bool is_array() const noexcept { return type() == ValueType::array; }
+  [[nodiscard]] bool is_object() const noexcept { return type() == ValueType::object; }
+  [[nodiscard]] bool is_container() const noexcept { return type() == ValueType::array || type() == ValueType::object; }
 
-  // Preconditions are documented rather than enforced: callers check kind()
-  // first. Accessors on a mismatched kind return a zero value.
+  // Preconditions are documented rather than enforced: callers check type()
+  // first. Accessors on a mismatched type return a zero value.
   [[nodiscard]] bool as_boolean() const noexcept;
   [[nodiscard]] std::int64_t as_integer() const noexcept;
   [[nodiscard]] double as_double() const noexcept;

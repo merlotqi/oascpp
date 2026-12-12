@@ -1,0 +1,182 @@
+# Building oascpp
+
+`oascpp` is a static C++17 library. CMake 3.16 or newer configures all build
+targets; tests, examples, conformance checks, and benchmarks are optional.
+
+## Prerequisites
+
+- A C++17 compiler.
+- CMake 3.16 or newer.
+- Git and network access on the first configure when FetchContent is needed:
+  - tests fetch GoogleTest 1.16.0;
+  - examples fetch nlohmann/json v3.11.3 if no installed package is found;
+  - conformance tests fetch nlohmann/json and the pinned JSON Schema Test Suite;
+  - benchmarks fetch Google Benchmark v1.9.1 if no installed package is found.
+- Optional installed packages used by adapter tests:
+  - `nlohmann_json`;
+  - `yaml-cpp`.
+
+An installed package or a local checkout can satisfy these dependencies, so
+network access is not mandatory after the dependencies are available.
+
+## Standard development build
+
+From the repository root:
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug \
+  -DOASCPP_BUILD_TESTS=ON -DOASCPP_BUILD_EXAMPLES=ON
+cmake --build build -j4
+ctest --test-dir build --output-on-failure
+```
+
+The library itself has no third-party dependency and can be built alone:
+
+```sh
+cmake -S . -B build-lib \
+  -DOASCPP_BUILD_TESTS=OFF -DOASCPP_BUILD_EXAMPLES=OFF
+cmake --build build-lib -j4
+```
+
+## CMake options
+
+| Option | Default | Purpose |
+| --- | --- | --- |
+| `OASCPP_ENABLE_WARNINGS` | `ON` | Enable strict compiler warnings |
+| `OASCPP_ENABLE_SANITIZERS` | `OFF` | Add ASan/UBSan flags to `oascpp` and its consumers |
+| `OASCPP_BUILD_TESTS` | `ON` | Build `oascpp_tests` and register CTest targets |
+| `OASCPP_BUILD_CONFORMANCE_TESTS` | `OFF` | Build the official JSON Schema conformance runner |
+| `OASCPP_CONFORMANCE_SUITE_DIR` | empty | Use an existing JSON Schema Test Suite checkout |
+| `OASCPP_BUILD_EXAMPLES` | `ON` | Build the example runners |
+| `OASCPP_BUILD_BENCHMARKS` | `OFF` | Build the Google Benchmark micro-benchmark suite |
+
+Options are read at configure time. Use separate build directories when you need
+different option sets.
+
+## Targets
+
+| Target | Description |
+| --- | --- |
+| `oascpp` | Static library; alias `oascpp::oascpp` |
+| `oascpp_tests` | Unit tests; registered when `OASCPP_BUILD_TESTS=ON` |
+| `oascpp_example_petstore` | Petstore example runner |
+| `oascpp_example_user_registration` | Validate-and-decode example runner |
+| `oascpp_conformance_tests` | Optional official `draft2020-12` runner |
+| `oascpp_benchmarks` | Optional micro-benchmark executable |
+
+Example tests are registered only when both `OASCPP_BUILD_EXAMPLES=ON` and
+`OASCPP_BUILD_TESTS=ON`.
+
+## Running the examples
+
+After a standard build:
+
+```sh
+ctest --test-dir build -R oascpp_example --output-on-failure
+```
+
+Or run one example directly from the repository root:
+
+```sh
+./build/examples/oascpp_example_user_registration \
+  examples/user_registration/openapi.json \
+  examples/user_registration/data
+```
+
+Each example directory contains an `openapi.json`, a `data/` directory, and a
+`main.cpp` runner.
+
+## Conformance tests
+
+The official [JSON Schema Test Suite](https://github.com/json-schema-org/JSON-Schema-Test-Suite)
+runner is off by default because it adds FetchContent downloads.
+
+```sh
+cmake -S . -B build-conformance \
+  -DOASCPP_BUILD_TESTS=ON \
+  -DOASCPP_BUILD_CONFORMANCE_TESTS=ON
+cmake --build build-conformance -j4
+ctest --test-dir build-conformance --output-on-failure
+```
+
+To use an existing checkout and skip the suite download:
+
+```sh
+cmake -S . -B build-conformance \
+  -DOASCPP_BUILD_TESTS=ON \
+  -DOASCPP_BUILD_CONFORMANCE_TESTS=ON \
+  -DOASCPP_CONFORMANCE_SUITE_DIR=/path/to/JSON-Schema-Test-Suite
+```
+
+The runner pins the last upstream revision that still ships the classic
+`tests/draft2020-12/` layout. Every required file must pass with no skips.
+Optional suites also run; out-of-scope cases are listed as explicit, documented
+`GTEST_SKIP` entries. Individual cases can be isolated with GoogleTest filters:
+
+```sh
+./build-conformance/tests/oascpp_conformance_tests \
+  --gtest_filter='Draft202012/ConformanceTest.validates/unevaluatedProperties_*'
+```
+
+## Benchmarks
+
+The optional Google Benchmark suite measures validation and decode hot paths,
+including flag-mode validation, large-object property lookup, runtime
+`Bindings` vs. compile-time `oascpp::decode<T>`, and OpenAPI validate-and-decode.
+
+```sh
+cmake -S . -B build-release \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DOASCPP_BUILD_TESTS=OFF \
+  -DOASCPP_BUILD_EXAMPLES=OFF \
+  -DOASCPP_BUILD_BENCHMARKS=ON
+cmake --build build-release --target oascpp_benchmarks -j4
+./build-release/benchmarks/oascpp_benchmarks
+```
+
+CMake uses an installed `benchmark` package when available; otherwise it fetches
+Google Benchmark v1.9.1. Standard Google Benchmark flags are supported, for
+example:
+
+```sh
+./build-release/benchmarks/oascpp_benchmarks --benchmark_filter=BM_Decode
+./build-release/benchmarks/oascpp_benchmarks --benchmark_format=json
+```
+
+## Sanitizers
+
+Configure a separate tree with ASan and UBSan enabled:
+
+```sh
+cmake -S . -B build-sanitized \
+  -DOASCPP_ENABLE_SANITIZERS=ON \
+  -DOASCPP_BUILD_TESTS=ON
+cmake --build build-sanitized -j4
+ctest --test-dir build-sanitized --output-on-failure
+```
+
+On non-MSVC compilers this adds `-fsanitize=address,undefined` and
+`-fno-omit-frame-pointer` to the library target and propagates them to consumers.
+
+MSVC implements only AddressSanitizer. Every static library linked into the
+tests, including GoogleTest, must be built with the same flag, so that tree also
+needs:
+
+```sh
+cmake -S . -B build-sanitized-msvc \
+  -DOASCPP_ENABLE_SANITIZERS=ON \
+  -DOASCPP_BUILD_TESTS=ON \
+  -DCMAKE_CXX_FLAGS=/fsanitize=address
+```
+
+## Formatting
+
+JSON fixtures follow [`.prettierrc.json`](.prettierrc.json). Check them with:
+
+```sh
+npx prettier --check "**/*.json"
+```
+
+## Installing
+
+To install the library and CMake package files, see [INSTALL.md](INSTALL.md).

@@ -270,7 +270,7 @@ TEST(Oascpp202012, unique_items_scales_linearly_and_preserves_json_equality) {
     EXPECT_TRUE(schema.value().validate(doc.root()).ok());
   }
 
-  // Cross-kind numeric equality (1 == 1.0) in a large array must be caught.
+  // Cross-type numeric equality (1 == 1.0) in a large array must be caught.
   {
     oascpp::DocumentBuilder builder;
     const auto arr = builder.make_array();

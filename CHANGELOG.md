@@ -3,6 +3,18 @@
 All notable changes to `oascpp` are documented here. The project is pre-alpha, so
 version headings mark development milestones rather than tagged releases.
 
+## [Unreleased]
+
+### Changed
+
+- **Renamed `Kind`-named identifiers to `Type`** — `ValueKind` is now
+  `ValueType`, `ValueView::kind()` is now `type()`, and the internal arena node
+  field `kind` is now `type`. Test helpers and design-doc identifiers follow the
+  same convention (`SuiteKind` → `SuiteType`, `Json::Kind` → `Json::Type`,
+  `ReferenceKind` → `ReferenceType`, `ApiSpecKind` → `ApiSpecType`). This is a
+  source-breaking rename for callers of the public API; JSON property names such
+  as `"kind"` in example documents are unchanged.
+
 ## [0.9.0] - 2026-12-12
 
 Validation and decoding hot-path zero-allocation optimizations, compile-time

@@ -200,7 +200,7 @@ Reference targets are interpreted according to their source context:
 - A Swagger reusable-object reference expects a Swagger-specific object.
 
 The generic resolver records the URI and target location. The calling compiler
-validates the expected object kind.
+validates the expected object type.
 
 ### 3.5 Compile once, validate many times
 
@@ -242,7 +242,7 @@ Source provenance is required for diagnostics, extension handling, and tooling.
                          v
           +-----------------------------+
           | ResourceResolver            |
-          | URI + pointer + expected kind
+          | URI + pointer + expected type
           +------+---------------+------+
                  |               |
        +---------v----+   +------v----------------+
@@ -325,7 +325,7 @@ The resolver combines:
 Illustrative target:
 
 ~~~cpp
-enum class ReferenceKind : std::uint8_t {
+enum class ReferenceType : std::uint8_t {
   any,
   schema,
   path_item,
@@ -341,7 +341,7 @@ enum class ReferenceKind : std::uint8_t {
 struct ResolvedReference {
   std::string canonical_uri;
   DocumentRef target;
-  ReferenceKind expected_kind = ReferenceKind::any;
+  ReferenceType expected_type = ReferenceType::any;
 };
 
 class ResourceResolver {
@@ -349,11 +349,11 @@ class ResourceResolver {
   Result<ResolvedReference> resolve(
       std::string_view reference,
       std::string_view base_uri,
-      ReferenceKind expected_kind);
+      ReferenceType expected_type);
 };
 ~~~
 
-The exact C++ shape may change. Reference location and object-kind validation
+The exact C++ shape may change. Reference location and object-type validation
 must remain separate steps.
 
 Each compiler remains responsible for:
@@ -386,14 +386,14 @@ schema::DialectProfile is appropriate for schema dialects. The wider API
 compiler needs a separate profile.
 
 ~~~cpp
-enum class ApiSpecKind : std::uint8_t {
+enum class ApiSpecType : std::uint8_t {
   openapi,
   swagger,
   asyncapi,
 };
 
 struct ApiSpecProfile {
-  ApiSpecKind kind;
+  ApiSpecType type;
   std::uint16_t major;
   std::uint16_t minor;
   std::uint16_t patch;
@@ -770,7 +770,7 @@ on validation hot paths.
 
 - Add DocumentStore.
 - Add a generic resolver seam using the existing RFC 3986 utilities.
-- Add expected reference-kind metadata.
+- Add expected reference-type metadata.
 - Keep SchemaRegistry as a compatibility wrapper.
 - Prove current schema behavior is unchanged.
 
@@ -842,7 +842,7 @@ Each schema dialect requires an official conformance runner.
 - Compile representative valid OpenAPI and Swagger documents.
 - Test every version-specific behavior separately.
 - Include invalid fixtures for shape, uniqueness, required relationships,
-  reference kind, path parameter coverage, and security requirements.
+  reference type, path parameter coverage, and security requirements.
 - Verify source locations in representative diagnostics.
 
 ### 8.3 Route and parameter tests
@@ -946,7 +946,7 @@ Do not begin by adding OpenAPI fields to SchemaNode.
 The first implementation change should be the generic resource foundation:
 
 1. Extract URI and JSON Pointer resolution from schema-only ownership.
-2. Introduce expected reference kinds.
+2. Introduce expected reference types.
 3. Implement SchemaRegistry on top of the generic store.
 4. Refactor the schema compiler to use the resolver while preserving behavior.
 5. Add regression and concurrency tests.

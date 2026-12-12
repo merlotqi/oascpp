@@ -91,7 +91,7 @@ bool ValidationRun::check_composition(const SchemaNode& node, ValueView instance
 }
 
 // enum/const use deep_equal, not pointer or string equality: JSON equality is
-// structural, and numeric cross-kind equality means 1 matches 1.0.
+// structural, and numeric cross-type equality means 1 matches 1.0.
 bool ValidationRun::check_values(const SchemaNode& node, ValueView instance, bool record_errors) {
   bool ok = true;
   if (has_keyword(node.present, Keyword::enum_values)) {
