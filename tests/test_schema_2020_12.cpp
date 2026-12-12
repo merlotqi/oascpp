@@ -313,4 +313,50 @@ TEST(Oascpp202012, unique_items_scales_linearly_and_preserves_json_equality) {
   }
 }
 
+TEST(Oascpp202012, rejects_invalid_id_fragment_and_anchor_syntax) {
+  // 2020-12 §8.2.1: $id must not contain a non-empty fragment.
+  {
+    const auto compiled =
+        js::Schema::compile(make_document(Json::object({{"$id", "https://example.com/root#frag"}, {"type", "string"}})));
+    EXPECT_FALSE(compiled.has_value());
+    EXPECT_EQ(compiled.error().code, oascpp::ErrorCode::schema_invalid);
+  }
+  {
+    const auto compiled = js::Schema::compile(make_document(Json::object({{"$id", "#frag"}, {"type", "string"}})));
+    EXPECT_FALSE(compiled.has_value());
+    EXPECT_EQ(compiled.error().code, oascpp::ErrorCode::schema_invalid);
+  }
+  // Empty trailing '#' is permitted by §8.2.1.
+  {
+    const auto compiled =
+        js::Schema::compile(make_document(Json::object({{"$id", "https://example.com/root#"}, {"type", "string"}})));
+    EXPECT_TRUE(compiled.has_value());
+  }
+
+  // 2020-12 §8.2.2: $anchor and $dynamicAnchor must match ^[A-Za-z_][A-Za-z0-9._-]*$.
+  {
+    const auto compiled =
+        js::Schema::compile(make_document(Json::object({{"$anchor", "bad anchor!"}, {"type", "string"}})));
+    EXPECT_FALSE(compiled.has_value());
+    EXPECT_EQ(compiled.error().code, oascpp::ErrorCode::schema_invalid);
+  }
+  {
+    const auto compiled =
+        js::Schema::compile(make_document(Json::object({{"$anchor", "1bad"}, {"type", "string"}})));
+    EXPECT_FALSE(compiled.has_value());
+    EXPECT_EQ(compiled.error().code, oascpp::ErrorCode::schema_invalid);
+  }
+  {
+    const auto compiled =
+        js::Schema::compile(make_document(Json::object({{"$dynamicAnchor", "1bad"}, {"type", "string"}})));
+    EXPECT_FALSE(compiled.has_value());
+    EXPECT_EQ(compiled.error().code, oascpp::ErrorCode::schema_invalid);
+  }
+  {
+    const auto compiled = js::Schema::compile(
+        make_document(Json::object({{"$anchor", "_valid.anchor-1"}, {"$dynamicAnchor", "Valid_2"}, {"type", "string"}})));
+    EXPECT_TRUE(compiled.has_value());
+  }
+}
+
 }  // namespace

@@ -37,6 +37,60 @@ constexpr const char* kSchemaMapKeywords[] = {
     "$defs", "definitions", "properties", "patternProperties", "dependentSchemas",
 };
 
+constexpr bool is_ascii_alpha(char ch) noexcept {
+  return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z');
+}
+
+constexpr bool is_ascii_digit(char ch) noexcept { return ch >= '0' && ch <= '9'; }
+
+bool has_non_empty_fragment(std::string_view uri) noexcept {
+  const std::size_t hash = uri.find('#');
+  return hash != std::string_view::npos && hash + 1 < uri.size();
+}
+
+// JSON Schema 2020-12 §8.2.2: ^[A-Za-z_][A-Za-z0-9._-]*$
+bool is_valid_anchor_2020_12(std::string_view name) noexcept {
+  if (name.empty()) {
+    return false;
+  }
+  const char first = name[0];
+  if (!is_ascii_alpha(first) && first != '_') {
+    return false;
+  }
+  for (std::size_t i = 1; i < name.size(); ++i) {
+    const char ch = name[i];
+    if (!is_ascii_alpha(ch) && !is_ascii_digit(ch) && ch != '.' && ch != '_' && ch != '-') {
+      return false;
+    }
+  }
+  return true;
+}
+
+// JSON Schema 2019-09 §8.2.3: ^[A-Za-z][A-Za-z0-9._:-]*$
+bool is_valid_anchor_2019_09(std::string_view name) noexcept {
+  if (name.empty() || !is_ascii_alpha(name[0])) {
+    return false;
+  }
+  for (std::size_t i = 1; i < name.size(); ++i) {
+    const char ch = name[i];
+    if (!is_ascii_alpha(ch) && !is_ascii_digit(ch) && ch != '.' && ch != '_' && ch != ':' && ch != '-') {
+      return false;
+    }
+  }
+  return true;
+}
+
+bool is_valid_anchor(Dialect dialect, std::string_view name) noexcept {
+  if (dialect == Dialect::draft2019_09) {
+    return is_valid_anchor_2019_09(name);
+  }
+  return is_valid_anchor_2020_12(name);
+}
+
+bool forbids_id_fragment(Dialect dialect) noexcept {
+  return dialect == Dialect::draft2020_12 || dialect == Dialect::openapi31 || dialect == Dialect::draft2019_09;
+}
+
 }  // namespace
 
 // resources_ and resource_uris_ are parallel arrays: the URI is kept outside the
@@ -131,13 +185,19 @@ void SchemaCompiler::discover_resources(std::uint32_t doc_index, ValueView subtr
   ResourceId root_resource = enclosing_resource;
   if (subtree_root.is_object()) {
     const ValueView id = subtree_root.find("$id");
-    if (id.valid() && id.is_string() && !id.as_string().empty()) {
-      const std::string uri = oascpp::detail::canonical_uri(oascpp::detail::resolve_uri(base_uri, id.as_string()));
-      if (!uri.empty() && uri != base_uri) {
-        root_resource = add_resource(doc_index, subtree_root.index(), uri);
-        resolve_resource_dialect(root_resource, subtree_root, enclosing_resource, uri);
-        if (failed_) {
-          return;
+    if (id.valid()) {
+      if (!id.is_string()) {
+        fail(ErrorCode::schema_invalid, "$id must be a string");
+        return;
+      }
+      if (!id.as_string().empty()) {
+        const std::string uri = oascpp::detail::canonical_uri(oascpp::detail::resolve_uri(base_uri, id.as_string()));
+        if (!uri.empty() && uri != base_uri) {
+          root_resource = add_resource(doc_index, subtree_root.index(), uri);
+          resolve_resource_dialect(root_resource, subtree_root, enclosing_resource, uri);
+          if (failed_) {
+            return;
+          }
         }
       }
     }
@@ -149,6 +209,14 @@ void SchemaCompiler::discover_resources(std::uint32_t doc_index, ValueView subtr
     root_resource = add_resource(doc_index, subtree_root.index(), uri);
     resolve_resource_dialect(root_resource, subtree_root, enclosing_resource, uri);
     if (failed_) {
+      return;
+    }
+  }
+  if (subtree_root.is_object()) {
+    const ValueView id = subtree_root.find("$id");
+    if (id.valid() && id.is_string() && forbids_id_fragment(schema_.resources_[root_resource].dialect) &&
+        has_non_empty_fragment(id.as_string())) {
+      fail(ErrorCode::schema_invalid, "$id must not contain a non-empty fragment");
       return;
     }
   }
@@ -180,26 +248,53 @@ void SchemaCompiler::discover_resources(std::uint32_t doc_index, ValueView subtr
       // The subtree root's $id was already folded into root_resource above.
       if (!(view == subtree_root)) {
         const ValueView id = view.find("$id");
-        if (id.valid() && id.is_string() && !id.as_string().empty()) {
-          std::string uri =
-              oascpp::detail::canonical_uri(oascpp::detail::resolve_uri(resource_base(resource), id.as_string()));
-          if (!uri.empty() && uri != resource_base(resource)) {
-            const ResourceId enclosing = resource;
-            resource = add_resource(doc_index, view.index(), uri);
-            resolve_resource_dialect(resource, view, enclosing, uri);
-            if (failed_) {
-              return;
+        if (id.valid()) {
+          if (!id.is_string()) {
+            fail(ErrorCode::schema_invalid, "$id must be a string");
+            return;
+          }
+          if (!id.as_string().empty()) {
+            std::string uri =
+                oascpp::detail::canonical_uri(oascpp::detail::resolve_uri(resource_base(resource), id.as_string()));
+            if (!uri.empty() && uri != resource_base(resource)) {
+              const ResourceId enclosing = resource;
+              resource = add_resource(doc_index, view.index(), uri);
+              resolve_resource_dialect(resource, view, enclosing, uri);
+              if (failed_) {
+                return;
+              }
             }
+          }
+          if (forbids_id_fragment(schema_.resources_[resource].dialect) && has_non_empty_fragment(id.as_string())) {
+            fail(ErrorCode::schema_invalid, "$id must not contain a non-empty fragment");
+            return;
           }
         }
       }
 
+      const Dialect resource_dialect = schema_.resources_[resource].dialect;
       const ValueView anchor = view.find("$anchor");
-      if (anchor.valid() && anchor.is_string()) {
+      if (anchor.valid()) {
+        if (!anchor.is_string()) {
+          fail(ErrorCode::schema_invalid, "$anchor must be a string");
+          return;
+        }
+        if (!is_valid_anchor(resource_dialect, anchor.as_string())) {
+          fail(ErrorCode::schema_invalid, "$anchor has invalid syntax");
+          return;
+        }
         pending_anchors_.push_back({resource, std::string(anchor.as_string()), DocumentRef{doc_index, view.index()}});
       }
       const ValueView dynamic_anchor = view.find("$dynamicAnchor");
-      if (dynamic_anchor.valid() && dynamic_anchor.is_string()) {
+      if (dynamic_anchor.valid()) {
+        if (!dynamic_anchor.is_string()) {
+          fail(ErrorCode::schema_invalid, "$dynamicAnchor must be a string");
+          return;
+        }
+        if (!is_valid_anchor_2020_12(dynamic_anchor.as_string())) {
+          fail(ErrorCode::schema_invalid, "$dynamicAnchor has invalid syntax");
+          return;
+        }
         pending_dynamic_anchors_.push_back(
             {resource, std::string(dynamic_anchor.as_string()), DocumentRef{doc_index, view.index()}});
       }
