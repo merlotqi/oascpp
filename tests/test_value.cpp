@@ -222,3 +222,25 @@ TEST(Oascpp, document_builder_rejects_reused_nodes_and_cycles) {
   }
   EXPECT_TRUE(cycle_rejected);
 }
+
+TEST(Oascpp, deep_equal_handles_very_deep_nesting_without_stack_overflow) {
+  auto make_deep_array = [](std::size_t depth, std::int64_t leaf_value) {
+    DocumentBuilder builder;
+    auto current = builder.make_array();
+    for (std::size_t i = 0; i < depth; ++i) {
+      const auto next = builder.make_array();
+      builder.append(current, next);
+      current = next;
+    }
+    builder.append(current, builder.make_integer(leaf_value));
+    return builder.finish();
+  };
+
+  constexpr std::size_t kDepth = 20000;
+  const ParsedDocument a = make_deep_array(kDepth, 42);
+  const ParsedDocument b = make_deep_array(kDepth, 42);
+  const ParsedDocument c = make_deep_array(kDepth, 99);
+
+  EXPECT_TRUE(oascpp::deep_equal(a.root(), b.root()));
+  EXPECT_FALSE(oascpp::deep_equal(a.root(), c.root()));
+}

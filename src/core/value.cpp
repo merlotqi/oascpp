@@ -14,7 +14,9 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <oascpp/detail/small_vector.hpp>
 #include <oascpp/value.hpp>
+#include <utility>
 
 namespace oascpp {
 namespace detail {
@@ -331,63 +333,85 @@ ValueView ParsedDocument::root() const noexcept {
 }
 
 bool deep_equal(const ValueView& lhs, const ValueView& rhs) noexcept {
-  const bool lhs_valid = lhs.valid();
-  const bool rhs_valid = rhs.valid();
-  if (!lhs_valid || !rhs_valid) {
-    return lhs_valid == rhs_valid;
-  }
+  // Explicit stack avoids call-stack overflow on deeply nested JSON values
+  // (e.g., 20,000+ levels in const/enum/uniqueItems) while staying
+  // allocation-free for typical nesting depths <= 64.
+  detail::SmallVector<std::pair<ValueView, ValueView>, 64> stack;
+  stack.push_back(std::make_pair(lhs, rhs));
+  while (!stack.empty()) {
+    const std::pair<ValueView, ValueView> pair = stack.back();
+    stack.pop_back();
+    const ValueView& a = pair.first;
+    const ValueView& b = pair.second;
 
-  const ValueKind lhs_kind = lhs.kind();
-  const ValueKind rhs_kind = rhs.kind();
-  const bool lhs_number = lhs_kind == ValueKind::integer || lhs_kind == ValueKind::real;
-  const bool rhs_number = rhs_kind == ValueKind::integer || rhs_kind == ValueKind::real;
+    const bool a_valid = a.valid();
+    const bool b_valid = b.valid();
+    if (!a_valid || !b_valid) {
+      if (a_valid != b_valid) {
+        return false;
+      }
+      continue;
+    }
 
-  // JSON numbers compare by value across kinds, so 1 and 1.0 are equal.
-  // compare_numbers keeps integer-integer comparisons exact.
-  if (lhs_number || rhs_number) {
-    if (!(lhs_number && rhs_number)) {
+    const ValueKind a_kind = a.kind();
+    const ValueKind b_kind = b.kind();
+    const bool a_number = a_kind == ValueKind::integer || a_kind == ValueKind::real;
+    const bool b_number = b_kind == ValueKind::integer || b_kind == ValueKind::real;
+
+    // JSON numbers compare by value across kinds, so 1 and 1.0 are equal.
+    // compare_numbers keeps integer-integer comparisons exact.
+    if (a_number || b_number) {
+      if (!(a_number && b_number)) {
+        return false;
+      }
+      if (detail::compare_numbers(a.as_number(), b.as_number()) != detail::NumberOrder::equal) {
+        return false;
+      }
+      continue;
+    }
+
+    if (a_kind != b_kind) {
       return false;
     }
-    const NumberView a = lhs.as_number();
-    const NumberView b = rhs.as_number();
-    return detail::compare_numbers(a, b) == detail::NumberOrder::equal;
-  }
-
-  if (lhs_kind != rhs_kind) {
-    return false;
-  }
-  switch (lhs_kind) {
-    case ValueKind::null_value:
-      return true;
-    case ValueKind::boolean:
-      return lhs.as_boolean() == rhs.as_boolean();
-    case ValueKind::string:
-      return lhs.as_string() == rhs.as_string();
-    case ValueKind::array:
-      if (lhs.size() != rhs.size()) {
-        return false;
-      }
-      for (std::size_t index = 0; index < lhs.size(); ++index) {
-        if (!deep_equal(lhs.at(index), rhs.at(index))) {
+    switch (a_kind) {
+      case ValueKind::null_value:
+        break;
+      case ValueKind::boolean:
+        if (a.as_boolean() != b.as_boolean()) {
           return false;
         }
-      }
-      return true;
-    case ValueKind::object:
-      if (lhs.size() != rhs.size()) {
-        return false;
-      }
-      // Match by name, not position: member order is not significant in JSON.
-      for (const ValueView member : lhs) {
-        const ValueView other = rhs.find(member.key());
-        if (!other.valid() || !deep_equal(member, other)) {
+        break;
+      case ValueKind::string:
+        if (a.as_string() != b.as_string()) {
           return false;
         }
-      }
-      return true;
-    default:
-      return false;
+        break;
+      case ValueKind::array:
+        if (a.size() != b.size()) {
+          return false;
+        }
+        for (std::size_t index = 0; index < a.size(); ++index) {
+          stack.push_back(std::make_pair(a.at(index), b.at(index)));
+        }
+        break;
+      case ValueKind::object:
+        if (a.size() != b.size()) {
+          return false;
+        }
+        // Match by name, not position: member order is not significant in JSON.
+        for (const ValueView member : a) {
+          const ValueView other = b.find(member.key());
+          if (!other.valid()) {
+            return false;
+          }
+          stack.push_back(std::make_pair(member, other));
+        }
+        break;
+      default:
+        return false;
+    }
   }
+  return true;
 }
 
 }  // namespace oascpp
