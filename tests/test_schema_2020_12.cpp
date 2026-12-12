@@ -255,4 +255,62 @@ TEST(Oascpp202012, multiple_of_handles_small_decimals_and_large_doubles) {
   EXPECT_TRUE(seven_schema.value().validate(make_document(Json(7e15)).root()).ok());
 }
 
+TEST(Oascpp202012, unique_items_scales_linearly_and_preserves_json_equality) {
+  const auto schema = js::Schema::compile(make_document(Json::object({{"type", "array"}, {"uniqueItems", true}})));
+  ASSERT_TRUE(schema.has_value());
+
+  // 20,000 distinct items must validate quickly (O(n), not O(n^2)).
+  {
+    oascpp::DocumentBuilder builder;
+    const auto arr = builder.make_array();
+    for (std::int64_t i = 0; i < 20000; ++i) {
+      builder.append(arr, builder.make_integer(i));
+    }
+    const oascpp::ParsedDocument doc = builder.finish();
+    EXPECT_TRUE(schema.value().validate(doc.root()).ok());
+  }
+
+  // Cross-kind numeric equality (1 == 1.0) in a large array must be caught.
+  {
+    oascpp::DocumentBuilder builder;
+    const auto arr = builder.make_array();
+    for (std::int64_t i = 0; i < 20000; ++i) {
+      builder.append(arr, builder.make_integer(i));
+    }
+    builder.append(arr, builder.make_real(1.0));
+    const oascpp::ParsedDocument doc = builder.finish();
+    EXPECT_FALSE(schema.value().validate(doc.root()).ok());
+  }
+
+  // Member-order-independent object equality + numeric equivalence in a large array.
+  {
+    oascpp::DocumentBuilder builder;
+    const auto arr = builder.make_array();
+    for (std::int64_t i = 0; i < 100; ++i) {
+      const auto obj = builder.make_object();
+      builder.append_member(obj, "a", builder.make_integer(i));
+      builder.append_member(obj, "b", builder.make_integer(i * 2));
+      builder.append(arr, obj);
+    }
+    const oascpp::ParsedDocument unique_doc = builder.finish();
+    EXPECT_TRUE(schema.value().validate(unique_doc.root()).ok());
+  }
+  {
+    oascpp::DocumentBuilder builder;
+    const auto arr = builder.make_array();
+    for (std::int64_t i = 0; i < 100; ++i) {
+      const auto obj = builder.make_object();
+      builder.append_member(obj, "a", builder.make_integer(i));
+      builder.append_member(obj, "b", builder.make_integer(i * 2));
+      builder.append(arr, obj);
+    }
+    const auto dup = builder.make_object();
+    builder.append_member(dup, "b", builder.make_real(10.0));
+    builder.append_member(dup, "a", builder.make_real(5.0));
+    builder.append(arr, dup);
+    const oascpp::ParsedDocument dup_doc = builder.finish();
+    EXPECT_FALSE(schema.value().validate(dup_doc.root()).ok());
+  }
+}
+
 }  // namespace

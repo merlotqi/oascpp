@@ -7,20 +7,131 @@
  * filtering. That keeps the applicator order in one place instead of duplicating
  * a kind switch at every call site.
  *
- * Two choices are deliberate. uniqueItems compares pairwise, in quadratic time,
- * because JSON equality includes numeric cross-kind equality (1 == 1.0), which a
- * hash set would not preserve. `format` is asserted only when the caller asks for
+ * Two choices are deliberate. uniqueItems uses pairwise comparison for small
+ * arrays (<= 16 items, zero heap allocations) and switches to a canonical
+ * structural hash table for larger arrays, normalizing numbers so cross-kind
+ * equality (1 == 1.0, -0.0 == 0) hashes identically and resolving collisions
+ * via deep_equal. `format` is asserted only when the caller asks for
  * it or the resource enables the assertion vocabulary; otherwise it is an
  * annotation, and a missing checker marks the run incomplete rather than passing.
  */
 
 #include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <functional>
+#include <limits>
+#include <unordered_set>
 #include <vector>
 
 #include "validation_run.hpp"
 
 namespace oascpp::schema {
 namespace detail {
+namespace {
+
+constexpr std::uint64_t mix64(std::uint64_t x) noexcept {
+  x ^= x >> 30;
+  x *= 0xbf58476d1ce4e5b9ULL;
+  x ^= x >> 27;
+  x *= 0x94d049bb133111ebULL;
+  x ^= x >> 31;
+  return x;
+}
+
+std::uint64_t hash_number(NumberView n) noexcept {
+  // Canonicalize so that any two numbers for which compare_numbers == equal
+  // produce the exact same hash (e.g., 1, 1u, 1.0; 0, -0.0; -5, -5.0).
+  constexpr std::uint64_t kTagUnsigned = 0x1000000000000001ULL;
+  constexpr std::uint64_t kTagSigned = 0x2000000000000002ULL;
+  constexpr std::uint64_t kTagReal = 0x3000000000000003ULL;
+
+  if (n.is_integer) {
+    if (n.is_unsigned) {
+      return mix64(kTagUnsigned ^ mix64(n.as_unsigned));
+    }
+    if (n.as_signed >= 0) {
+      return mix64(kTagUnsigned ^ mix64(static_cast<std::uint64_t>(n.as_signed)));
+    }
+    return mix64(kTagSigned ^ mix64(static_cast<std::uint64_t>(n.as_signed)));
+  }
+
+  const double d = n.as_real;
+  if (std::isfinite(d) && std::floor(d) == d) {
+    if (d == 0.0) {
+      return mix64(kTagUnsigned ^ mix64(0ULL));
+    }
+    if (d > 0.0 && d < 0x1p64) {
+      return mix64(kTagUnsigned ^ mix64(static_cast<std::uint64_t>(d)));
+    }
+    if (d < 0.0 && d >= -0x1p63) {
+      const std::int64_t s =
+          (d == -0x1p63) ? std::numeric_limits<std::int64_t>::min() : static_cast<std::int64_t>(d);
+      return mix64(kTagSigned ^ mix64(static_cast<std::uint64_t>(s)));
+    }
+  }
+  const double canonical = (d == 0.0) ? 0.0 : d;
+  std::uint64_t bits = 0;
+  std::memcpy(&bits, &canonical, sizeof(bits));
+  return mix64(kTagReal ^ mix64(bits));
+}
+
+std::uint64_t hash_value(ValueView v, std::size_t depth) noexcept {
+  constexpr std::size_t kMaxHashDepth = 8;
+  constexpr std::size_t kMaxHashedChildren = 64;
+
+  if (!v.valid()) {
+    return 0;
+  }
+  switch (v.kind()) {
+    case ValueKind::null_value:
+      return 0x9e3779b97f4a7c15ULL;
+    case ValueKind::boolean:
+      return v.as_boolean() ? 0x517cc1b727220a95ULL : 0x2545f4914f6cdd1dULL;
+    case ValueKind::integer:
+    case ValueKind::real:
+      return hash_number(v.as_number());
+    case ValueKind::string:
+      return mix64(0x4000000000000004ULL ^ static_cast<std::uint64_t>(std::hash<std::string_view>{}(v.as_string())));
+    case ValueKind::array: {
+      std::uint64_t h = mix64(0x5000000000000005ULL ^ static_cast<std::uint64_t>(v.size()));
+      if (depth < kMaxHashDepth) {
+        const std::size_t limit = std::min(v.size(), kMaxHashedChildren);
+        for (std::size_t i = 0; i < limit; ++i) {
+          h = mix64(h ^ hash_value(v.at(i), depth + 1));
+        }
+      }
+      return h;
+    }
+    case ValueKind::object: {
+      std::uint64_t h = mix64(0x6000000000000006ULL ^ static_cast<std::uint64_t>(v.size()));
+      if (depth < kMaxHashDepth && v.size() <= kMaxHashedChildren) {
+        // Commutative sum so object member order never changes the hash.
+        std::uint64_t members_sum = 0;
+        for (const ValueView member : v) {
+          const std::uint64_t kh = static_cast<std::uint64_t>(std::hash<std::string_view>{}(member.key()));
+          const std::uint64_t vh = hash_value(member, depth + 1);
+          members_sum += mix64(kh ^ mix64(vh));
+        }
+        h = mix64(h ^ members_sum);
+      }
+      return h;
+    }
+  }
+  return 0;
+}
+
+struct UniqueItemHash {
+  std::size_t operator()(const ValueView& v) const noexcept { return static_cast<std::size_t>(hash_value(v, 0)); }
+};
+
+struct UniqueItemEqual {
+  bool operator()(const ValueView& lhs, const ValueView& rhs) const noexcept { return deep_equal(lhs, rhs); }
+};
+
+}  // namespace
 
 bool ValidationRun::check_number(const SchemaNode& node, ValueView instance, bool record_errors) {
   if (!instance.is_number()) {
@@ -122,12 +233,22 @@ bool ValidationRun::check_array(const SchemaNode& node, ValueView instance, bool
     add(record_errors, ErrorCode::array_max_items, "array has too many items");
     ok = false;
   }
-  if (has_keyword(node.present, Keyword::unique_items)) {
-    // Quadratic pairwise comparison is intentional: JSON equality includes
-    // numeric cross-kind equality, which a hash-based set would not preserve.
-    for (std::size_t left = 0; left < size && ok; ++left) {
-      for (std::size_t right = left + 1; right < size; ++right) {
-        if (deep_equal(instance.at(left), instance.at(right))) {
+  if (has_keyword(node.present, Keyword::unique_items) && size > 1) {
+    if (size <= 16) {
+      for (std::size_t left = 0; left < size && ok; ++left) {
+        for (std::size_t right = left + 1; right < size; ++right) {
+          if (deep_equal(instance.at(left), instance.at(right))) {
+            add(record_errors, ErrorCode::array_unique_items, "array items are not unique");
+            ok = false;
+            break;
+          }
+        }
+      }
+    } else {
+      std::unordered_set<ValueView, UniqueItemHash, UniqueItemEqual> seen;
+      seen.reserve(size);
+      for (std::size_t index = 0; index < size; ++index) {
+        if (!seen.insert(instance.at(index)).second) {
           add(record_errors, ErrorCode::array_unique_items, "array items are not unique");
           ok = false;
           break;
