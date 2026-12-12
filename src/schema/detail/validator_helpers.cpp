@@ -217,6 +217,19 @@ bool ValidationRun::check_element(SchemaId id, ValueView value, std::size_t inde
   if (std::floor(numeric_divisor) == numeric_divisor) {
     return std::fmod(numeric_value, numeric_divisor) == 0.0;
   }
+  // Any integer value is an exact multiple of a unit fraction 1/k (e.g., 1e-8,
+  // 0.0001, 0.5). Checking the reciprocal avoids losing sub-divisor resolution
+  // when a large integer (e.g., 12391239123) is paired with a tiny divisor.
+  if ((value.is_integer || std::floor(numeric_value) == numeric_value) && numeric_divisor < 1.0) {
+    const double inv = 1.0 / numeric_divisor;
+    if (std::isfinite(inv) && inv < 0x1p52) {
+      const double nearest_inv = std::round(inv);
+      if (nearest_inv >= 2.0 &&
+          std::fabs(numeric_divisor * nearest_inv - 1.0) <= 4.0 * std::numeric_limits<double>::epsilon()) {
+        return true;
+      }
+    }
+  }
   const double abs_value = std::fabs(numeric_value);
   const double remainder = std::fmod(abs_value, numeric_divisor);
   if (remainder == 0.0) {
