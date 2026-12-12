@@ -1,3 +1,8 @@
+/**
+ * @file types.hpp
+ * @brief Result and descriptor types shared by runtime and static bindings.
+ */
+
 #pragma once
 
 #include <oascpp/error.hpp>
@@ -8,6 +13,13 @@
 
 namespace oascpp {
 
+/**
+ * @brief Either a decoded value of type T or accumulated decode diagnostics.
+ * @tparam T Decoded C++ type; must be default-constructible for the decode paths.
+ * @note On failure there is no T; callers must check has_value() before value().
+ *       Diagnostics accumulate across fields, and target-resolution failures are
+ *       reported here too, not thrown.
+ */
 template <class T>
 class DecodeResult {
  public:
@@ -21,6 +33,8 @@ class DecodeResult {
   [[nodiscard]] bool has_value() const noexcept { return storage_.index() == 0; }
   explicit operator bool() const noexcept { return has_value(); }
 
+  // Accessors require the matching alternative: value() needs has_value(),
+  // diagnostics() needs !has_value().
   [[nodiscard]] T& value() & { return std::get<0>(storage_); }
   [[nodiscard]] const T& value() const& { return std::get<0>(storage_); }
   [[nodiscard]] T&& value() && { return std::get<0>(std::move(storage_)); }
@@ -36,6 +50,7 @@ class DecodeResult {
   std::variant<T, ValidationResult> storage_;
 };
 
+// Factory functions below build descriptors for bind() and the OASCPP_STATIC_* macros.
 template <class Owner, class Member>
 struct BoundField {
   std::string name;
@@ -102,6 +117,10 @@ template <class Alt>
   return {tag};
 }
 
+/**
+ * @brief Options controlling the decode step after validation.
+ * @note Schema-driven decodes read SchemaNode::annotations for default values.
+ */
 struct DecodeOptions {
   // When a compiled schema is supplied, fill missing object fields from the
   // schema's `default` annotation (if present) before reporting missing_field.

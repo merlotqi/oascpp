@@ -1,9 +1,27 @@
+/**
+ * @file validator_composition.cpp
+ * @brief allOf / anyOf / oneOf / not / if-then-else, and enum/const equality.
+ *
+ * The branch applicators are annotation-transactional. Each branch is evaluated
+ * with record_errors disabled and its annotations are kept only if it matched;
+ * a failed branch is rolled back to its checkpoint. That is what makes
+ * unevaluatedProperties correct: it must see exactly the annotations of the
+ * branches that succeeded.
+ *
+ * anyOf keeps every matching branch (all of them may contribute annotations),
+ * oneOf discards everything unless exactly one matched, and `not` always discards
+ * its annotations because a matched `not` is a failure anyway.
+ */
+
 #include "validation_run.hpp"
 
 namespace oascpp::schema {
 namespace detail {
 
 bool ValidationRun::check_composition(const SchemaNode& node, ValueView instance, bool record_errors) {
+  // Branch errors are suppressed (record_errors == false) because a failing
+  // branch of anyOf/oneOf is not an error in itself; only the aggregate failure
+  // is reported, with the branch checkpoints handling the annotations.
   bool ok = true;
   if (has_keyword(node.present, Keyword::all_of)) {
     for (std::uint32_t index = 0; index < node.all_of.count; ++index) {
@@ -72,6 +90,8 @@ bool ValidationRun::check_composition(const SchemaNode& node, ValueView instance
   return ok;
 }
 
+// enum/const use deep_equal, not pointer or string equality: JSON equality is
+// structural, and numeric cross-kind equality means 1 matches 1.0.
 bool ValidationRun::check_values(const SchemaNode& node, ValueView instance, bool record_errors) {
   bool ok = true;
   if (has_keyword(node.present, Keyword::enum_values)) {

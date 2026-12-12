@@ -1,8 +1,11 @@
+/**
+ * @file result.hpp
+ * @brief Result<T>: a value or a single error for cold, fallible entry points.
+ */
+
 #pragma once
 
-// Result<T>: a value or a single error. Used by cold, fallible entry points such
-// as parsing, document loading and schema compilation, where accumulating a
-// ValidationResult would be noise.
+// Accumulating ValidationResult would be noise for parsing, loading and compilation.
 
 #include <cassert>
 #include <oascpp/error.hpp>
@@ -13,11 +16,17 @@
 
 namespace oascpp {
 
+/** @brief Single error payload with a stable code and informational message. */
 struct Error {
   ErrorCode code = ErrorCode::none;
   std::string message;
 };
 
+/**
+ * @brief Either a value of type T or one Error.
+ * @tparam T Value type; must be movable.
+ * @note Intended for cold calls; validation hot paths use ValidationResult instead.
+ */
 template <class T>
 class Result {
  public:
@@ -51,6 +60,7 @@ class Result {
   std::variant<T, Error> storage_;
 };
 
+/** @brief Specialisation of Result for operations that return no value. */
 template <>
 class Result<void> {
  public:

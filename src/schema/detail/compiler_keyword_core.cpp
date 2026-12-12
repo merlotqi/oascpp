@@ -1,8 +1,26 @@
+/**
+ * @file compiler_keyword_core.cpp
+ * @brief Reference, type and numeric keyword readers.
+ *
+ * One of three files that split the keyword readers by family rather than by
+ * phase. Every reader follows the same contract: read what is present, set the
+ * matching Keyword bit in node.present, and on a malformed value call fail() and
+ * return with the node half-filled (the whole compiler is discarded on failure).
+ *
+ * Gating happens on two different levels. active_profile() rejects keywords the
+ * dialect does not define at all, which is a hard error. vocabulary_active()
+ * skips keywords the resource's meta-schema does not enable, silently, because a
+ * disabled vocabulary must not turn a document into an error.
+ */
+
 #include <oascpp/schema/compiler.hpp>
 
 namespace oascpp::schema {
 
 void SchemaCompiler::read_refs(SchemaNode& node, ValueView view) {
+  // Read first and in isolation: in draft4/OpenAPI 3.0 a $ref replaces its
+  // siblings, so fill_node() returns immediately after this reader in those
+  // dialects and never reaches the remaining keyword families.
   if (failed_) {
     return;
   }
@@ -93,6 +111,8 @@ void SchemaCompiler::read_type(SchemaNode& node, ValueView view) {
       fail(ErrorCode::schema_invalid, "nullable must be a boolean");
       return;
     }
+    // A schema with no `type` already admits null, so nullable only changes
+    // schemas that explicitly constrain their types.
     if (nullable.as_boolean() && node.types != 0) {
       node.types |= type_bit_null;
     }
@@ -134,7 +154,8 @@ void SchemaCompiler::read_numeric(SchemaNode& node, ValueView view) {
         fail(ErrorCode::schema_invalid, "exclusiveMinimum must be a number in this dialect");
         return;
       }
-      // draft4 / OpenAPI 3.0 spelling.
+      // draft4 / OpenAPI 3.0 spelling: a boolean modifier on `minimum`, folded
+      // into an exclusive bound so the validator only ever sees the numeric form.
       if (exclusive_minimum.as_boolean()) {
         if (!has_keyword(node.present, Keyword::minimum)) {
           fail(ErrorCode::schema_invalid, "exclusiveMinimum: true requires minimum");

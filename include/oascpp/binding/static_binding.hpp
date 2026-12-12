@@ -1,3 +1,11 @@
+/**
+ * @file static_binding.hpp
+ * @brief Compile-time bindings via BindingTraits<T>, without runtime registration or RTTI.
+ *
+ * Include this header directly to avoid <typeindex> and Bindings; the
+ * OASCPP_STATIC_* macros specialise BindingTraits for structs, enums and variants.
+ */
+
 #pragma once
 
 #include <array>
@@ -25,6 +33,11 @@
 
 namespace oascpp {
 
+/**
+ * @brief Compile-time decoder descriptor for T.
+ * @note Specialise with OASCPP_STATIC_BIND / OASCPP_STATIC_ENUM /
+ *       OASCPP_STATIC_VARIANT, or provide a static decode(ValueView) -> Result<T>.
+ */
 template <class T, class Enable = void>
 struct BindingTraits {};
 
@@ -81,14 +94,12 @@ template <class T>
 bool static_decode_value(DecodeContext& context, ValueView input, T& output);
 
 template <class T, class Owner, class Member>
-bool static_decode_member(DecodeContext& context, ValueView input, T& output,
-                          const StaticField<Owner, Member>& field) {
+bool static_decode_member(DecodeContext& context, ValueView input, T& output, const StaticField<Owner, Member>& field) {
   context.push_key(field.name);
   const schema::SchemaId saved_schema = context.current_schema;
   ValueView member_view = input.find(field.name);
   const bool want_default = !member_view.valid() && context.options.apply_defaults;
-  if (context.schema != nullptr && saved_schema != schema::no_schema &&
-      (want_default || needs_child_schema<Member>)) {
+  if (context.schema != nullptr && saved_schema != schema::no_schema && (want_default || needs_child_schema<Member>)) {
     schema::SchemaId direct = schema::no_schema;
     if (schema::try_direct_property_schema(*context.schema, saved_schema, field.name, direct)) {
       context.current_schema = direct;
@@ -325,8 +336,7 @@ bool static_decode_value(DecodeContext& context, ValueView input, T& output) {
       return context.report(ErrorCode::type_mismatch, "expected a number", input, "number");
     }
     const double value = input.as_double();
-    if (!std::isfinite(value) || value < std::numeric_limits<T>::lowest() ||
-        value > std::numeric_limits<T>::max()) {
+    if (!std::isfinite(value) || value < std::numeric_limits<T>::lowest() || value > std::numeric_limits<T>::max()) {
       return context.report(ErrorCode::invalid_value, "value is outside the C++ floating-point range", input,
                             "finite number in range");
     }
@@ -354,8 +364,7 @@ bool static_decode_value(DecodeContext& context, ValueView input, T& output) {
           if (schema::try_direct_item_schema(*context.schema, saved_schema, index, direct)) {
             context.current_schema = direct;
           } else {
-            const std::vector<schema::SchemaId> candidates =
-                schema::item_schemas(*context.schema, saved_schema, index);
+            const std::vector<schema::SchemaId> candidates = schema::item_schemas(*context.schema, saved_schema, index);
             context.current_schema = candidates.empty() ? schema::no_schema : candidates.front();
           }
         }
@@ -442,6 +451,7 @@ bool static_decode_value(DecodeContext& context, ValueView input, T& output) {
 
 }  // namespace detail
 
+/** @brief Decodes @p input into T using BindingTraits<T>. */
 template <class T>
 [[nodiscard]] DecodeResult<T> decode(ValueView input) {
   static_assert(!std::is_const_v<T> && !std::is_volatile_v<T> && !std::is_reference_v<T>,
@@ -454,6 +464,13 @@ template <class T>
   return DecodeResult<T>::from_diagnostics(std::move(context.errors));
 }
 
+/**
+ * @brief Decodes @p input with schema-guided child lookups and default fallback.
+ * @param input Value to decode.
+ * @param schema Compiled schema used for child properties and defaults.
+ * @param entry Schema node to start from.
+ * @param options Decode options, including apply_defaults.
+ */
 template <class T>
 [[nodiscard]] DecodeResult<T> decode(ValueView input, const schema::CompiledSchema& schema, schema::SchemaId entry,
                                      DecodeOptions options = {}) {
@@ -472,27 +489,28 @@ template <class T>
 
 }  // namespace oascpp
 
-#define OASCPP_STATIC_BIND(Type, ...)          \
-  template <>                                  \
-  struct oascpp::BindingTraits<Type> {         \
-    static constexpr auto fields() noexcept {  \
-      return std::make_tuple(__VA_ARGS__);     \
-    }                                          \
+/** @brief Specialises BindingTraits<Type> with constexpr member-field descriptors. */
+#define OASCPP_STATIC_BIND(Type, ...)                                                \
+  template <>                                                                        \
+  struct oascpp::BindingTraits<Type> {                                               \
+    static constexpr auto fields() noexcept { return std::make_tuple(__VA_ARGS__); } \
   }
 
-#define OASCPP_STATIC_ENUM(EnumType, ...)                                        \
-  template <>                                                                    \
-  struct oascpp::BindingTraits<EnumType> {                                       \
-    static constexpr auto entries() noexcept {                                   \
-      return oascpp::detail::make_enum_array<EnumType>(__VA_ARGS__);             \
-    }                                                                            \
+/** @brief Specialises BindingTraits<EnumType> with a constexpr name/value table. */
+#define OASCPP_STATIC_ENUM(EnumType, ...)                                                                       \
+  template <>                                                                                                   \
+  struct oascpp::BindingTraits<EnumType> {                                                                      \
+    static constexpr auto entries() noexcept { return oascpp::detail::make_enum_array<EnumType>(__VA_ARGS__); } \
   }
 
-#define OASCPP_STATIC_VARIANT(VariantType, DiscriminatorProp, ...)      \
-  template <>                                                           \
-  struct oascpp::BindingTraits<VariantType> {                           \
-    static constexpr std::string_view discriminator = DiscriminatorProp; \
-    static constexpr auto cases() noexcept {                            \
-      return std::make_tuple(__VA_ARGS__);                              \
-    }                                                                   \
+/**
+ * @brief Specialises BindingTraits<VariantType> for a discriminated variant.
+ * @note DiscriminatorProp is the OpenAPI discriminator.propertyName; case tags
+ *       are its mapping values, with at most one static_variant_case fallback.
+ */
+#define OASCPP_STATIC_VARIANT(VariantType, DiscriminatorProp, ...)                  \
+  template <>                                                                       \
+  struct oascpp::BindingTraits<VariantType> {                                       \
+    static constexpr std::string_view discriminator = DiscriminatorProp;            \
+    static constexpr auto cases() noexcept { return std::make_tuple(__VA_ARGS__); } \
   }

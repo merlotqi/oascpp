@@ -1,3 +1,22 @@
+/**
+ * @file compiler.cpp
+ * @brief Entry point and validation phase of the OpenAPI lowering.
+ *
+ * The work is split across three phases, and the split is forced by construction
+ * order rather than chosen for tidiness:
+ *
+ *   1. detection (the anonymous helpers below) guesses a SpecProfile and the
+ *      default schema dialect from the raw document, reporting nothing;
+ *   2. Document::compile() constructs the compiler with those guesses, because
+ *      the schema session is a member and needs a dialect before it exists;
+ *   3. compile() re-reads `openapi`, replaces the guessed profile with the exact
+ *      one, and validates every root field against it.
+ *
+ * So a wrong or missing version is reported in phase 3, but the schema session
+ * already speaks a plausible dialect by then. Detection must therefore never
+ * fail: it falls back to 3.1 and lets compile() produce the real error.
+ */
+
 #include <cstddef>
 #include <memory>
 #include <oascpp/openapi/document.hpp>
@@ -31,6 +50,8 @@ bool is_valid_patch_suffix(std::string_view rest) noexcept {
 }
 
 Result<SpecVersion> parse_openapi_version(std::string_view version) {
+  // Only 3.0.x / 3.1.x / 3.2.x are recognised; the patch component must be
+  // digits and may carry a '-'/'+' suffix.
   if (starts_with(version, "3.0.")) {
     if (!is_valid_patch_suffix(version.substr(4))) {
       return Error{ErrorCode::invalid_value, "invalid OpenAPI version: " + std::string(version)};
@@ -62,6 +83,8 @@ SpecProfile detect_spec_profile(ValueView root) {
       }
     }
   }
+  // Detection only picks a profile; compile() re-checks the openapi field and
+  // reports a missing or malformed version as a real error.
   return profile_for(SpecVersion::openapi_3_1);
 }
 
@@ -90,6 +113,8 @@ Result<schema::Dialect> detect_default_dialect(ValueView root, const SpecProfile
   return Error{ErrorCode::unsupported_dialect, "unsupported jsonSchemaDialect: " + std::string(dialect_uri)};
 }
 
+// $self (3.2) establishes the document base URI; when both are supplied it is
+// resolved against the caller's base URI, not the other way round.
 std::string compute_effective_base_uri(ValueView root, const SpecProfile& profile, const CompileOptions& options) {
   if (profile.allows_self && root.valid() && root.is_object()) {
     const ValueView self_val = root.find("$self");
@@ -100,6 +125,9 @@ std::string compute_effective_base_uri(ValueView root, const SpecProfile& profil
   return oascpp::detail::canonical_uri(options.base_uri);
 }
 
+// Dialect::auto_detect is forced here even when the caller passed a concrete
+// dialect: the OpenAPI layer's contract is that a per-resource `$schema` always
+// wins, and default_dialect is what a resource without one inherits.
 schema::CompileOptions make_schema_compile_options(schema::Dialect default_dialect, const CompileOptions& options,
                                                    const std::string& effective_base_uri) {
   schema::CompileOptions schema_opts;
@@ -124,9 +152,9 @@ OpenApiCompiler::OpenApiCompiler(std::shared_ptr<const ParsedDocument> root_doc,
       options_(std::move(options)),
       profile_(profile),
       default_dialect_(std::move(default_dialect)),
-      session_(*root_doc_, make_schema_compile_options(
-                               default_dialect_.has_value() ? default_dialect_.value() : profile_.default_schema_dialect,
-                               options_, effective_base_uri)) {
+      session_(*root_doc_, make_schema_compile_options(default_dialect_.has_value() ? default_dialect_.value()
+                                                                                    : profile_.default_schema_dialect,
+                                                       options_, effective_base_uri)) {
   docs_.push_back(root_doc_.get());
   owned_docs_.push_back(root_doc_);
   doc_uris_.push_back(std::move(effective_base_uri));
@@ -227,6 +255,8 @@ Result<Document> OpenApiCompiler::compile() {
   doc_.info_.description = std::move(info_description.value());
   doc_.info_.source = schema::DocumentRef{0, info_val.index()};
 
+  // 3.0 requires `paths`; 3.1+ accept any one of paths, components or webhooks.
+  // Version-gated fields such as webhooks are rejected by the profile checks below.
   // Validate root-level paths / components / webhooks according to spec profile.
   const ValueView paths_val = root.find("paths");
   const ValueView components_val = root.find("components");
@@ -251,6 +281,9 @@ Result<Document> OpenApiCompiler::compile() {
     }
   }
 
+  // Register component schemas before path-related schemas: every entry shares
+  // one memoised graph, so inline $refs can reuse those component nodes, and
+  // find_schema() can answer before any path is lowered.
   // Compile components.schemas.
   if (components_val.valid()) {
     if (!components_val.is_object()) {
@@ -292,6 +325,9 @@ Result<Document> OpenApiCompiler::compile() {
     }
   }
 
+  // Only finish after all component, parameter, body and response entries have
+  // been registered; finish() drains deferred $ref resolution, so calling it
+  // earlier would turn a reference to a later path into a hard error.
   // Finalize schema compilation session if any schemas were registered.
   if (has_schema_entries_) {
     Result<schema::CompiledSchema> compiled = std::move(session_).finish();

@@ -1,3 +1,17 @@
+/**
+ * @file compiler_keyword_object_composition.cpp
+ * @brief Object applicators, composition, enum/const and metadata capture.
+ *
+ * The file name covers only the largest group: read_value_keywords() and
+ * read_metadata() live here as well, the latter because it is the last thing
+ * fill_node() does for every node.
+ *
+ * Two graph-wide flags are raised from this file, and both exist so the validator
+ * can skip work it would otherwise do unconditionally: has_unevaluated_keywords_
+ * forces annotation collection even in `flag` output, and has_access_keywords_
+ * enables the readOnly/writeOnly scan that access mode needs.
+ */
+
 #include <oascpp/schema/compiler.hpp>
 
 namespace oascpp::schema {
@@ -112,6 +126,8 @@ void SchemaCompiler::read_object_keywords(SchemaNode& node, ValueView view) {
         return;
       }
       node.present |= keyword_bit(Keyword::unevaluated_properties);
+      // This graph-wide flag forces annotation collection even in flag output
+      // mode; unevaluated* needs to see what other branches evaluated.
       schema_.has_unevaluated_keywords_ = true;
     }
   }
@@ -238,7 +254,9 @@ void SchemaCompiler::read_metadata(SchemaNode& node, ValueView view) {
   const bool content = vocabulary_active(vocab_content);
 
   // Annotations only: captured verbatim so evaluation can hand out zero-copy
-  // views instead of copying metadata into the compiled graph.
+  // views instead of copying metadata into the compiled graph. The two lists are
+  // split by vocabulary because a resource may enable one and not the other;
+  // extension vocabulary keywords are appended last, in registration order.
   static constexpr const char* kMetaDataKeywords[] = {
       "title", "description", "default", "deprecated", "readOnly", "writeOnly", "examples",
   };

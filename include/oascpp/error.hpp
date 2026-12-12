@@ -1,7 +1,12 @@
-#pragma once
+/**
+ * @file error.hpp
+ * @brief Stable error codes and accumulating validation diagnostics.
+ *
+ * Code plus pointer paths are the stable machine surface; free-form messages
+ * are informational and may change between releases.
+ */
 
-// Error contract. Code plus pointer paths are the stable machine surface;
-// free-form messages are informational and may change between releases.
+#pragma once
 
 #include <cstddef>
 #include <cstdint>
@@ -12,6 +17,10 @@
 
 namespace oascpp {
 
+/**
+ * @brief Machine-readable failure categories shared by validation, binding and runtime layers.
+ * @note Messages are informational; callers should branch on the code and instance/schema paths.
+ */
 enum class ErrorCode : std::uint16_t {
   none = 0,
 
@@ -185,10 +194,11 @@ enum class ErrorCode : std::uint16_t {
   return "unknown";
 }
 
-// JSON Pointer built incrementally while walking a document. Tokens are owned,
-// so a path outlives the document it describes. Error paths are cold, so the
-// allocation here is acceptable; the allocation-free variant only matters once
-// validation becomes hot.
+/**
+ * @brief Owned JSON Pointer built incrementally while walking a document.
+ * @note Tokens are copied, so a path outlives the document it describes. Error
+ *       paths are cold; the allocation here is acceptable on failure paths.
+ */
 class ErrorPath {
  public:
   struct Token {
@@ -214,6 +224,7 @@ class ErrorPath {
   std::vector<Token> tokens_;
 };
 
+/** @brief One diagnostic: stable code, instance/schema pointers and informational text. */
 struct ValidationError {
   ErrorCode code = ErrorCode::none;
   ErrorPath instance_path;
@@ -223,17 +234,20 @@ struct ValidationError {
   std::string actual;
 };
 
-// Errors accumulate into a result instead of aborting on the first failure, so
-// callers can report every problem in one pass.
+/**
+ * @brief Accumulates diagnostics instead of aborting on the first failure.
+ * @note A result is ok only when no failure was found and every applicable
+ *       assertion was evaluated. Missing callbacks make it incomplete;
+ *       max_errors may omit diagnostics without changing validation status.
+ */
 class ValidationResult {
  public:
   ValidationResult() = default;
 
-  // True only when validation found no failure and evaluated all applicable
-  // assertions. Unavailable keyword callbacks make a result incomplete;
-  // max_errors may omit diagnostics but does not change validation status.
+  /** @brief True only when no failure was found and all applicable assertions ran. */
   [[nodiscard]] bool ok() const noexcept;
   explicit operator bool() const noexcept;
+  /** @brief False when an applicable assertion could not run, e.g. no pattern matcher. */
   [[nodiscard]] bool complete() const noexcept;
 
   [[nodiscard]] std::size_t error_count() const noexcept;
@@ -246,8 +260,7 @@ class ValidationResult {
   void mark_invalid() noexcept;
   void mark_incomplete() noexcept;
 
-  // Hints the size of the error list up front, which keeps the common "valid
-  // document, no errors" case allocation free.
+  /** @brief Pre-allocates space for diagnostics; keeps the valid case allocation free. */
   void reserve(std::size_t count);
   void add(ErrorCode code);
   void clear() noexcept;

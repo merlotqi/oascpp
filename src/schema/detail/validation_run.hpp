@@ -1,3 +1,15 @@
+/**
+ * @file validation_run.hpp
+ * @brief Per-call evaluation state for one validate()/evaluate() invocation.
+ *
+ * ValidationRun owns every mutable piece of a validation pass, which is what
+ * keeps CompiledSchema immutable and shareable across threads. Nothing here is
+ * reused between calls: construct, execute once, move the result out.
+ *
+ * The inline capacity of 32 on each SmallVector matches the recursion depth of
+ * realistic API schemas, so a typical pass never touches the heap for its stacks.
+ */
+
 #pragma once
 
 #include <cstddef>
@@ -86,12 +98,32 @@ class ValidationRun {
   const CompiledSchema& schema_;
   const ValidationOptions& options_;
   ValidationResult result_;
+  // (schema, instance) pairs on the current path only; popped on the way out.
+  // A repeat is a recursive cycle and short-circuits to true.
   oascpp::detail::SmallVector<std::pair<SchemaId, std::uint32_t>, 32> active_;
+  // Schema ids of the current path, innermost last. Drives error schema paths
+  // and the keyword location of emitted annotations.
   oascpp::detail::SmallVector<SchemaId, 32> schema_stack_;
+  // Resources entered on the current path, outermost first; $dynamicRef scans
+  // this in that order. A resource is pushed once per contiguous run, so
+  // sibling subschemas of the same resource do not duplicate entries.
   oascpp::detail::SmallVector<ResourceId, 32> dynamic_scope_;
+  // Instance path as views into the caller's arena: pushing a token is a struct
+  // copy, and the pointer string is materialised only when it is needed.
   oascpp::detail::SmallVector<LocationToken, 32> instance_tokens_;
+  // Flat annotation log. Truncated to a checkpoint whenever a node fails, so a
+  // failed branch leaves nothing behind for unevaluated* to read.
   std::vector<Annotation> annotations_;
+  // Arenas for synthesised instances (currently only propertyNames names). Kept
+  // until the run ends rather than freed after each check, because ValueViews into
+  // them are passed down the recursion and proving that no view outlives the call
+  // is more fragile than holding a small vector. Note that annotations emitted
+  // while validating a scratch instance carry *its* arena index, which is a
+  // different address space from the caller's.
   std::vector<std::unique_ptr<ParsedDocument>> scratch_;
+  // Current recursion depth, mirroring active_.size(); compared against
+  // options_.max_depth so a hostile schema reports an error instead of
+  // overflowing the host stack.
   std::size_t depth_ = 0;
 };
 

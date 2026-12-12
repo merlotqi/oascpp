@@ -1,3 +1,14 @@
+/**
+ * @file json_pointer_nav.cpp
+ * @brief RFC 6901 descent over a parsed arena, shared by both compilers.
+ *
+ * descend_pointer() enforces the canonical array-index form (no empty token, no
+ * leading zeros) and checks for overflow *before* multiplying, so a long digit
+ * string cannot wrap around onto a live element. resolve_pointer_fragment()
+ * percent-decodes each token before unescaping it, because '%2F' is a literal
+ * '/' inside a token rather than a separator.
+ */
+
 #include "json_pointer_nav.hpp"
 
 #include <cstddef>
@@ -14,6 +25,7 @@ ValueView descend_pointer(ValueView container, std::string_view token) noexcept 
     return container.find(token);
   }
   if (container.is_array()) {
+    // RFC 6901 array indices are canonical: no empty token and no leading zero.
     if (token.empty() || (token.size() > 1 && token[0] == '0')) {
       return ValueView();
     }
@@ -23,6 +35,8 @@ ValueView descend_pointer(ValueView container, std::string_view token) noexcept 
         return ValueView();
       }
       const std::size_t digit = static_cast<std::size_t>(ch - '0');
+      // Check before multiplying so a very long index cannot wrap around and
+      // accidentally land on an existing element.
       if (index > (std::numeric_limits<std::size_t>::max() - digit) / 10) {
         return ValueView();
       }
@@ -48,6 +62,8 @@ ValueView resolve_pointer_fragment(ValueView root, std::string_view fragment) {
     if (end == std::string_view::npos) {
       end = fragment.size();
     }
+    // Percent-decoding comes first: '%2F' is a literal '/' inside a token, and
+    // must not be split into a pointer separator before it is decoded.
     const std::string token = unescape_pointer_token(percent_decode(fragment.substr(start, end - start)));
     target = descend_pointer(target, token);
     if (!target.valid()) {

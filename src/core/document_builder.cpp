@@ -1,3 +1,19 @@
+/**
+ * @file document_builder.cpp
+ * @brief Two-phase arena construction: sibling lists while building, one flat
+ *        child array once finish() runs.
+ *
+ * Adapters call make_*() to allocate nodes and append()/append_member() to link
+ * them. Linking is O(1) through an intrusive sibling list; finish() then
+ * flattens every list into a contiguous children_ array so ValueView can index
+ * children in O(1) and iteration touches one cache line per level.
+ *
+ * This is the only place in the core that throws. A mis-built arena would not
+ * fail at build time but would turn into out-of-bounds reads much later, so
+ * validate_link() rejects bad links eagerly; the builder sits on the cold
+ * adapter path, never on validation.
+ */
+
 #include <cassert>
 #include <oascpp/document_builder.hpp>
 #include <stdexcept>
@@ -15,6 +31,8 @@ void DocumentBuilder::reserve(std::size_t node_count, std::size_t char_count) {
 
 DocumentBuilder::NodeId DocumentBuilder::make_null() { return push(ValueKind::null_value); }
 
+// Booleans are stored in the same scalar word as numbers; as_boolean() reads it
+// as != 0, so a boolean node never carries a numeric payload by accident.
 DocumentBuilder::NodeId DocumentBuilder::make_boolean(bool value) {
   const NodeId id = push(ValueKind::boolean);
   nodes_[id].scalar = value ? 1u : 0u;
@@ -29,6 +47,8 @@ DocumentBuilder::NodeId DocumentBuilder::make_integer(std::int64_t value) {
 
 DocumentBuilder::NodeId DocumentBuilder::make_unsigned(std::uint64_t value) {
   const NodeId id = push(ValueKind::integer);
+  // The flag distinguishes values above int64_max, which must stay exact in
+  // as_unsigned; as_signed is defined as 0 for those nodes.
   nodes_[id].flags |= detail::node_flag_unsigned;
   nodes_[id].scalar = value;
   return id;
@@ -51,12 +71,17 @@ DocumentBuilder::NodeId DocumentBuilder::make_array() { return push(ValueKind::a
 DocumentBuilder::NodeId DocumentBuilder::make_object() { return push(ValueKind::object); }
 
 void DocumentBuilder::append(NodeId parent, NodeId child) {
+  // Order of children is creation order, which is why finish() can flatten the
+  // sibling list without sorting: iteration order must match the source document
+  // so that error paths and annotations read naturally.
   validate_link(parent, child, ValueKind::array);
   link(parent, child);
 }
 
 void DocumentBuilder::append_member(NodeId parent, std::string_view key, NodeId child) {
   validate_link(parent, child, ValueKind::object);
+  // The member name lives on the child node, so iteration can yield key()
+  // directly without a separate entry array.
   const std::uint32_t key_off = static_cast<std::uint32_t>(chars_.size());
   const std::uint32_t key_len = static_cast<std::uint32_t>(key.size());
   chars_.insert(chars_.end(), key.begin(), key.end());
@@ -77,6 +102,8 @@ ParsedDocument DocumentBuilder::finish() {
   doc.children_.clear();
   doc.children_.reserve(doc.nodes_.size());
 
+  // The build phase uses a linked sibling list; flatten it here into one
+  // contiguous array so ValueView can index children in O(1).
   for (std::size_t id = 0; id < doc.nodes_.size(); ++id) {
     detail::Node& node = doc.nodes_[id];
     node.child_off = static_cast<std::uint32_t>(doc.children_.size());
@@ -118,6 +145,8 @@ void DocumentBuilder::store_text(detail::Node& node, std::string_view text) {
 }
 
 void DocumentBuilder::validate_link(NodeId parent, NodeId child, ValueKind parent_kind) const {
+  // A node may be attached once. The ancestor walk also rejects cycles that
+  // would otherwise make the finished tree impossible to traverse.
   if (parent >= nodes_.size() || child >= nodes_.size()) {
     throw std::out_of_range("DocumentBuilder node id is out of range");
   }
@@ -135,6 +164,8 @@ void DocumentBuilder::validate_link(NodeId parent, NodeId child, ValueKind paren
 }
 
 void DocumentBuilder::link(NodeId parent, NodeId child) {
+  // Append in O(1) via the tail pointer; finish() later reorders siblings into
+  // the flat children array in this same creation order.
   if (first_child_[parent] == invalid_node) {
     first_child_[parent] = child;
   } else {

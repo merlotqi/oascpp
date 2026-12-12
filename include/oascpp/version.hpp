@@ -1,14 +1,16 @@
+/**
+ * @file version.hpp
+ * @brief Library version constants for preprocessor checks and runtime code.
+ */
+
 #pragma once
-
-// Library version. The macro form is usable from preprocessor checks and CMake;
-// the namespace constants are usable from code.
-
-#include <string_view>
 
 #define OASCPP_VERSION_MAJOR 0
 #define OASCPP_VERSION_MINOR 9
 #define OASCPP_VERSION_PATCH 0
 #define OASCPP_VERSION_STRING "0.9.0"
+
+#include <string_view>
 
 namespace oascpp {
 

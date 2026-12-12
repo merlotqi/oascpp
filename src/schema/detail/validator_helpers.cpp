@@ -1,3 +1,18 @@
+/**
+ * @file validator_helpers.cpp
+ * @brief Shared plumbing: member/element recursion, error construction, and the
+ *        numeric predicates that need more care than a plain comparison.
+ *
+ * check_member() and check_element() are the only two places that push onto
+ * instance_tokens_, and both pop before returning, so that stack is always an
+ * exact picture of the current instance location and can be replayed into an
+ * ErrorPath without any bookkeeping.
+ *
+ * Error construction is deliberately cold. Paths are materialised token by token
+ * only when an error is actually recorded, and options_.max_errors caps storage
+ * without ever changing the verdict: a capped run is still invalid.
+ */
+
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -70,6 +85,8 @@ std::string_view keyword_for_error(ErrorCode code) noexcept {
 }  // namespace
 
 [[nodiscard]] SchemaId ValidationRun::find_property(const SchemaRun& run, std::string_view key) const {
+  // The compiler sorts `properties` with more than one entry; a linear scan
+  // is cheaper for small maps and avoids the binary-search branch there.
   if (run.count <= 8) {
     for (std::uint32_t index = 0; index < run.count; ++index) {
       const MemberEntry& entry = schema_.member_at(run, index);
@@ -103,6 +120,10 @@ bool ValidationRun::check_member(SchemaId id, ValueView value, std::string_view 
   instance_tokens_.push_back(token);
   const std::size_t member_checkpoint = annotations_.size();
   bool ok = check(id, value, record_errors);
+  // Access enforcement only looks at the annotations this member produced (the
+  // window from member_checkpoint), and only when the member itself validated:
+  // reporting "read-only property present" for an already-invalid member would
+  // bury the real error.
   if (ok && collect_access_annotations()) {
     const bool request = options_.access_mode == AccessMode::request;
     const std::string_view keyword = request ? "readOnly" : "writeOnly";
@@ -136,7 +157,14 @@ bool ValidationRun::check_element(SchemaId id, ValueView value, std::size_t inde
   return ok;
 }
 
+// propertyNames validates a name as a string instance. Building a scratch arena
+// keeps that validation on the same code path as any other instance, at the cost
+// of one small arena per checked name: this is the only allocation on an
+// otherwise allocation-free hot path, and only propertyNames pays for it. The
+// arena is owned by the run because the view is passed down the recursion.
 [[nodiscard]] ValueView ValidationRun::make_string_view(std::string_view text) {
+  // propertyNames validates a name as a string instance. Building a scratch
+  // arena keeps that validation on the same code path as any other instance.
   std::unique_ptr<ParsedDocument> document(new ParsedDocument());
   DocumentBuilder builder;
   static_cast<void>(builder.make_string(text));
@@ -145,6 +173,9 @@ bool ValidationRun::check_element(SchemaId id, ValueView value, std::size_t inde
   return scratch_.back()->root();
 }
 
+// `divisor` is already known to be strictly positive: the compiler rejects a
+// non-positive multipleOf. The function still re-checks because it is also
+// reachable from callers that build NumberView directly.
 [[nodiscard]] bool ValidationRun::is_multiple_of(NumberView value, NumberView divisor) const {
   const oascpp::detail::NumberOrder divisor_order = oascpp::detail::compare_numbers(divisor, NumberView{});
   if (divisor_order != oascpp::detail::NumberOrder::greater) {
@@ -166,6 +197,8 @@ bool ValidationRun::check_element(SchemaId id, ValueView value, std::size_t inde
     if (value.is_unsigned) {
       value_magnitude = value.as_unsigned;
     } else if (value.as_signed < 0) {
+      // Negating int64_min directly overflows; -(x + 1) keeps the intermediate
+      // in range, then adding 1 after the cast yields the correct magnitude.
       value_magnitude = static_cast<std::uint64_t>(-(value.as_signed + 1)) + 1;
     } else {
       value_magnitude = static_cast<std::uint64_t>(value.as_signed);
@@ -186,6 +219,8 @@ bool ValidationRun::check_element(SchemaId id, ValueView value, std::size_t inde
     return std::fmod(numeric_value, numeric_divisor) == 0.0;
   }
   const double nearest = std::round(quotient);
+  // Floating division rarely lands exactly on an integer; scale the tolerance
+  // with the quotient so large multiples are not rejected by rounding noise.
   const double tolerance = 4.0 * std::numeric_limits<double>::epsilon() * std::max(1.0, std::fabs(quotient));
   return std::fabs(quotient - nearest) <= tolerance;
 }
@@ -195,6 +230,8 @@ void ValidationRun::add(bool record_errors, ErrorCode code, const char* message)
     return;
   }
   result_.mark_invalid();
+  // max_errors caps stored diagnostics, not validation status: skipping the
+  // stored error here must not turn a failing instance into a pass.
   if (result_.error_count() >= options_.max_errors) {
     return;
   }

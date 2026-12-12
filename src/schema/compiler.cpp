@@ -1,3 +1,25 @@
+/**
+ * @file compiler.cpp
+ * @brief Driver for lowering schema documents into the immutable graph.
+ *
+ * Compilation is a sequence of passes over borrowed documents, in a fixed order:
+ *
+ *   1. source locations (arena index -> parent + position), for schema paths;
+ *   2. document registration, so pointer fragments can start from a document
+ *      root that is not itself a schema;
+ *   3. resource discovery, which assigns every schema object to a resource and
+ *      records $id / $anchor / $dynamicAnchor;
+ *   4. node compilation, which fills SchemaNode fields and resolves $ref
+ *      eagerly, deferring only references whose target subtree has not been
+ *      compiled yet;
+ *   5. deferred reference resolution, then anchor finalisation.
+ *
+ * Ordering matters because each pass assumes the previous one has already made
+ * its data reachable: a $ref resolved during pass 4 needs the target resource to
+ * exist (pass 3), and a deferred $ref can only be retried once every entry has
+ * been compiled (pass 5). See finish() for the exact contract.
+ */
+
 #include <oascpp/schema/compiler.hpp>
 #include <string>
 #include <utility>
@@ -6,6 +28,8 @@
 
 namespace oascpp::schema {
 
+// One-shot path: a session is still used internally so the single-document case
+// and the incremental case share exactly one code path.
 Result<CompiledSchema> SchemaCompiler::compile(const ParsedDocument& document, ValueView root,
                                                const CompileOptions& options) {
   if (!root.valid()) {
@@ -39,6 +63,17 @@ SchemaCompiler::SchemaCompiler(const ParsedDocument& document, const CompileOpti
                                      options_.extension_vocabularies.end());
 }
 
+/**
+ * Source locations are stored as (parent, position) instead of materialised path
+ * strings: one arena node can be the target of several $refs, and a path string
+ * per node would cost O(depth) memory each. The parent chain is walked backwards
+ * on demand by source_path(), which is only reached for nodes that become
+ * SchemaNodes, i.e. once per compiled schema rather than once per document node.
+ *
+ * The traversal is an explicit stack rather than recursion because a parsed
+ * document may be arbitrarily deep and this pass runs before any max_depth check
+ * could reject it.
+ */
 void SchemaCompiler::build_source_locations(std::uint32_t doc_index, ValueView root) {
   if (source_locations_.size() <= doc_index) {
     source_locations_.resize(doc_index + 1);
@@ -73,6 +108,9 @@ void SchemaCompiler::build_source_locations(std::uint32_t doc_index, ValueView r
   }
 }
 
+// Walks the parent chain to the root, collecting tokens, then renders them
+// forwards. Tokens are escaped here so the stored path is already a valid JSON
+// Pointer; the validator only has to split and unescape it when reporting.
 std::string SchemaCompiler::source_path(std::uint32_t doc_index, std::uint32_t source) const {
   if (doc_index >= source_locations_.size()) {
     return std::string();
@@ -103,6 +141,9 @@ std::string SchemaCompiler::source_path(std::uint32_t doc_index, std::uint32_t s
   return path;
 }
 
+// Descending into another document (through a $ref or an anchor) has to switch
+// the active document for as long as the target subtree is compiled, because
+// resource lookup, dialect lookup and source paths are all keyed by document.
 SchemaId SchemaCompiler::compile_schema_in(std::uint32_t doc_index, ValueView view) {
   const std::uint32_t saved = active_doc_;
   active_doc_ = doc_index;
@@ -111,6 +152,19 @@ SchemaId SchemaCompiler::compile_schema_in(std::uint32_t doc_index, ValueView vi
   return id;
 }
 
+/**
+ * Memoised compile of one source schema. Three invariants make the recursion
+ * safe and cheap:
+ *
+ *  - the memo key is (document, arena index), so the same source node always
+ *    maps to the same SchemaId and two $refs to one target share a node;
+ *  - the id is reserved and recorded in compiled_ *before* descending, so a
+ *    self-referential $ref finds the placeholder instead of recursing forever;
+ *  - the node is assembled on the stack and copied into schema_.nodes_ only
+ *    after fill_node() returns. Nothing may therefore hold a reference into
+ *    schema_.nodes_ across a compile_schema() call: nested compiles append to
+ *    that vector and invalidate every reference into it.
+ */
 SchemaId SchemaCompiler::compile_schema(ValueView view) {
   if (failed_) {
     return no_schema;
@@ -121,6 +175,8 @@ SchemaId SchemaCompiler::compile_schema(ValueView view) {
   }
 
   const std::uint32_t source = view.index();
+  // Documents are addressed by index, not by pointer, so the key stays stable
+  // when the same source is reached from two different documents.
   const std::uint64_t key = (static_cast<std::uint64_t>(active_doc_) << 32) | source;
   const auto existing = compiled_.find(key);
   if (existing != compiled_.end()) {
@@ -171,10 +227,15 @@ SchemaId SchemaCompiler::compile_schema(ValueView view) {
   if (failed_) {
     return no_schema;
   }
+  // Write-back only after the subtree is complete; `node` is a local copy, so a
+  // deferred $ref recorded during fill_node() holds `id`, not a pointer.
   schema_.nodes_[id] = node;
   return id;
 }
 
+// Boolean schemas carry no keywords: `false` collapses to a flag bit and `true`
+// to an empty node. For objects, each reader checks `failed_` on entry, so the
+// first malformed keyword aborts the remaining families instead of cascading.
 void SchemaCompiler::fill_node(SchemaNode& node, ValueView view) {
   if (view.is_boolean()) {
     if (!view.as_boolean()) {
@@ -191,6 +252,8 @@ void SchemaCompiler::fill_node(SchemaNode& node, ValueView view) {
   if (failed_) {
     return;
   }
+  // In draft4/openapi30 a $ref replaces its siblings entirely; reading them
+  // would add assertions the specification says do not apply.
   if (has_keyword(node.present, Keyword::ref) && !active_profile().ref_siblings_apply) {
     return;
   }
@@ -207,6 +270,9 @@ void SchemaCompiler::fill_node(SchemaNode& node, ValueView view) {
 SchemaCompileSession::SchemaCompileSession(const ParsedDocument& root_document, CompileOptions options)
     : compiler_(root_document, options) {}
 
+// Idempotent by design: a session may be started explicitly with a root that is
+// not the document root, and the first add_*() call otherwise starts it from the
+// root document. `started_` makes the two paths converge.
 void SchemaCompileSession::start(ValueView root) {
   if (started_ || compiler_.failed_) {
     return;
@@ -217,6 +283,8 @@ void SchemaCompileSession::start(ValueView root) {
     compiler_.fail(ErrorCode::schema_invalid, "schema document is empty");
     return;
   }
+  // Order matters: source paths, document URI and $id resources must all exist
+  // before the first schema node is compiled and starts resolving references.
   compiler_.build_source_locations(0, root);
   compiler_.register_document(0, compiler_.options_.base_uri);
   compiler_.discover_resources(0, root, compiler_.options_.base_uri, no_resource);
@@ -242,6 +310,9 @@ Result<SchemaId> SchemaCompileSession::adopt(SchemaId id) {
   return inserted.first->second;
 }
 
+// Documents may be registered before or after the entries that reference them;
+// discover_resources() is what makes a later registration visible, and
+// resolve_pending_references() retries anything that arrived too early.
 Result<std::uint32_t> SchemaCompileSession::add_document(std::string_view uri,
                                                          std::shared_ptr<const ParsedDocument> document) {
   if (finished_) {
@@ -269,6 +340,8 @@ Result<std::uint32_t> SchemaCompileSession::add_document(std::string_view uri,
 
   const std::string canonical = oascpp::detail::canonical_uri(uri);
   const std::uint32_t doc_index = static_cast<std::uint32_t>(compiler_.schema_.documents_.size());
+  // The graph stores a raw pointer for fast lookup; the shared_ptr vector is
+  // the owner and must be appended in the same order to keep indices aligned.
   compiler_.schema_.documents_.push_back(document.get());
   compiler_.schema_.owned_external_documents_.push_back(std::move(document));
   compiler_.build_source_locations(doc_index, root);
@@ -328,6 +401,19 @@ Result<SchemaId> SchemaCompileSession::add_entry_by_reference(std::string_view r
   return adopt(id);
 }
 
+/**
+ * Drains the whole session. The order is fixed:
+ *
+ *  1. every registered entry is compiled, so every reachable subtree has had a
+ *     chance to contribute its $id resources and anchors;
+ *  2. deferred $refs are retried, which can compile more nodes and queue more
+ *     references, hence the index loop;
+ *  3. anchors are resolved to SchemaIds for runtime $dynamicRef lookup;
+ *  4. the root entry's profile and vocabularies become the graph-level ones,
+ *     because profile()/vocabularies() report on the root document;
+ *  5. a trailing NUL is appended so text() can always form a view from
+ *     data() + offset, even for an empty span.
+ */
 Result<CompiledSchema> SchemaCompileSession::finish() && {
   if (finished_) {
     return Error{ErrorCode::schema_invalid, "compile session is already finished"};

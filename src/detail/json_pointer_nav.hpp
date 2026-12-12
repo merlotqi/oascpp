@@ -1,7 +1,13 @@
-#pragma once
+/**
+ * @file json_pointer_nav.hpp
+ * @brief RFC 6901 JSON Pointer navigation helpers shared by both compilers.
+ *
+ * These resolve a pointer against a parsed arena; they never build one. The
+ * schema compiler uses them for `$ref` fragments, the OpenAPI compiler for object
+ * references, and both rely on the same percent-decoding order.
+ */
 
-// RFC 6901 JSON Pointer navigation helpers shared by the schema and OpenAPI
-// compilers.
+#pragma once
 
 #include <oascpp/value.hpp>
 #include <string_view>

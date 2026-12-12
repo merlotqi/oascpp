@@ -1,11 +1,13 @@
-#pragma once
+/**
+ * @file formats.hpp
+ * @brief Opt-in FormatChecker for standard JSON Schema formats, without <regex>.
+ *
+ * The `regex` format takes a pluggable predicate, so callers can supply
+ * std::regex, RE2, or nothing at all. Unknown formats return true, as required
+ * by the specification.
+ */
 
-// Opt-in FormatChecker implementing the standard JSON Schema formats in plain
-// C++17. Zero dependencies, no <regex>: the `regex` format takes a pluggable
-// predicate so callers can supply std::regex, RE2, or nothing at all.
-//
-// Unknown formats return true, which is what the specification requires: an
-// implementation must not fail a format it does not understand.
+#pragma once
 
 #include <functional>
 #include <oascpp/schema/detail/format_date_time.hpp>

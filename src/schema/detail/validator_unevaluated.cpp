@@ -1,3 +1,19 @@
+/**
+ * @file validator_unevaluated.cpp
+ * @brief unevaluatedProperties and unevaluatedItems, evaluated strictly last.
+ *
+ * Both keywords are "late": they replay the annotation log of the node's own
+ * subtree, starting at `checkpoint` (the log size when check_node began) and
+ * filtering by instance index, then apply their schema to whatever no sibling
+ * applicator claimed. Two consequences are load-bearing:
+ *
+ *  - the log must be collected even for `flag` output, which is why the compiler
+ *    raises has_unevaluated_keywords_ for any graph that contains these keywords;
+ *  - a missing pattern matcher makes the answer unknowable. The run is then
+ *    marked incomplete instead of guessing: guessing "uncovered" would report a
+ *    false failure, guessing "covered" a false pass.
+ */
+
 #include <string_view>
 #include <vector>
 
@@ -39,6 +55,10 @@ bool ValidationRun::check_unevaluated_properties(const SchemaNode& node, ValueVi
   }
 
   std::vector<std::string_view> evaluated;
+  // `checkpoint` marks this node's entry in the annotation log; only
+  // annotations from its own subtree may count as evaluated here. Matching is by
+  // arena index rather than by location string: it is cheaper, and within one
+  // path every node has a unique index, so it is also exact.
   for (std::size_t index = checkpoint; index < annotations_.size(); ++index) {
     const Annotation& annotation = annotations_[index];
     if (annotation.instance_index != instance.index()) {
@@ -91,6 +111,8 @@ bool ValidationRun::check_unevaluated_items(const SchemaNode& node, ValueView in
     if (annotation.keyword == "items" || annotation.keyword == "unevaluatedItems") {
       const auto* flag = std::get_if<bool>(&annotation.value.data);
       if (flag != nullptr && *flag) {
+        // `items: true` evaluates every position past prefixItems, so there
+        // is nothing left for unevaluatedItems to check.
         all_evaluated = true;
       }
     } else if (annotation.keyword == "prefixItems") {

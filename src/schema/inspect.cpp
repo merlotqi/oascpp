@@ -1,3 +1,22 @@
+/**
+ * @file inspect.cpp
+ * @brief Static queries over a compiled graph, for bindings and code generation.
+ *
+ * type_hint() computes the set of instance types a schema can accept, as far as
+ * the static graph determines it, by walking the static edges ($ref,
+ * $dynamicRef's static target, allOf, anyOf, oneOf, if/then/else, enum, const)
+ * and intersecting the result at every conjunction. It is an approximation in two
+ * known ways: `not` is ignored, because it can only narrow at runtime, and a
+ * $dynamicRef is followed to its static target, because the dynamic scope does not
+ * exist at compile time. Ignoring `not` errs towards "possible"; the dynamic
+ * target may err in either direction. A cycle contributes "any" and ends the walk.
+ *
+ * The member lookups (property_schemas / item_schemas) are conservative in the
+ * other direction: they return every schema that could apply, so a caller never
+ * misses a constraint. try_direct_* are the precise fast path, valid only when the
+ * schema has no composition or pattern keywords in the way.
+ */
+
 #include <algorithm>
 #include <oascpp/detail/small_vector.hpp>
 #include <oascpp/schema/inspect.hpp>
@@ -79,6 +98,12 @@ std::uint8_t kind_mask(const ValueView& value) noexcept {
   return 0;
 }
 
+/**
+ * Computes the type hint for one node by intersecting the constraints of every
+ * static edge. `visiting_` is a path stack, not a global visited set: the same
+ * schema may legitimately be reached twice on different branches, and only a
+ * repeat on the current path is a cycle.
+ */
 class HintWalker {
  public:
   explicit HintWalker(const CompiledSchema& schema) : schema_(schema) {}
@@ -152,6 +177,16 @@ class HintWalker {
   oascpp::detail::SmallVector<SchemaId, 32> visiting_;
 };
 
+/**
+ * Conservative member walker: collects every schema that could apply to a name
+ * (or an index), following $ref, allOf, anyOf and oneOf, and stopping at a
+ * visited set so a recursive schema terminates.
+ *
+ * It cannot evaluate patterns, so every patternProperties entry is reported as
+ * potentially applicable, and a name that is not in `properties` is reported
+ * against additionalProperties as well: at runtime it might match no pattern and
+ * fall through. Callers get a superset, never a subset.
+ */
 class MemberWalker {
  public:
   MemberWalker(const CompiledSchema& schema, std::vector<SchemaId>& out, std::string_view name, bool by_index,
@@ -251,8 +286,23 @@ std::vector<SchemaId> item_schemas(const CompiledSchema& schema, SchemaId id, st
   return out;
 }
 
+/**
+ * Precise fast path: follows a chain of pure $refs and returns the one schema that
+ * governs `name`, including a fall-through to additionalProperties.
+ *
+ * Returns false, meaning "ask property_schemas() instead", as soon as anything
+ * imprecise is in the way: a dynamic ref, a composition, or patternProperties.
+ * `out` is set to no_schema when the chain ends at a schema that declares no such
+ * property and no additionalProperties, i.e. the member is unconstrained.
+ *
+ * The binary search below requires `properties` to be sorted, which the compiler
+ * guarantees for maps with more than one entry (compile_member_map). That is the
+ * only reason the small-map linear scan and the large-map search can coexist.
+ */
 bool try_direct_property_schema(const CompiledSchema& schema, SchemaId id, std::string_view name,
                                 SchemaId& out) noexcept {
+  // A $ref chain longer than this is treated as "not direct": the bound keeps a
+  // pathological graph from turning inspection into an unbounded walk.
   constexpr std::size_t kMaxRefHops = 32;
   for (std::size_t hop = 0; hop < kMaxRefHops; ++hop) {
     if (!schema.contains(id)) {
@@ -304,6 +354,9 @@ bool try_direct_property_schema(const CompiledSchema& schema, SchemaId id, std::
   return false;
 }
 
+// Same contract as try_direct_property_schema, for positional lookup: prefixItems
+// covers the first N positions and items covers the rest. Returns false when a
+// composition or dynamic ref makes the answer ambiguous.
 bool try_direct_item_schema(const CompiledSchema& schema, SchemaId id, std::size_t index, SchemaId& out) noexcept {
   constexpr std::size_t kMaxRefHops = 32;
   for (std::size_t hop = 0; hop < kMaxRefHops; ++hop) {

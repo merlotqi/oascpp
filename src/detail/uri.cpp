@@ -1,3 +1,18 @@
+/**
+ * @file uri.cpp
+ * @brief RFC 3986 reference resolution, reduced to what $ref actually needs.
+ *
+ * parse_uri() splits a reference into the five components plus presence flags;
+ * resolve_uri() is section 5.2.2 (transformations) on top of 5.2.4
+ * (remove_dot_segments); percent_decode() is applied to fragments only, never to
+ * a whole reference, because decoding a path before splitting it would turn an
+ * encoded '/' into a separator.
+ *
+ * canonical_uri() is a registry-key helper, not RFC normalisation: it strips the
+ * fragment and nothing else. Scheme and authority case folding is left alone, so
+ * two spellings of the same host remain two registry keys.
+ */
+
 #include "uri.hpp"
 
 #include <cstddef>
@@ -96,6 +111,8 @@ ParsedUri parse_uri(std::string_view input) {
     rest = rest.substr(0, question);
   }
 
+  // A scheme is only recognised at the very start and only when it has the
+  // RFC 3986 shape; a ':' inside a path must not be mistaken for one.
   const std::size_t colon = rest.find(':');
   if (colon != std::string_view::npos && colon > 0) {
     bool valid = is_alpha(rest[0]);
@@ -108,6 +125,8 @@ ParsedUri parse_uri(std::string_view input) {
     }
   }
 
+  // Keep the flag separate from authority.empty(): "//" has an authority that
+  // is present but empty, which matters when recomposing and resolving refs.
   if (rest.size() >= 2 && rest[0] == '/' && rest[1] == '/') {
     uri.has_authority = true;
     const std::string_view after = rest.substr(2);
@@ -126,6 +145,8 @@ ParsedUri parse_uri(std::string_view input) {
 }
 
 std::string remove_dot_segments(std::string_view path) {
+  // RFC 3986 section 5.2.4, applied verbatim: each branch rewrites the input
+  // prefix and only the final branch copies a segment into the output.
   std::string input(path);
   std::string output;
   while (!input.empty()) {
@@ -179,6 +200,8 @@ std::string resolve_uri(std::string_view base, std::string_view reference) {
       target.query = ref.query;
     } else {
       if (ref.path.empty()) {
+        // An empty reference path inherits the base query as well as its path;
+        // only an explicit '?' replaces the query.
         target.path = base_uri.path;
         if (ref.has_query) {
           target.has_query = true;
@@ -202,12 +225,16 @@ std::string resolve_uri(std::string_view base, std::string_view reference) {
     target.scheme = base_uri.scheme;
   }
 
+  // The fragment always comes from the reference, even when it supplies no
+  // other URI component; an empty reference therefore keeps only the base URI.
   target.has_fragment = ref.has_fragment;
   target.fragment = ref.fragment;
   return recompose(target);
 }
 
 std::string canonical_uri(std::string_view uri) {
+  // Registry keys and document URIs never carry a fragment; the fragment is a
+  // pointer into the document and is resolved separately.
   const std::size_t hash = uri.find('#');
   return std::string(uri.substr(0, hash == std::string_view::npos ? uri.size() : hash));
 }
@@ -223,6 +250,8 @@ std::string percent_decode(std::string_view input) {
   std::string out;
   out.reserve(input.size());
   for (std::size_t index = 0; index < input.size(); ++index) {
+    // Invalid or truncated escapes are preserved verbatim; reference
+    // resolution must not fail because of a malformed percent sequence.
     if (input[index] == '%' && index + 2 < input.size()) {
       const int high = hex_value(input[index + 1]);
       const int low = hex_value(input[index + 2]);

@@ -1,16 +1,14 @@
-#pragma once
+/**
+ * @file compiler.hpp
+ * @brief Schema compiler and incremental compile session.
+ *
+ * Turns schema documents into the immutable graph in compiled_schema.hpp.
+ * Each source node is compiled once and memoised by arena index; $ref targets
+ * are resolved eagerly, so unresolved references are compile errors and cycles
+ * terminate. Source documents are borrowed and must outlive the result.
+ */
 
-// Schema compiler: turns a JSON Schema document into the flat, immutable graph
-// described in compiled_schema.hpp.
-//
-// Design notes:
-//   * every source schema node is compiled exactly once and memoised by its
-//     arena index, so recursive $ref graphs terminate;
-//   * $ref is resolved eagerly at compile time; unresolvable references are
-//     compile errors rather than runtime surprises;
-//   * the source document is borrowed by pointer and must outlive the result;
-//   * pools are appended to in contiguous batches, so a SchemaRun never
-//     interleaves with a nested compile.
+#pragma once
 
 #include <cstddef>
 #include <cstdint>
@@ -30,14 +28,18 @@
 namespace oascpp::schema {
 
 // A vocabulary whose keywords are captured verbatim as annotations and never
-// change validation outcome. Activation follows D7: the OAS 3.1 base vocabulary
-// is built in (index 0) and every openapi31 resource activates it; other
-// vocabularies activate when the resource's meta-schema lists their URI.
+// change validation outcome. Activation follows D7 (see
+// docs/superpowers/specs/2026-12-11-schema-foundations-for-api-backends-design.md):
+// the OAS 3.1 base vocabulary is built in (index 0) and every openapi31 resource
+// activates it; other vocabularies activate when the resource's meta-schema lists
+// their URI.
+/** @brief Vocabulary whose keywords are captured as annotations, never validated. */
 struct ExtensionVocabulary {
   std::string uri;
   std::vector<std::string> keywords;
 };
 
+/** @brief Limits and injection seams for schema compilation. */
 struct CompileOptions {
   Dialect dialect = Dialect::draft2020_12;
   // Dialect for resources that declare no $schema. This is the hook for the
@@ -58,8 +60,16 @@ struct CompileOptions {
   std::vector<ExtensionVocabulary> extension_vocabularies;
 };
 
+/** @brief One-shot compiler for a single schema document. */
 class SchemaCompiler {
  public:
+  /**
+   * @brief Compiles the schema at @p root into an immutable graph.
+   * @param document Owning document; must outlive the returned graph.
+   * @param root Schema node to compile, usually document.root().
+   * @param options Dialect, limits and external-document seams.
+   * @return Compiled graph, or a compile error such as unresolved_reference.
+   */
   [[nodiscard]] static Result<CompiledSchema> compile(const ParsedDocument& document, ValueView root,
                                                       const CompileOptions& options = CompileOptions());
 
@@ -100,8 +110,9 @@ class SchemaCompiler {
 
   // --- schema resources ---------------------------------------------------
 
-  // Fixes the dialect and vocabulary set of one resource, following the D3
-  // rules: declared $schema, else inherit from the enclosing resource, else
+  // Fixes the dialect and vocabulary set of one resource, following the D3 rules
+  // (docs/superpowers/specs/2026-12-11-schema-foundations-for-api-backends-design.md):
+  // declared $schema, else inherit from the enclosing resource, else
   // CompileOptions::default_dialect, else CompileOptions::dialect.
   void resolve_resource_dialect(ResourceId id, ValueView resource_root, ResourceId enclosing_resource,
                                 std::string_view uri);
@@ -260,9 +271,10 @@ class SchemaCompiler {
   std::size_t depth_ = 0;
 };
 
-// Incremental compile session. Callers register extra documents and entry
-// points one at a time; every entry shares one memoised graph, so a $ref that
-// targets an already-registered entry reuses that exact node.
+/**
+ * @brief Incremental compiler that shares one memoised graph across entry points.
+ * @note A $ref targeting an already-registered entry reuses that exact node.
+ */
 class SchemaCompileSession {
  public:
   explicit SchemaCompileSession(const ParsedDocument& root_document, CompileOptions options = CompileOptions());
@@ -273,18 +285,20 @@ class SchemaCompileSession {
   SchemaCompileSession(const SchemaCompileSession&) = delete;
   SchemaCompileSession& operator=(const SchemaCompileSession&) = delete;
 
-  // Registers a document under a URI and returns its document index.
+  /** @brief Registers @p document under @p uri; returns its document index. */
   [[nodiscard]] Result<std::uint32_t> add_document(std::string_view uri,
                                                    std::shared_ptr<const ParsedDocument> document);
 
-  // Compiles the schema at a location and registers it as an entry point.
-  // Registering the same location twice returns the same SchemaId.
+  /**
+   * @brief Compiles the schema at @p location and registers it as an entry point.
+   * @note Registering the same location twice returns the same SchemaId.
+   */
   [[nodiscard]] Result<SchemaId> add_entry(DocumentRef location, std::string_view base_uri = {});
 
-  // Resolves a reference against a base URI and registers the target as an entry.
+  /** @brief Resolves @p reference against @p base_uri and registers the target as an entry. */
   [[nodiscard]] Result<SchemaId> add_entry_by_reference(std::string_view reference, std::string_view base_uri);
 
-  // Finalizes the graph. The session must not be used afterwards.
+  /** @brief Finalizes the graph; the session must not be used afterwards. */
   [[nodiscard]] Result<CompiledSchema> finish() &&;
 
  private:
@@ -302,7 +316,7 @@ class SchemaCompileSession {
   bool finished_ = false;
 };
 
-// Convenience wrapper for the common case.
+/** @brief Convenience wrapper around SchemaCompiler::compile(). */
 [[nodiscard]] Result<CompiledSchema> compile_schema(const ParsedDocument& document, ValueView root,
                                                     const CompileOptions& options = CompileOptions());
 

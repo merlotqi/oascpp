@@ -1,3 +1,17 @@
+/**
+ * @file compiler_keyword_string_array.cpp
+ * @brief String, format and array keyword readers.
+ *
+ * `format` is gated on the annotation *or* the assertion vocabulary. 2020-12
+ * makes it an annotation by default, but the name still has to be captured at
+ * compile time so that a caller can choose to assert it during validation.
+ *
+ * `items` is the one keyword whose meaning changes across dialects: an array
+ * value is the legacy tuple form (draft4 through draft7) and is rewritten here
+ * into prefixItems + additionalItems, which is the only shape the validator
+ * understands. No other keyword is normalised this way.
+ */
+
 #include <oascpp/schema/compiler.hpp>
 
 namespace oascpp::schema {
@@ -107,7 +121,9 @@ void SchemaCompiler::read_array_keywords(SchemaNode& node, ValueView view) {
           fail(ErrorCode::schema_invalid, "items must be a schema in this dialect");
           return;
         }
-        // Legacy tuple form (draft4 through draft7).
+        // Legacy tuple form (draft4 through draft7): `items` holds one schema per
+        // position and `additionalItems` covers the rest. Reuse the 2020-12 slots
+        // so the validator needs no second code path.
         node.prefix_items = compile_schema_run(items, "items");
         if (failed_) {
           return;

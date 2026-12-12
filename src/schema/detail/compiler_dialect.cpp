@@ -1,3 +1,19 @@
+/**
+ * @file compiler_dialect.cpp
+ * @brief Per-resource dialect and vocabulary resolution.
+ *
+ * The precedence chain is fixed and documented as D3 in
+ * docs/superpowers/specs/2026-12-11-schema-foundations-for-api-backends-design.md:
+ * a declared $schema wins, otherwise the enclosing resource's dialect is
+ * inherited, otherwise CompileOptions::default_dialect, otherwise
+ * CompileOptions::dialect, otherwise 2020-12.
+ *
+ * A custom meta-schema is treated as 2020-12 and its $vocabulary decides which
+ * keyword families are active. An unknown vocabulary that is declared required
+ * fails the compile; an unknown optional one is ignored, which is what the
+ * specification asks for.
+ */
+
 #include <algorithm>
 #include <oascpp/schema/compiler.hpp>
 #include <utility>
@@ -37,7 +53,9 @@ void SchemaCompiler::resolve_resource_dialect(ResourceId id, ValueView resource_
   if (dialect == Dialect::auto_detect && !custom_meta) {
     if (enclosing_resource != no_resource && enclosing_resource < schema_.resources_.size()) {
       // A resource without its own $schema speaks the dialect of the resource
-      // that lexically contains it.
+      // that lexically contains it. The vocabulary set travels with the dialect:
+      // inheriting one without the other would activate keywords the enclosing
+      // resource never declared.
       dialect = schema_.resources_[enclosing_resource].dialect;
       vocabularies = schema_.resources_[enclosing_resource].vocabularies;
       inherit_extensions = true;
@@ -121,6 +139,8 @@ bool SchemaCompiler::read_meta_schema_vocabularies(ResourceId id, std::string_vi
   const ValueView meta_root = meta->root();
   const ValueView vocabulary = meta_root.is_object() ? meta_root.find("$vocabulary") : ValueView();
   if (!vocabulary.valid() || !vocabulary.is_object()) {
+    // No $vocabulary means "the defaults of the dialect apply"; out_vocabularies
+    // is left untouched so the caller keeps what it seeded.
     return true;
   }
 

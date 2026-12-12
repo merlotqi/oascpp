@@ -1,3 +1,8 @@
+/**
+ * @file small_vector.hpp
+ * @brief Internal fixed-capacity vector used for per-call stacks on validation and decode hot paths.
+ */
+
 #pragma once
 
 #include <array>
@@ -7,6 +12,13 @@
 
 namespace oascpp::detail {
 
+/**
+ * @brief Vector that keeps up to N elements inline and moves to heap storage only when exceeded.
+ * @tparam T Element type; must be default-constructible and movable.
+ * @tparam N Number of elements stored inline before promotion to the heap.
+ * @note No allocation occurs while size() <= N. Promotion invalidates references,
+ *       pointers and iterators obtained before the move.
+ */
 template <class T, std::size_t N>
 class SmallVector {
  public:

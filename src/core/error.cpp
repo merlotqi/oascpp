@@ -1,9 +1,24 @@
+/**
+ * @file error.cpp
+ * @brief ErrorPath rendering and ValidationResult bookkeeping.
+ *
+ * ValidationResult tracks three states that callers must not conflate: invalid
+ * (an error was recorded, or mark_invalid() was called without recording one),
+ * incomplete (an applicable assertion could not be evaluated at all), and
+ * ok() == valid && complete. `incomplete` exists so that a missing pattern
+ * matcher or format checker degrades to "unknown" instead of a silent pass.
+ *
+ * ErrorPath is materialised only on failure paths: building the token vector
+ * allocates, and a successful validation must not pay for it.
+ */
+
 #include <oascpp/error.hpp>
 
 namespace oascpp {
 
 ErrorPath& ErrorPath::push_key(std::string_view key) {
   Token token;
+  // An empty member name is still a token: to_string() must emit the '/'.
   if (!key.empty()) {
     token.key.assign(key.data(), key.size());
   }
@@ -44,6 +59,8 @@ std::string ErrorPath::to_string() const {
   return out;
 }
 
+// A skipped assertion makes the result unusable as a pass, even when no error
+// was recorded (e.g. an applicable pattern without a matcher).
 bool ValidationResult::ok() const noexcept { return valid_ && complete_; }
 
 ValidationResult::operator bool() const noexcept { return ok(); }
@@ -75,6 +92,8 @@ void ValidationResult::mark_incomplete() noexcept { complete_ = false; }
 
 void ValidationResult::reserve(std::size_t count) { errors_.reserve(count); }
 
+// Code-only variant used by callers that have no message to add; the resulting
+// ValidationError has an empty message but still counts towards error_count().
 void ValidationResult::add(ErrorCode code) {
   ValidationError error;
   error.code = code;

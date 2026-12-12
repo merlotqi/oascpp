@@ -1,3 +1,19 @@
+/**
+ * @file validator_object.cpp
+ * @brief Object assertions: size, required, and the member applicators.
+ *
+ * check_object() runs in three stages: the cheap count assertions, one pass over
+ * the instance members that applies properties / patternProperties /
+ * additionalProperties and records which names each one evaluated, then the
+ * required and dependent checks that need the complete member set. The evaluated
+ * names are emitted as annotations at the end of check_object, before
+ * unevaluatedProperties gets to look at them.
+ *
+ * `required` is tracked with a 64-bit mask when the list is short enough and by
+ * instance.contains() per name otherwise. Both paths must produce identical
+ * diagnostics, including the access-mode exemption for readOnly/writeOnly.
+ */
+
 #include <cstdint>
 #include <string_view>
 #include <vector>
@@ -8,6 +24,10 @@ namespace oascpp::schema {
 namespace detail {
 namespace {
 
+// Binary-searches only when the run is long enough to pay off, and relies on the
+// compiler having sorted and de-duplicated `required` (see compile_name_run).
+// Returns run.count to mean "absent", so callers compare against that rather than
+// against a sentinel id.
 [[nodiscard]] std::uint32_t find_required_index(const CompiledSchema& schema, const SchemaRun& run,
                                                 std::string_view key) noexcept {
   if (run.count <= 8) {
@@ -75,6 +95,9 @@ bool ValidationRun::check_object(const SchemaNode& node, ValueView instance, boo
   }
 
   const bool has_required = has_keyword(node.present, Keyword::required) && node.required.count > 0;
+  // Up to 64 required names are tracked in one bitmask; larger schemas fall
+  // back to instance.contains() per name. `all_required` is the saturation value
+  // for the mask, with the 64-name case special-cased to avoid a shift by 64.
   const bool use_required_mask = has_required && node.required.count <= 64;
   std::uint64_t seen_required = 0;
   const std::uint64_t all_required =
@@ -87,6 +110,8 @@ bool ValidationRun::check_object(const SchemaNode& node, ValueView instance, boo
   const bool has_pattern_properties = has_pattern_keywords && options_.pattern_matcher;
   const bool patterns_unavailable = has_pattern_keywords && !options_.pattern_matcher && size != 0;
   if (patterns_unavailable) {
+    // Without a matcher no property can be proven uncovered by
+    // patternProperties, so additionalProperties must not be applied.
     result_.mark_incomplete();
   }
 
@@ -140,6 +165,8 @@ bool ValidationRun::check_object(const SchemaNode& node, ValueView instance, boo
           continue;
         }
         const std::string_view name = schema_.name(schema_.name_at(node.required, index));
+        // In one exchange direction a readOnly/writeOnly property is not
+        // expected from the peer, so it cannot be a missing required field.
         if (options_.access_mode == AccessMode::request && property_has_access_flag(node, name, "readOnly")) {
           continue;
         }
@@ -175,6 +202,9 @@ bool ValidationRun::check_object(const SchemaNode& node, ValueView instance, boo
   }
 
   if (collecting) {
+    // One annotation per applicator, carrying the names it evaluated. Emitted
+    // after the member loop so a single vector move covers the whole object, and
+    // skipped when empty so unevaluatedProperties has nothing to scan.
     if (!declared_names.empty()) {
       emit("properties", instance, AnnotationValue(std::move(declared_names)));
     }
@@ -189,6 +219,8 @@ bool ValidationRun::check_object(const SchemaNode& node, ValueView instance, boo
   if (has_keyword(node.present, Keyword::property_names)) {
     for (const ValueView member : instance) {
       const std::string_view name = member.key();
+      // propertyNames validates the name itself as a string instance, not the
+      // member value, through the shared scratch-document path.
       const ValueView name_instance = make_string_view(name);
       ok = check_member(node.property_names, name_instance, name, record_errors) && ok;
     }

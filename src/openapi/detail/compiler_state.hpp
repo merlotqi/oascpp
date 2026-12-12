@@ -1,3 +1,12 @@
+/**
+ * @file compiler_state.hpp
+ * @brief Mutable state used while lowering an OpenAPI description into the AST.
+ *
+ * Schema-valued fields are registered in one SchemaCompileSession, while the
+ * non-schema objects (paths, operations, parameters, media types, responses)
+ * are parsed here into the model.hpp structs.
+ */
+
 #pragma once
 
 #include <cstdint>
@@ -15,6 +24,10 @@ namespace oascpp::openapi::detail {
 Result<std::string> read_optional_string(ValueView obj, std::string_view field_name);
 Result<bool> read_optional_bool(ValueView obj, std::string_view field_name, bool default_value = false);
 
+/**
+ * @brief Lowers the parsed description into Document and compiles all schemas.
+ * @note The compiler is single-use: compile() consumes its Document result.
+ */
 class OpenApiCompiler {
  public:
   OpenApiCompiler(std::shared_ptr<const ParsedDocument> root_doc, CompileOptions options, SpecProfile profile,
@@ -39,11 +52,15 @@ class OpenApiCompiler {
   CompileOptions options_;
   SpecProfile profile_;
   Result<schema::Dialect> default_dialect_;
+  // Parallel arrays: docs_ holds borrowed pointers for cheap lookup, owned_docs_
+  // keeps the documents alive, and doc_uris_ holds the base URI used to resolve
+  // $refs originating in each document.
   std::vector<const ParsedDocument*> docs_;
   std::vector<std::shared_ptr<const ParsedDocument>> owned_docs_;
   std::vector<std::string> doc_uris_;
   std::unordered_map<std::string, std::uint32_t> doc_by_uri_;
   schema::SchemaCompileSession session_;
+  // finish() is only needed when at least one schema entry was registered.
   bool has_schema_entries_ = false;
   Document doc_;
 };

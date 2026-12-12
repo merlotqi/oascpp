@@ -1,10 +1,15 @@
-#pragma once
+/**
+ * @file output.hpp
+ * @brief Annotation log and JSON Schema 2020-12 Standard Output Format surface.
+ *
+ * Kept separate from error.hpp so ValidationResult stays usable by Bindings and
+ * OpenAPI layers without pulling in DocumentRef, Annotation or OutputNode.
+ *
+ * The log itself is flat. `detailed` wraps those entries in one root OutputNode
+ * with two child lists; it does not build a fully nested 2020-12 output tree.
+ */
 
-// Annotation and Standard Output Format surface for JSON Schema 2020-12.
-//
-// The annotation log is deliberately schema-specific, so it lives here rather
-// than in oascpp/error.hpp: ValidationResult stays usable by Bindings and future
-// OpenAPI layers without pulling in DocumentRef, Annotation or OutputNode.
+#pragma once
 
 #include <cstddef>
 #include <cstdint>
@@ -19,16 +24,24 @@
 
 namespace oascpp::schema {
 
-// flag     - collect only what unevaluatedProperties/Items needs; no locations.
-// basic    - flat list of every annotation and error with standard locations.
-// detailed - hierarchical tree matching the 2020-12 Standard Output Format.
+/**
+ * @brief How much output the validation pass builds.
+ * @note flag collects only what unevaluated* needs; basic is a flat list of
+ *       every annotation and error with standard locations; detailed wraps the
+ *       same flat entries in a root OutputNode.
+ */
 enum class OutputFormat : std::uint8_t {
   flag = 0,
   basic = 1,
   detailed = 2,
 };
 
-// Compact variant covering applicator, assertion and metadata annotations.
+/**
+ * @brief Compact variant covering applicator, assertion and metadata annotations.
+ * @note bool: items/additionalProperties/readOnly; size_t: prefixItems count;
+ *       vector<string_view>: evaluated property names; vector<size_t>: contains
+ *       indices; DocumentRef: zero-copy metadata value such as title or default.
+ */
 struct AnnotationValue {
   AnnotationValue() = default;
   explicit AnnotationValue(bool value) : data(value) {}
@@ -37,15 +50,12 @@ struct AnnotationValue {
   explicit AnnotationValue(std::vector<std::size_t> value) : data(std::move(value)) {}
   explicit AnnotationValue(DocumentRef value) : data(value) {}
 
-  // bool                                    - items/additionalProperties/readOnly/...
-  // std::size_t                             - prefixItems covered count
-  // std::vector<std::string_view>           - evaluated object property names
-  // std::vector<std::size_t>                - evaluated array indices from contains
-  // DocumentRef                             - zero-copy metadata value (title, default, ...)
   std::variant<bool, std::size_t, std::vector<std::string_view>, std::vector<std::size_t>, DocumentRef> data;
 };
 
+/** @brief One keyword annotation from a validation pass. */
 struct Annotation {
+  /** @brief Keyword name, borrowed from the compiled schema text pool. */
   std::string_view keyword;
   // Arena index of the instance the annotation applies to; the fast lookup key
   // for unevaluatedProperties / unevaluatedItems.
@@ -53,11 +63,14 @@ struct Annotation {
   // Materialised JSON Pointers, populated for basic and detailed output only.
   std::string instance_location;
   std::string keyword_location;
+  // Reserved and currently always empty: the evaluator does not track a
+  // document-absolute base, so only the resource-relative keyword location is
+  // known. The field exists so that filling it later is not a layout break.
   std::string absolute_keyword_location;
   AnnotationValue value;
 };
 
-// One node of the hierarchical 2020-12 Standard Output Format tree.
+/** @brief One node of the shallow Standard Output Format representation. */
 struct OutputNode {
   bool valid = true;
   std::string keyword_location;
@@ -69,8 +82,11 @@ struct OutputNode {
   std::vector<OutputNode> annotations;
 };
 
-// Validation outcome plus the annotation log and optional output tree. Forwarding
-// helpers keep call sites that only care about validity unchanged.
+/**
+ * @brief Validation outcome plus the annotation log and optional output wrapper.
+ * @note Forwarding helpers keep call sites that only care about validity unchanged.
+ *       keyword and value views borrow from the compiled schema and source documents.
+ */
 class EvaluationResult {
  public:
   EvaluationResult() = default;
@@ -87,7 +103,7 @@ class EvaluationResult {
   ValidationResult validation;
   // Populated when output_format is basic or detailed.
   std::vector<Annotation> annotations;
-  // Populated when output_format is detailed.
+  // Populated when output_format is detailed; a root with flat child lists.
   std::optional<OutputNode> output;
 };
 

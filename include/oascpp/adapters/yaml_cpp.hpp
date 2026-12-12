@@ -1,7 +1,11 @@
-#pragma once
+/**
+ * @file yaml_cpp.hpp
+ * @brief Opt-in yaml-cpp adapter; compiles to nothing when the library is absent.
+ *
+ * Scalars are typed with the YAML 1.2 Core Schema; quoted scalars stay strings.
+ */
 
-// yaml-cpp adapter. The header compiles to nothing unless yaml-cpp is
-// reachable, so the core library keeps zero third-party dependencies.
+#pragma once
 
 #include <cerrno>
 #include <cmath>
@@ -147,8 +151,12 @@ inline DocumentBuilder::NodeId build_node(DocumentBuilder& builder, const ::YAML
   return builder.make_null();
 }
 
-// Parses YAML text into an arena document. Backend exceptions propagate; use
-// try_parse to get a Result instead.
+/**
+ * @brief Parses YAML text into an arena document.
+ * @param input YAML text.
+ * @param max_depth Maximum nesting depth accepted by the translator.
+ * @note Backend exceptions propagate; use try_parse() for a Result instead.
+ */
 inline ParsedDocument parse(std::string_view input, std::size_t max_depth = 128) {
   const ::YAML::Node parsed = ::YAML::Load(std::string(input));
 
@@ -159,8 +167,7 @@ inline ParsedDocument parse(std::string_view input, std::size_t max_depth = 128)
   return builder.finish();
 }
 
-// Non-throwing variant. Only backend and structural translation failures are
-// reported; a successful parse produces a document.
+/** @brief Non-throwing variant of parse(); reports failures as ErrorCode::parse_error. */
 inline Result<ParsedDocument> try_parse(std::string_view input, std::size_t max_depth = 128) noexcept {
   try {
     return parse(input, max_depth);

@@ -1,3 +1,8 @@
+/**
+ * @file decode_helpers.hpp
+ * @brief Shared decode context and integer/default helpers for both binding paths.
+ */
+
 #pragma once
 
 #include <cmath>
@@ -22,6 +27,10 @@ struct DecodeLocationToken {
   bool is_index = false;
 };
 
+/**
+ * @brief Per-decode diagnostics and schema context.
+ * @note Path tokens use inline storage on the success path; ErrorPath is built only on failure.
+ */
 struct DecodeContext {
   oascpp::detail::SmallVector<DecodeLocationToken, 32> tokens;
   ValidationResult errors;

@@ -1,10 +1,12 @@
-#pragma once
+/**
+ * @file std_regex.hpp
+ * @brief Opt-in std::regex based PatternMatcher.
+ *
+ * This header is deliberately not compiled into the library: including it
+ * pulls in <regex> and its code bloat, which the core avoids on purpose.
+ */
 
-// Opt-in std::regex based PatternMatcher.
-//
-// This header is deliberately NOT part of liboascpp: including it pulls in
-// <regex> and its code bloat, which the core library avoids on purpose. Users
-// who want ECMAScript patterns in production trade that cost knowingly.
+#pragma once
 
 #include <oascpp/schema/validator.hpp>
 #include <regex>

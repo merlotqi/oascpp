@@ -1,6 +1,9 @@
-#pragma once
+/**
+ * @file binding.hpp
+ * @brief Umbrella header for runtime and compile-time C++ bindings.
+ */
 
-// Umbrella header for C++ struct, enum, custom, and discriminated-variant bindings.
+#pragma once
 
 #include <oascpp/binding/bindings.hpp>
 #include <oascpp/binding/static_binding.hpp>

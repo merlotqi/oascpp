@@ -1,3 +1,8 @@
+/**
+ * @file validator.hpp
+ * @brief Validation entry points and per-run options.
+ */
+
 #pragma once
 
 #include <cstddef>
@@ -10,20 +15,31 @@
 
 namespace oascpp::schema {
 
+/** @brief Called as (pattern, value); false means the string failed the pattern. */
 using PatternMatcher = std::function<bool(std::string_view, std::string_view)>;
+/** @brief Called as (format, value); false means the string failed the format. */
 using FormatChecker = std::function<bool(std::string_view, std::string_view)>;
 
 // Which side of an operation an instance represents. OpenAPI's readOnly means
 // "responses only" and writeOnly "requests only"; `none` treats both as plain
 // annotations.
+/** @brief Which side of an exchange the instance represents, for readOnly/writeOnly enforcement. */
 enum class AccessMode : std::uint8_t {
   none = 0,
   request = 1,
   response = 2,
 };
 
+/**
+ * @brief Per-run options controlling output, optional callbacks and access direction.
+ * @note Without pattern_matcher, an applicable pattern leaves the result incomplete;
+ *       the same holds for an asserted format without format_checker. max_errors
+ *       caps stored diagnostics but never turns a failure into a pass.
+ */
 struct ValidationOptions {
+  /** @brief Maximum schema/instance nesting depth; exceeding it reports schema_invalid. */
   std::size_t max_depth = 512;
+  /** @brief Maximum number of stored diagnostics; validity is still tracked. */
   std::size_t max_errors = 100;
   PatternMatcher pattern_matcher;
   FormatChecker format_checker;
@@ -37,19 +53,21 @@ struct ValidationOptions {
   AccessMode access_mode = AccessMode::none;
 };
 
+/**
+ * @brief Validates instances against one compiled graph.
+ * @note The compiled graph is immutable, so one Validator can be shared across concurrent runs.
+ */
 class Validator {
  public:
   explicit Validator(const CompiledSchema& schema, ValidationOptions options = ValidationOptions());
 
   [[nodiscard]] ValidationResult validate(ValueView instance) const;
 
-  // Validates the instance against one entry of the compiled graph instead of
-  // the graph root. A handle that is not part of the graph reports
-  // ErrorCode::schema_invalid.
+  // Validates against a named entry of the graph instead of its root. A handle
+  // outside the graph reports ErrorCode::schema_invalid.
   [[nodiscard]] ValidationResult validate(SchemaId entry, ValueView instance) const;
 
-  // Same validation pass, plus the annotation log and optional Standard Output
-  // Format tree selected by options.output_format.
+  // Same pass as validate(), plus the annotation log and optional output tree.
   [[nodiscard]] EvaluationResult evaluate(ValueView instance) const;
   [[nodiscard]] EvaluationResult evaluate(SchemaId entry, ValueView instance) const;
 
@@ -58,6 +76,7 @@ class Validator {
   ValidationOptions options_;
 };
 
+// Free-function equivalents of the Validator methods.
 [[nodiscard]] ValidationResult validate(const CompiledSchema& schema, ValueView instance,
                                         const ValidationOptions& options = ValidationOptions());
 

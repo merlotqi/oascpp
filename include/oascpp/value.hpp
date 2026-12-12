@@ -1,8 +1,13 @@
-#pragma once
+/**
+ * @file value.hpp
+ * @brief Core parser-independent value model: an owning arena and borrowed views.
+ *
+ * A ParsedDocument owns one flat node arena; a ValueView is a two-field,
+ * trivially copyable view into it. Every layer above this one works exclusively
+ * with ValueView, so JSON backends only have to build an arena.
+ */
 
-// Core value model. A ParsedDocument owns one flat node arena; a ValueView is a
-// two-field, trivially copyable view into it. Every layer above this one works
-// exclusively with ValueView, so JSON backends only have to build an arena.
+#pragma once
 
 #include <cstddef>
 #include <cstdint>
@@ -45,9 +50,11 @@ enum class ValueKind : std::uint8_t {
   return "unknown";
 }
 
-// Numeric access that never silently truncates. Integers wider than int64 keep
-// is_unsigned == true and stay exact in as_unsigned; as_signed is then 0. Real
-// values live in as_real.
+/**
+ * @brief Unified numeric view that never silently truncates.
+ * @note Integers wider than int64 keep is_unsigned set and stay exact in
+ *       as_unsigned; as_signed is then zero. Real values live in as_real.
+ */
 struct NumberView {
   bool is_integer = false;
   bool is_unsigned = false;
@@ -96,6 +103,10 @@ struct Node {
 class ValueView;
 class DocumentBuilder;
 
+/**
+ * @brief Owning flat arena for one parsed JSON or YAML document.
+ * @note Moving the document is safe for existing views; mutating it while a view exists is not.
+ */
 class ParsedDocument {
  public:
   ParsedDocument() = default;
@@ -114,17 +125,24 @@ class ParsedDocument {
   std::vector<char> chars_;
 };
 
-// A borrowed view. It stays valid as long as the owning ParsedDocument is alive
-// (moving the document is fine, mutating it while a view exists is not).
+/**
+ * @brief Borrowed view of one arena node.
+ * @note Valid while the owning ParsedDocument is alive; moving the document is fine,
+ *       mutating it while a view exists is not.
+ */
 class ValueView {
  public:
   constexpr ValueView() noexcept = default;
+
+  /**
+   * @brief Constructs a view from a document and arena index.
+   * @note @p doc must outlive the view.
+   */
   constexpr ValueView(const ParsedDocument* doc, std::uint32_t index) noexcept : doc_(doc), index_(index) {}
 
   [[nodiscard]] bool valid() const noexcept;
 
-  // Arena index of this view. Stable for the lifetime of the document, so it is
-  // usable as a memoisation key.
+  /** @brief Arena index, stable for the document lifetime and usable as a memoisation key. */
   [[nodiscard]] std::uint32_t index() const noexcept { return index_; }
 
   [[nodiscard]] ValueKind kind() const noexcept { return valid() ? node().kind : ValueKind::null_value; }
@@ -142,39 +160,42 @@ class ValueView {
   // Preconditions are documented rather than enforced: callers check kind()
   // first. Accessors on a mismatched kind return a zero value.
   [[nodiscard]] bool as_boolean() const noexcept;
-
   [[nodiscard]] std::int64_t as_integer() const noexcept;
-
   [[nodiscard]] double as_double() const noexcept;
-
   [[nodiscard]] NumberView as_number() const noexcept;
-
   [[nodiscard]] std::string_view as_string() const noexcept;
 
-  // Member name when this view was reached by iterating an object; empty at the
-  // root and for array elements.
+  /** @brief Member name when reached by iterating an object; empty at the root and for array elements. */
   [[nodiscard]] std::string_view key() const noexcept;
 
   [[nodiscard]] std::size_t size() const noexcept;
-
   [[nodiscard]] bool empty() const noexcept;
 
-  // Array element. Returns an invalid view when out of range or not an array.
+  /**
+   * @brief Returns the array element at @p index.
+   * @return An invalid view when out of range or not an array.
+   */
   [[nodiscard]] ValueView at(std::size_t index) const noexcept;
 
-  // Object member lookup. Linear today; becomes a sorted lookup once the arena
-  // grows a key index. Returns an invalid view when absent.
+  /**
+   * @brief Looks up the object member named @p key_name.
+   * @return An invalid view when absent or not an object.
+   * @note Lookup is linear today; a sorted key index may replace it later.
+   */
   [[nodiscard]] ValueView find(std::string_view key_name) const noexcept;
 
   [[nodiscard]] bool contains(std::string_view key_name) const noexcept;
 
   class Iterator;
 
-  // Iterates array elements and object members alike; use key() to read member
-  // names. begin() and end() are both empty for non-containers.
+  /**
+   * @brief Iterators over array elements or object members.
+   * @note For objects use key() on the yielded view. Both are empty for non-containers.
+   */
   [[nodiscard]] Iterator begin() const noexcept;
   [[nodiscard]] Iterator end() const noexcept;
 
+  /** @brief Structural equality; numbers compare numerically, so 1 == 1.0. */
   friend bool operator==(const ValueView& lhs, const ValueView& rhs) noexcept;
   friend bool operator!=(const ValueView& lhs, const ValueView& rhs) noexcept;
 
@@ -186,8 +207,10 @@ class ValueView {
   std::uint32_t index_ = 0;
 };
 
-// Forward iterator over the children of a container. It holds the container view
-// plus a position, so it stays valid exactly as long as the parent view does.
+/**
+ * @brief Forward iterator over the children of a container.
+ * @note Holds the parent view plus a position, so it stays valid exactly as long as the parent does.
+ */
 class ValueView::Iterator {
  public:
   Iterator() noexcept = default;
@@ -210,9 +233,10 @@ class ValueView::Iterator {
   std::size_t position_ = 0;
 };
 
-// Structural equality with JSON semantics, which differ from C++ equality in one
-// important way: numbers compare numerically across kinds, so 1 == 1.0. This is
-// what enum, const and uniqueItems need.
+/**
+ * @brief JSON structural equality: numbers compare numerically, so 1 == 1.0.
+ * @note This is the equality used by enum, const and uniqueItems.
+ */
 [[nodiscard]] bool deep_equal(const ValueView& lhs, const ValueView& rhs) noexcept;
 
 }  // namespace oascpp

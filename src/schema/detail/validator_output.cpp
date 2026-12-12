@@ -1,3 +1,13 @@
+/**
+ * @file validator_output.cpp
+ * @brief Flat annotation log to the shallow Standard Output Format tree.
+ *
+ * The log is flat by construction, so this is a regrouping pass, not a tree
+ * walk: diagnostics become the root's error children and annotations become its
+ * annotation children. A fully nested 2020-12 output tree would need per-node
+ * parent links that the evaluator deliberately does not keep.
+ */
+
 #include <utility>
 
 #include "validation_run.hpp"
@@ -6,6 +16,9 @@ namespace oascpp::schema {
 namespace detail {
 
 OutputNode build_output_tree(const ValidationResult& result, const std::vector<Annotation>& annotations) {
+  // The annotation log is flat (keywords and locations, no nesting), so the
+  // detailed output is a single root with one child per diagnostic/annotation.
+  // The root's validity mirrors the run: an incomplete run is not a pass.
   OutputNode root;
   root.valid = result.ok();
 

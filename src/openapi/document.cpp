@@ -1,3 +1,17 @@
+/**
+ * @file document.cpp
+ * @brief Query surface over a lowered Document, plus the validate_* entry points.
+ *
+ * Nothing here parses or validates structure: every function is a lookup or a
+ * delegation into schema::validate. Lookups are case-insensitive exactly where the
+ * specification says so (media types, HTTP methods, "Nxx" response ranges) and
+ * exact everywhere else (path templates, operation ids, component names).
+ *
+ * The validate_* family resolves a target schema first, then delegates, and
+ * defaults access_mode from the direction of the call so that a readOnly or
+ * writeOnly violation is caught without the caller having to opt in.
+ */
+
 #include <oascpp/openapi/document.hpp>
 #include <string>
 #include <string_view>
@@ -40,6 +54,8 @@ std::string_view strip_media_type(std::string_view mt) noexcept {
 }
 
 const MediaType* find_media_type_in(const std::vector<MediaType>& content, std::string_view media_type) noexcept {
+  // Media type names are case-insensitive and parameters such as "; charset"
+  // do not change which schema applies.
   const std::string_view needle = strip_media_type(media_type);
   for (const MediaType& entry : content) {
     if (ascii_iequals(strip_media_type(entry.media_type), needle)) {
@@ -64,6 +80,8 @@ std::string_view format_non_negative_int(int value, char (&buffer)[16]) noexcept
   return std::string_view(buffer + pos, sizeof(buffer) - pos);
 }
 
+// Target resolution uses Result<T> internally; validation callers expect a
+// ValidationResult, so lift a resolution failure into a diagnostic.
 ValidationResult make_error_result(const Error& error) {
   ValidationResult result;
   ValidationError validation_error;
@@ -84,6 +102,7 @@ const MediaType* Response::find_media_type(std::string_view media_type) const no
 }
 
 const Response* Operation::find_response(int status_code) const noexcept {
+  // Precedence matters: exact status, then "Nxx" range, then "default".
   if (status_code >= 0) {
     char exact_buf[16];
     const std::string_view exact = format_non_negative_int(status_code, exact_buf);
@@ -123,6 +142,13 @@ const Info& Document::info() const noexcept { return info_; }
 
 const schema::CompiledSchema& Document::schemas() const noexcept { return compiled_schemas_; }
 
+/**
+ * Resolves a DocumentRef to a view, in three tiers: the compiled schema graph
+ * first (it owns the root and every external document it loaded), then the
+ * OpenAPI compiler's own document list for files that contributed no schemas,
+ * then the root document as a last resort. Returning an invalid view instead of
+ * asserting keeps source_view() usable from diagnostics on a half-built Document.
+ */
 ValueView Document::source_view(schema::DocumentRef ref) const noexcept {
   if (compiled_schemas_.document_count() > ref.doc_index) {
     return compiled_schemas_.value_view(ref);
@@ -222,6 +248,8 @@ Result<schema::SchemaId> Document::resolve_response_body_target(const Operation*
   return mt->schema;
 }
 
+// Streaming item helpers deliberately require itemSchema; they never fall back
+// to the whole-body schema, which would validate the wrong unit of data.
 Result<schema::SchemaId> Document::resolve_request_item_target(const Operation* op, std::string_view media_type) const {
   if (op == nullptr) {
     return Error{ErrorCode::route_not_found, "Operation not found"};
@@ -259,6 +287,10 @@ Result<schema::SchemaId> Document::resolve_response_item_target(const Operation*
   return mt->item_schema;
 }
 
+// validate_schema() and the eight request/response overloads below are written out
+// by hand rather than generated: they are declared in the public header, and a
+// template would drag the resolve_* helpers into it. They differ only in the
+// resolver they call and the access mode they default to.
 ValidationResult Document::validate_schema(std::string_view schema_name, ValueView instance,
                                            schema::ValidationOptions options) const {
   const Result<schema::SchemaId> target = resolve_schema_target(schema_name);
@@ -274,6 +306,8 @@ ValidationResult Document::validate_request_body(std::string_view operation_id, 
   if (!target) {
     return make_error_result(target.error());
   }
+  // Defaulting only from `none` lets callers force response semantics on a
+  // request when they deliberately need to.
   if (options.access_mode == schema::AccessMode::none) {
     options.access_mode = schema::AccessMode::request;
   }

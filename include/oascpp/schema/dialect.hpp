@@ -1,10 +1,14 @@
-#pragma once
+/**
+ * @file dialect.hpp
+ * @brief Data-driven dialect and vocabulary profiles for the JSON Schema interpreter.
+ *
+ * One interpreter serves every dialect; what differs is data: which keywords
+ * exist, whether $ref siblings apply, how exclusive bounds are spelled, and
+ * whether nullable is a keyword. Keeping this as a table rather than a second
+ * compiler is deliberate.
+ */
 
-// JSON Schema and OpenAPI dialect profiles. One interpreter serves every
-// dialect; what differs is data:
-// which keywords exist, whether $ref siblings apply, how exclusive bounds are
-// spelled, and whether nullable is a keyword. Keeping this as a table rather
-// than a second compiler is deliberate.
+#pragma once
 
 #include <cstdint>
 #include <oascpp/value.hpp>
@@ -12,6 +16,7 @@
 
 namespace oascpp::schema {
 
+/** @brief Schema language variants understood by the compiler. */
 enum class Dialect : std::uint8_t {
   draft2020_12 = 0,
   draft2019_09,
@@ -24,9 +29,10 @@ enum class Dialect : std::uint8_t {
   auto_detect,
 };
 
-// One bit per standard 2020-12 vocabulary. A meta-schema's `$vocabulary` object
-// decides which of them are active, which is what lets a dialect drop whole
-// keyword families.
+/**
+ * @brief One bit per standard 2020-12 vocabulary.
+ * @note A meta-schema's $vocabulary object decides which families are active.
+ */
 enum VocabularyBit : std::uint16_t {
   vocab_none = 0,
   vocab_core = 1u << 0,
@@ -39,11 +45,15 @@ enum VocabularyBit : std::uint16_t {
   vocab_content = 1u << 7,
 };
 
-// Every standard vocabulary except format-assertion: 2020-12 declares `format`
-// as an annotation by default.
+/** @brief Standard vocabulary mask; format-assertion is excluded by default. */
 inline constexpr std::uint16_t vocab_standard = vocab_core | vocab_applicator | vocab_unevaluated | vocab_validation |
                                                 vocab_meta_data | vocab_format_annotation | vocab_content;
 
+/**
+ * @brief Maps a standard vocabulary URI to its bit.
+ * @param uri Vocabulary URI from a meta-schema's $vocabulary object.
+ * @return The corresponding VocabularyBit, or vocab_none when unrecognised.
+ */
 [[nodiscard]] inline std::uint16_t vocabulary_bit(std::string_view uri) noexcept {
   if (uri == "https://json-schema.org/draft/2020-12/vocab/core") {
     return vocab_core;
@@ -72,7 +82,11 @@ inline constexpr std::uint16_t vocab_standard = vocab_core | vocab_applicator | 
   return vocab_none;
 }
 
-// Vocabulary set assumed when no meta-schema narrows it down.
+/**
+ * @brief Default vocabulary mask for a dialect when no meta-schema narrows it.
+ * @param dialect Concrete dialect; auto_detect yields no vocabularies.
+ * @return Bit mask of active standard vocabularies.
+ */
 [[nodiscard]] inline std::uint16_t default_vocabularies(Dialect dialect) noexcept {
   switch (dialect) {
     case Dialect::draft2020_12:
@@ -85,8 +99,10 @@ inline constexpr std::uint16_t vocab_standard = vocab_core | vocab_applicator | 
   }
 }
 
-// Every flag below is something the interpreter has to branch on at runtime, so
-// the profile is plain data that can be selected per compiled schema.
+/**
+ * @brief Runtime behaviour switches selected per compiled schema resource.
+ * @note Every flag is branched on by the shared interpreter, not by a separate compiler.
+ */
 struct DialectProfile {
   Dialect dialect = Dialect::draft2020_12;
   bool supported = false;
@@ -128,6 +144,11 @@ struct DialectProfile {
   bool has_dependent_keywords = true;
 };
 
+/**
+ * @brief Returns the behaviour profile for a concrete dialect.
+ * @param dialect Dialect to describe; auto_detect has no profile of its own.
+ * @return Profile with supported set only for implemented dialects.
+ */
 [[nodiscard]] constexpr DialectProfile profile_for(Dialect dialect) noexcept {
   DialectProfile profile;
   profile.dialect = dialect;

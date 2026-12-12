@@ -1,3 +1,25 @@
+/**
+ * @file validator.cpp
+ * @brief The evaluation core: per-call state, recursion, and annotation log.
+ *
+ * ValidationRun is created per validate()/evaluate() call and owns every piece
+ * of mutable state, so a CompiledSchema is immutable and safe to share across
+ * threads. The recursion in check() carries three obligations:
+ *
+ *  - cycle safety: a (schema, instance) pair already on the active path returns
+ *    true without recursing, which is the greatest-fixpoint reading of a
+ *    recursive schema (a self-referential $ref cannot fail by itself);
+ *  - annotation transactionality: annotations_.size() is snapshotted before a
+ *    node and restored when it fails, so a failing branch never contributes
+ *    annotations to its parent's unevaluated* bookkeeping;
+ *  - bounded depth: options_.max_depth caps recursion before the host stack
+ *    does, so a hostile schema reports schema_invalid instead of crashing.
+ *
+ * The hot path allocates nothing: instance locations are materialised only when
+ * an annotation or an error is actually emitted, and the per-call stacks live in
+ * inline-capacity SmallVectors.
+ */
+
 #include <cmath>
 #include <oascpp/json_pointer.hpp>
 #include <oascpp/schema/validator.hpp>
@@ -9,6 +31,10 @@
 namespace oascpp::schema {
 namespace detail {
 
+// minLength/maxLength count code points, not bytes, so every byte that is not a
+// UTF-8 continuation byte (10xxxxxx) starts a new character. Invalid UTF-8 is not
+// rejected here; the instance is counted as well as it can be, matching the
+// behaviour of parsers that pass raw bytes through.
 std::size_t utf8_length(std::string_view text) noexcept {
   std::size_t count = 0;
   for (const char character : text) {
@@ -23,6 +49,9 @@ std::size_t utf8_length(std::string_view text) noexcept {
 ValidationRun::ValidationRun(const CompiledSchema& schema, const ValidationOptions& options)
     : schema_(schema), options_(options) {}
 
+// Three preconditions are reported as diagnostics instead of being asserted:
+// an invalid compiled graph, an entry id from a different graph, and an empty
+// instance are all caller mistakes that must not become undefined behaviour.
 ValidationResult ValidationRun::execute(SchemaId entry, ValueView instance) {
   if (!schema_.valid()) {
     ValidationError error;
@@ -49,6 +78,10 @@ ValidationResult ValidationRun::execute(SchemaId entry, ValueView instance) {
   return std::move(result_);
 }
 
+// The annotation log is handed over as-is (it borrows keyword and instance text
+// from the schema and the caller's arena, so it cannot be rebuilt later). The
+// Standard Output Format tree is derived only for `detailed`; `basic` consumers
+// read the flat log directly.
 EvaluationResult ValidationRun::execute_evaluate(SchemaId entry, ValueView instance) {
   EvaluationResult evaluation;
   evaluation.validation = execute(entry, instance);
@@ -59,6 +92,9 @@ EvaluationResult ValidationRun::execute_evaluate(SchemaId entry, ValueView insta
   return evaluation;
 }
 
+// `flag` output normally skips the log entirely. The exception is a graph that
+// contains unevaluated* keywords: those are evaluated at runtime from the log, so
+// the log has to be collected even though the caller asked for no output.
 bool ValidationRun::collect_annotations() const noexcept {
   return options_.output_format != OutputFormat::flag || schema_.has_unevaluated_keywords();
 }
@@ -67,6 +103,10 @@ bool ValidationRun::collect_access_annotations() const noexcept {
   return options_.access_mode != AccessMode::none && schema_.has_access_keywords();
 }
 
+// Locations are the expensive part of an annotation, so they are built here and
+// only when the requested output format actually carries them. `instance_index`
+// is always recorded: unevaluated* matches annotations by arena index, not by
+// location string.
 void ValidationRun::emit(std::string_view keyword, ValueView instance, AnnotationValue value) {
   Annotation annotation;
   annotation.keyword = keyword;
@@ -108,6 +148,21 @@ std::string ValidationRun::current_instance_location() const {
   return path;
 }
 
+/**
+ * The single recursive entry point. Every guard runs before anything is pushed,
+ * so each early return leaves the three stacks exactly as it found them:
+ *
+ *  - schema_stack_ feeds error schema paths and keyword locations;
+ *  - dynamic_scope_ records the resource chain a $dynamicRef may dispatch over;
+ *  - active_ holds the (schema, instance) pairs of the current path only, which
+ *    is what makes cycle detection path-local instead of graph-global.
+ *
+ * A repeated pair means the same schema is being applied to the same instance
+ * higher up the stack. Returning true is the greatest-fixpoint reading: a schema
+ * that only constrains itself recursively cannot fail on its own, so the
+ * recursive occurrence contributes nothing. Real assertions are still evaluated
+ * by the outer occurrence, so this never hides a failure.
+ */
 bool ValidationRun::check(SchemaId id, ValueView instance, bool record_errors) {
   if (id == no_schema || !instance.valid()) {
     return true;
@@ -116,9 +171,14 @@ bool ValidationRun::check(SchemaId id, ValueView instance, bool record_errors) {
     add(record_errors, ErrorCode::schema_invalid, "compiled schema reference is out of range");
     return false;
   }
+  // Snapshot taken before this node emits anything, so a failure can drop every
+  // annotation produced by its whole subtree in one resize(). Annotations from
+  // the parent are below this mark and therefore survive.
   const std::size_t checkpoint = annotations_.size();
   const SchemaNode& node = schema_.node(id);
   schema_stack_.push_back(id);
+  // Push only on a resource change: consecutive subschemas of the same resource
+  // must not each extend the dynamic scope, or $dynamicRef would see duplicates.
   const bool entered_resource = dynamic_scope_.empty() || dynamic_scope_.back() != node.resource_id;
   if (entered_resource) {
     dynamic_scope_.push_back(node.resource_id);
@@ -137,6 +197,9 @@ bool ValidationRun::check(SchemaId id, ValueView instance, bool record_errors) {
   const std::pair<SchemaId, std::uint32_t> visit(id, instance.index());
   for (const auto& active : active_) {
     if (active == visit) {
+      // Nothing has been emitted since `checkpoint` was taken, so unlike the
+      // depth-limit branch above, this return needs no rollback; the resize there
+      // is a no-op kept for symmetry with the failure path.
       if (entered_resource) {
         dynamic_scope_.pop_back();
       }
@@ -162,7 +225,9 @@ bool ValidationRun::check(SchemaId id, ValueView instance, bool record_errors) {
   }
   schema_stack_.pop_back();
   if (!ok) {
-    // A failing schema contributes no annotations to its parent.
+    // A failing schema contributes no annotations to its parent: anyOf/oneOf
+    // branches are meant to be transactional, and unevaluated* must not see
+    // properties claimed by a branch that did not hold.
     annotations_.resize(checkpoint);
   }
   return ok;
@@ -173,6 +238,8 @@ SchemaId ValidationRun::resolve_dynamic_ref(const SchemaNode& node) const {
     return node.dynamic_ref;
   }
   const std::string_view anchor = schema_.text(node.dynamic_anchor_off, node.dynamic_anchor_len);
+  // The scope stack runs outermost first, which is the order 2020-12 requires
+  // for dynamic anchors; the compiled static target is the fallback.
   for (const ResourceId resource_id : dynamic_scope_) {
     if (resource_id >= schema_.resource_count()) {
       continue;
@@ -188,6 +255,9 @@ SchemaId ValidationRun::resolve_dynamic_ref(const SchemaNode& node) const {
   return node.dynamic_ref;
 }
 
+// `pointer` is the escaped JSON Pointer the compiler stored for this schema node
+// (empty for the root). Splitting on '/' and unescaping each token yields the
+// structured form, so callers can either render it or inspect individual keys.
 ErrorPath ValidationRun::make_schema_path(std::string_view pointer) {
   ErrorPath path;
   std::size_t position = 0;
@@ -204,6 +274,18 @@ ErrorPath ValidationRun::make_schema_path(std::string_view pointer) {
   return path;
 }
 
+/**
+ * Applicator order inside one node is fixed and load-bearing:
+ *
+ *  1. metadata annotations first, so a node always reports its own title/default
+ *     even when a later assertion fails and rolls annotations back;
+ *  2. $ref / $dynamicRef before everything else, because a draft4/OpenAPI 3.0
+ *     $ref replaces its siblings and returns early (`ref_siblings_apply` false);
+ *  3. the type gate, which can stop the family checks immediately;
+ *  4. number/string/array/object/composition, each of which no-ops when the
+ *     instance kind does not match, so all four can be called unconditionally;
+ *  5. unevaluated* last, since it reads the annotation log this node just built.
+ */
 bool ValidationRun::check_node(const SchemaNode& node, ValueView instance, bool record_errors) {
   const std::size_t node_checkpoint = annotations_.size();
   bool ok = true;
@@ -234,10 +316,14 @@ bool ValidationRun::check_node(const SchemaNode& node, ValueView instance, bool 
   ok = check_object(node, instance, record_errors) && ok;
   ok = check_composition(node, instance, record_errors) && ok;
   ok = check_values(node, instance, record_errors) && ok;
+  // Must run last: unevaluated* needs every annotation this node's other
+  // applicators produced, including successful composition branches.
   ok = check_unevaluated(node, instance, record_errors, node_checkpoint) && ok;
   return ok;
 }
 
+// `integer` is a subset of `number` in JSON Schema, so an integer instance
+// satisfies both bits and a `number` constraint always admits integers.
 bool ValidationRun::type_matches(std::uint8_t types, ValueView instance) const {
   switch (instance.kind()) {
     case ValueKind::null_value:
@@ -256,6 +342,8 @@ bool ValidationRun::type_matches(std::uint8_t types, ValueView instance) const {
       if ((types & type_bit_number) != 0) {
         return true;
       }
+      // JSON Schema treats an integral real (1.0) as an integer; NaN and
+      // infinity never satisfy `integer`.
       const double value = instance.as_double();
       return (types & type_bit_integer) != 0 && std::isfinite(value) && std::floor(value) == value;
     }

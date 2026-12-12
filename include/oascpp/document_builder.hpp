@@ -1,14 +1,19 @@
-#pragma once
+/**
+ * @file document_builder.hpp
+ * @brief Builder for the arena owned by ParsedDocument.
+ *
+ * JSON and YAML adapters translate their backend DOM through this API, and
+ * tests construct documents directly with it.
+ *
+ * Usage contract:
+ * - the first node created becomes the document root;
+ * - nodes may be created in any order, so a child's subtree can be built before
+ *   the child is attached to its parent;
+ * - every node may be attached at most once;
+ * - finish() consumes the builder.
+ */
 
-// Arena builder. JSON adapters translate their backend DOM into a ParsedDocument
-// through this API, and tests construct documents directly with it.
-//
-// Usage contract:
-//   * the first node created becomes the document root;
-//   * nodes may be created in any order, so a child's subtree can be built
-//     before the child is attached to its parent;
-//   * every node may be attached at most once;
-//   * finish() consumes the builder.
+#pragma once
 
 #include <cstddef>
 #include <cstdint>
@@ -18,6 +23,10 @@
 
 namespace oascpp {
 
+/**
+ * @brief Builds a ParsedDocument by allocating arena nodes and linking them into a tree.
+ * @note Non-copyable; move construction and move assignment are supported.
+ */
 class DocumentBuilder {
  public:
   using NodeId = std::uint32_t;
@@ -31,6 +40,11 @@ class DocumentBuilder {
   DocumentBuilder(DocumentBuilder&&) = default;
   DocumentBuilder& operator=(DocumentBuilder&&) = default;
 
+  /**
+   * @brief Pre-allocates storage for upcoming nodes and string bytes.
+   * @param node_count Expected number of arena nodes.
+   * @param char_count Expected number of bytes for strings and member names.
+   */
   void reserve(std::size_t node_count, std::size_t char_count = 0);
 
   [[nodiscard]] NodeId make_null();
@@ -42,18 +56,30 @@ class DocumentBuilder {
   [[nodiscard]] NodeId make_array();
   [[nodiscard]] NodeId make_object();
 
-  // Appends an element to an array, preserving creation order.
-  // Throws for invalid IDs, a non-array parent, reattaching a node, or a cycle.
+  /**
+   * @brief Appends @p child to array @p parent, preserving creation order.
+   * @param parent Handle of an array node.
+   * @param child Handle of a node not yet attached anywhere.
+   * @note Throws for invalid IDs, a non-array parent, reattaching a node, or a cycle.
+   */
   void append(NodeId parent, NodeId child);
 
-  // Appends a member to an object. Empty member names are legal JSON, so the
-  // array and object paths are separate overloads rather than a defaulted key.
-  // Throws for invalid IDs, a non-object parent, reattaching a node, or a cycle.
+  /**
+   * @brief Appends @p child to object @p parent under @p key.
+   * @param parent Handle of an object node.
+   * @param key Member name; empty names are legal JSON.
+   * @param child Handle of a node not yet attached anywhere.
+   * @note Throws for invalid IDs, a non-object parent, reattaching a node, or a cycle.
+   */
   void append_member(NodeId parent, std::string_view key, NodeId child);
 
   [[nodiscard]] std::size_t size() const noexcept;
   [[nodiscard]] bool empty() const noexcept;
 
+  /**
+   * @brief Consumes the builder and returns the document.
+   * @note The builder must not be used afterwards; the root is the first node created.
+   */
   ParsedDocument finish();
 
  private:

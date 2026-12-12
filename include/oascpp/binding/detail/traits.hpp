@@ -1,3 +1,8 @@
+/**
+ * @file traits.hpp
+ * @brief Type traits classifying supported binding container and variant types.
+ */
+
 #pragma once
 
 #include <map>
@@ -67,8 +72,8 @@ inline constexpr bool is_static_variant_case<StaticVariantCase<Alt>> = true;
 // fallback). Scalar types (and containers of scalars) never inspect child schemas.
 template <class T>
 struct needs_child_schema_impl {
-  static constexpr bool value = !(std::is_same_v<T, bool> || std::is_arithmetic_v<T> ||
-                                  std::is_same_v<T, std::string> || std::is_enum_v<T>);
+  static constexpr bool value =
+      !(std::is_same_v<T, bool> || std::is_arithmetic_v<T> || std::is_same_v<T, std::string> || std::is_enum_v<T>);
 };
 
 template <class T>

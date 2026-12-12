@@ -1,7 +1,9 @@
-#pragma once
+/**
+ * @file nlohmann_json.hpp
+ * @brief Opt-in nlohmann/json adapter; compiles to nothing when the library is absent.
+ */
 
-// nlohmann/json adapter. The header compiles to nothing unless nlohmann/json is
-// reachable, so the core library keeps zero third-party dependencies.
+#pragma once
 
 #include <cstddef>
 #include <cstdint>
@@ -71,8 +73,10 @@ inline DocumentBuilder::NodeId build_node(DocumentBuilder& builder, const ::nloh
   return builder.make_null();
 }
 
-// Parses JSON text into an arena document. Backend exceptions propagate; use
-// try_parse to get a Result instead.
+/**
+ * @brief Parses JSON text into an arena document.
+ * @note Backend exceptions propagate; use try_parse() for a Result instead.
+ */
 inline ParsedDocument parse(std::string_view input) {
   const ::nlohmann::json parsed = ::nlohmann::json::parse(input.begin(), input.end());
 
@@ -83,8 +87,7 @@ inline ParsedDocument parse(std::string_view input) {
   return builder.finish();
 }
 
-// Non-throwing variant. Only backend failures are reported; a successful parse of
-// valid JSON always produces a document.
+/** @brief Non-throwing variant of parse(); reports backend failures as ErrorCode::parse_error. */
 inline Result<ParsedDocument> try_parse(std::string_view input) noexcept {
   try {
     return parse(input);

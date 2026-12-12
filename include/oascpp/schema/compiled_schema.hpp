@@ -1,9 +1,13 @@
-#pragma once
+/**
+ * @file compiled_schema.hpp
+ * @brief Immutable compiled schema graph backed by shared pools.
+ *
+ * The representation uses structure-of-arrays storage: no per-schema allocation
+ * beyond the pools owned by CompiledSchema. Source documents are borrowed by
+ * pointer, so compiling never copies the JSON tree.
+ */
 
-// Compiled schema representation: structure-of-arrays, no per-schema allocation
-// beyond the pools owned by CompiledSchema. The schema document itself is kept
-// alive by the caller and referenced by pointer, so compiling never copies the
-// JSON tree.
+#pragma once
 
 #include <cstddef>
 #include <cstdint>
@@ -15,12 +19,16 @@
 
 namespace oascpp::schema {
 
+/** @brief Handle for one compiled schema node. */
 using SchemaId = std::uint32_t;
 
+/** @brief Sentinel for an absent schema handle. */
 inline constexpr SchemaId no_schema = static_cast<SchemaId>(-1);
 
-// One bit per keyword the interpreter understands. Keywords that only produce
-// annotations are not tracked here yet.
+/**
+ * @brief One bit per keyword the interpreter understands.
+ * @note Keywords that only produce annotations are not tracked here yet.
+ */
 enum class Keyword : std::uint8_t {
   type = 0,
   enum_values,
@@ -73,7 +81,7 @@ inline constexpr std::uint64_t keyword_bit(Keyword keyword) noexcept {
   return (mask & keyword_bit(keyword)) != 0;
 }
 
-// Instance type bits. A node with types == 0 constrains nothing.
+/** @brief Instance type bits; a node with types == 0 constrains nothing. */
 enum TypeBit : std::uint8_t {
   type_bit_null = 1u << 0,
   type_bit_boolean = 1u << 1,
@@ -94,35 +102,36 @@ enum SchemaFlags : std::uint8_t {
   schema_flag_dynamic_dispatch = 1u << 1,
 };
 
-// A slice into one of CompiledSchema's pools.
+/** @brief Slice into one of CompiledSchema's shared pools. */
 struct SchemaRun {
   std::uint32_t off = 0;
   std::uint32_t count = 0;
 };
 
-// Object member plus the schema that applies to its value.
+/** @brief Object member and the schema that applies to its value. */
 struct MemberEntry {
   std::uint32_t key_off = 0;
   std::uint32_t key_len = 0;
   SchemaId schema = no_schema;
 };
 
-// Property name without a schema, used by `required` and `dependentRequired`.
+/** @brief Property name used by required and dependentRequired. */
 struct NameEntry {
   std::uint32_t off = 0;
   std::uint32_t len = 0;
 };
 
-// One entry of `dependentRequired` (run of names) or `dependentSchemas` (run of
-// one schema).
+/** @brief One dependentRequired name run or one dependentSchemas schema run. */
 struct DependentEntry {
   std::uint32_t key_off = 0;
   std::uint32_t key_len = 0;
   SchemaRun run;
 };
 
-// A schema node may live in any document the compiler loaded, so every index
-// into the source document carries its document as well.
+/**
+ * @brief Location in a loaded source document.
+ * @note A node may live in any document the compiler loaded, so indices carry the document too.
+ */
 struct DocumentRef {
   std::uint32_t doc_index = 0;
   std::uint32_t node_index = 0;
@@ -133,20 +142,20 @@ struct DocumentRef {
   friend bool operator!=(const DocumentRef& lhs, const DocumentRef& rhs) noexcept { return !(lhs == rhs); }
 };
 
+/** @brief Handle for one schema resource. */
 using ResourceId = std::uint32_t;
 
+/** @brief Sentinel for an absent resource. */
 inline constexpr ResourceId no_resource = static_cast<ResourceId>(-1);
 
-// A schema resource: a schema object that establishes its own base URI through
-// `$id`, or the document root when there is no `$id` at all.
+/** @brief Schema object with its own base URI from $id, or the document root. */
 struct SchemaResource {
   ResourceId id = 0;
   std::uint32_t doc_index = 0;
   std::uint32_t root_node_index = 0;
   std::uint32_t uri_off = 0;
   std::uint32_t uri_len = 0;
-  // Dialect and active vocabulary set of this resource. Never auto_detect once
-  // compilation succeeds.
+  // Dialect and vocabularies are fixed once compilation succeeds.
   Dialect dialect = Dialect::draft2020_12;
   std::uint16_t vocabularies = 0;
   // Anchor name -> schema node, scoped to this resource.
@@ -154,16 +163,28 @@ struct SchemaResource {
   SchemaRun dynamic_anchors;
 };
 
-// One metadata or content keyword captured verbatim: the value stays a view into
-// the schema document so annotation output costs nothing at compile time.
+/** @brief Metadata or content keyword captured verbatim as a view into the source document. */
 struct AnnotationEntry {
   std::uint32_t key_off = 0;
   std::uint32_t key_len = 0;
   DocumentRef value;
 };
 
+/**
+ * @brief One compiled schema object; all child lists are slices into graph-owned pools.
+ *
+ * Fields mirror JSON Schema 2020-12 keywords. Dialect differences are normalised
+ * during compilation:
+ * - OpenAPI 3.0 `nullable: true` adds type_bit_null to `types`;
+ * - draft4 / 3.0 boolean exclusiveMinimum/Maximum become numeric bounds here;
+ * - draft4-7 tuple `items` becomes `prefix_items`, with `items` for the rest;
+ * - OpenAPI base vocabulary keywords (discriminator, xml, externalDocs, example)
+ *   are captured in `annotations` as views and never affect validation.
+ */
 struct SchemaNode {
+  /** @brief Keyword bitmask; 0 bits mean the keyword was absent or inactive. */
   std::uint64_t present = 0;
+  /** @brief TypeBit mask from `type` (and 3.0 `nullable`); 0 means unconstrained. */
   std::uint8_t types = 0;
   std::uint8_t flags = 0;
 
@@ -174,6 +195,8 @@ struct SchemaNode {
   std::uint32_t schema_path_off = 0;
   std::uint32_t schema_path_len = 0;
 
+  // $ref and $dynamicRef are resolved to node ids at compile time; the
+  // dynamic_dispatch flag selects runtime dynamic-scope resolution.
   SchemaId ref = no_schema;
   SchemaId dynamic_ref = no_schema;
   SchemaId not_schema = no_schema;
@@ -187,6 +210,8 @@ struct SchemaNode {
   SchemaId unevaluated_properties = no_schema;
   SchemaId unevaluated_items = no_schema;
 
+  // Numeric bounds keep the stored 64-bit integer value; see also read_number()
+  // in the compiler for the 2^64 conversion guard.
   NumberView minimum;
   NumberView maximum;
   NumberView exclusive_minimum;
@@ -196,6 +221,8 @@ struct SchemaNode {
   SchemaRun all_of;
   SchemaRun any_of;
   SchemaRun one_of;
+  // prefixItems validates the leading positions; `items` (above) applies to
+  // the remaining ones, matching 2020-12 and the legacy tuple spelling.
   SchemaRun prefix_items;
   SchemaRun properties;
   SchemaRun pattern_properties;
@@ -221,13 +248,15 @@ struct SchemaNode {
   std::uint32_t dynamic_anchor_off = 0;
   std::uint32_t dynamic_anchor_len = 0;
 
-  // Metadata / content keywords carried as annotations.
+  // Metadata/content keywords and registered extension vocabularies, including
+  // the OpenAPI 3.1 base vocabulary, carried as zero-copy annotation values.
   SchemaRun annotations;
 };
 
-// A compiled schema graph. It borrows the root document and owns any documents
-// it had to load itself: every document must outlive both the schema and every
-// validation run that uses it.
+/**
+ * @brief Immutable compiled schema graph with memoised nodes and shared pools.
+ * @note Source documents must outlive the graph and every validation run using it.
+ */
 class CompiledSchema {
  public:
   CompiledSchema() = default;
@@ -340,7 +369,7 @@ class CompiledSchema {
     return value_view(values_[static_cast<std::size_t>(run.off) + index]);
   }
 
-  // Captured annotation value of one keyword on one node ("" if absent).
+  // Captured annotation value of one keyword on one node; invalid view when absent.
   [[nodiscard]] ValueView keyword_value(SchemaId id, std::string_view keyword) const noexcept {
     if (!contains(id)) {
       return ValueView();

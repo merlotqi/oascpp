@@ -1,3 +1,8 @@
+/**
+ * @file bindings.hpp
+ * @brief Runtime, type-erased binding registry for decoding ValueView into C++ types.
+ */
+
 #pragma once
 
 #include <cmath>
@@ -26,10 +31,13 @@
 
 namespace oascpp {
 
-// Populate the registry at application startup. Const decodes can share it
-// once registration is complete.
+/**
+ * @brief Runtime registry of decoders, populated once at application startup.
+ * @note A fully registered const Bindings instance is safe to share across decodes.
+ */
 class Bindings {
  public:
+  /** @brief Registers a struct with mapped member fields; rejects duplicate types. */
   template <class T, class... Fields>
   Result<void> bind(Fields... fields) {
     static_assert(!std::is_const_v<T> && !std::is_volatile_v<T> && !std::is_reference_v<T>,
@@ -49,6 +57,7 @@ class Bindings {
     return Result<void>{};
   }
 
+  /** @brief Registers string-to-enumerator mappings; unknown strings report enum_mismatch. */
   template <class E>
   Result<void> bind_enum(std::initializer_list<std::pair<std::string_view, E>> entries) {
     static_assert(!std::is_const_v<E> && !std::is_volatile_v<E> && !std::is_reference_v<E>,
@@ -80,6 +89,7 @@ class Bindings {
     return Result<void>{};
   }
 
+  /** @brief Registers a custom ValueView -> Result<T> decoder for a domain type. */
   template <class T, class Fn>
   Result<void> bind_custom(Fn&& decoder) {
     static_assert(!std::is_const_v<T> && !std::is_volatile_v<T> && !std::is_reference_v<T>,
@@ -102,6 +112,13 @@ class Bindings {
     return Result<void>{};
   }
 
+  /**
+   * @brief Registers a discriminated std::variant with one optional default case.
+   * @note @p discriminator_property corresponds to OpenAPI discriminator.propertyName;
+   *       each tag matches one discriminator mapping value. A missing or unknown tag
+   *       falls back to variant_default() when present, otherwise reports an error.
+   *       Unregistered std::variant fields instead try each alternative with oneOf semantics.
+   */
   template <class Variant, class... Cases>
   Result<void> bind_variant(std::string_view discriminator_property, Cases... cases) {
     static_assert(!std::is_const_v<Variant> && !std::is_volatile_v<Variant> && !std::is_reference_v<Variant>,
@@ -216,6 +233,7 @@ class Bindings {
     return Result<void>{};
   }
 
+  /** @brief Decodes @p input into T using the registered decoders only. */
   template <class T>
   [[nodiscard]] DecodeResult<T> decode(ValueView input) const {
     static_assert(!std::is_const_v<T> && !std::is_volatile_v<T> && !std::is_reference_v<T>,
@@ -228,6 +246,10 @@ class Bindings {
     return DecodeResult<T>(std::in_place_index<1>, std::move(context.errors));
   }
 
+  /**
+   * @brief Decodes @p input with the compiled schema at @p entry guiding child lookups.
+   * @note With DecodeOptions::apply_defaults, missing fields can be filled from schema defaults.
+   */
   template <class T>
   [[nodiscard]] DecodeResult<T> decode(ValueView input, const schema::CompiledSchema& schema, schema::SchemaId entry,
                                        DecodeOptions options = {}) const {

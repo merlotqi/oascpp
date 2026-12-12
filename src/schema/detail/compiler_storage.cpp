@@ -1,3 +1,18 @@
+/**
+ * @file compiler_storage.cpp
+ * @brief Pool writers for compiled runs, plus the scalar readers they need.
+ *
+ * Every run in the graph (SchemaRun and DependentEntry::run) is an (off, count)
+ * slice into a shared pool. A writer appends the whole batch first and only then
+ * records the offset, so an already-written run never moves while nested compiles
+ * append further runs after it.
+ *
+ * Exactly two runs are sorted, because exactly two lookups are binary-searched at
+ * validation time: `properties` by key and `required` by name. Everything else
+ * keeps source order, which is observable through error order and annotation
+ * order, so it must not be reordered for convenience.
+ */
+
 #include <algorithm>
 #include <cmath>
 #include <oascpp/schema/compiler.hpp>
@@ -22,6 +37,8 @@ namespace oascpp::schema {
     }
     children.push_back(id);
   }
+  // Pools are appended in one contiguous batch: a SchemaRun stays valid while
+  // nested compiles append further runs after it.
   run.off = static_cast<std::uint32_t>(schema_.subschemas_.size());
   run.count = static_cast<std::uint32_t>(children.size());
   schema_.subschemas_.insert(schema_.subschemas_.end(), children.begin(), children.end());
@@ -48,6 +65,8 @@ namespace oascpp::schema {
     append_text(entry.off, entry.len, element.as_string());
     entries.push_back(entry);
   }
+  // Duplicates in `required` are harmless but would be reported twice, so
+  // collapse them; other name runs keep their original order.
   if (std::string_view(keyword) == "required" && entries.size() > 1) {
     std::stable_sort(entries.begin(), entries.end(), [this](const NameEntry& lhs, const NameEntry& rhs) {
       return schema_.name(lhs) < schema_.name(rhs);
@@ -83,6 +102,7 @@ namespace oascpp::schema {
     }
     entries.push_back(entry);
   }
+  // Sorted here so the validator can binary-search large property maps.
   if (std::string_view(keyword) == "properties" && entries.size() > 1) {
     std::stable_sort(entries.begin(), entries.end(), [this](const MemberEntry& lhs, const MemberEntry& rhs) {
       return schema_.key(lhs) < schema_.key(rhs);
@@ -94,6 +114,9 @@ namespace oascpp::schema {
   return run;
 }
 
+// Dependent keyword maps stay unsorted: they are linear-scanned at validation
+// time because the trigger list is short and the scan only runs for names that
+// are actually present in the instance.
 [[nodiscard]] SchemaRun SchemaCompiler::compile_dependent_names(ValueView object, const char* keyword) {
   SchemaRun run;
   if (failed_) {
@@ -148,6 +171,9 @@ namespace oascpp::schema {
   return run;
 }
 
+// text_ is one byte pool addressed by 32-bit (offset, length) pairs, which caps
+// the whole graph's keyword and name text at 4 GiB; that is far above any real
+// schema and keeps SchemaNode compact.
 void SchemaCompiler::append_text(std::uint32_t& off, std::uint32_t& len, std::string_view value) {
   off = static_cast<std::uint32_t>(schema_.text_.size());
   len = static_cast<std::uint32_t>(value.size());
@@ -182,6 +208,8 @@ void SchemaCompiler::append_text(std::uint32_t& off, std::uint32_t& len, std::st
     return true;
   }
 
+  // The upper guard precedes the cast: converting exactly 2^64 or larger to
+  // uint64 is undefined behaviour, even though the value is integral.
   const double value = number.as_real;
   if (!std::isfinite(value) || value < 0.0 || std::floor(value) != value || value >= 0x1p64) {
     fail(ErrorCode::schema_invalid, std::string(keyword) + " must be a non-negative integer");
@@ -191,6 +219,9 @@ void SchemaCompiler::append_text(std::uint32_t& off, std::uint32_t& len, std::st
   return true;
 }
 
+// An unrecognised type name is a compile error rather than a zero bit: a zero
+// would silently widen the schema to "any type" and turn a typo into a passing
+// validation.
 [[nodiscard]] bool SchemaCompiler::type_bit(std::string_view name, std::uint8_t& out_bit) {
   if (name == "null") {
     out_bit = type_bit_null;
@@ -225,6 +256,8 @@ void SchemaCompiler::append_text(std::uint32_t& off, std::uint32_t& len, std::st
 }
 
 void SchemaCompiler::fail(ErrorCode code, std::string message) {
+  // Keep the first failure: later keyword readers bail out immediately, so a
+  // second error would usually be a cascade of the original problem.
   if (failed_) {
     return;
   }

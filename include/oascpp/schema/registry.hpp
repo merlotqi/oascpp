@@ -1,8 +1,12 @@
-#pragma once
+/**
+ * @file registry.hpp
+ * @brief Document registry and loader seam for multi-document schema compilation.
+ *
+ * The core performs no I/O: callers pre-register documents or inject a
+ * DocumentLoader that fetches them synchronously.
+ */
 
-// Document registry for multi-document schema compilation. The core library
-// never performs I/O: callers either pre-register documents here or inject a
-// DocumentLoader that fetches them synchronously.
+#pragma once
 
 #include <functional>
 #include <memory>
@@ -14,8 +18,10 @@
 
 namespace oascpp::schema {
 
+/** @brief Synchronous callback that loads a document by canonical URI. */
 using DocumentLoader = std::function<Result<std::shared_ptr<const ParsedDocument>>(std::string_view canonical_uri)>;
 
+/** @brief Pre-registered documents keyed by canonical URI (fragments stripped). */
 class SchemaRegistry {
  public:
   // Registers a document under its canonical URI (fragment stripped). Re-adding

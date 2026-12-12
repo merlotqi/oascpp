@@ -1,3 +1,16 @@
+/**
+ * @file value.cpp
+ * @brief Arena accessors and the one number ordering used by the whole library.
+ *
+ * Two unrelated concerns share this file because both are pure functions over
+ * the arena. ValueView is a noexcept accessor: it never throws and returns an
+ * invalid view for a wrong kind, a missing key or an out-of-range index, so
+ * callers can chain lookups without error handling. compare_numbers() is the
+ * single ordering behind numeric bounds, enum/const equality, uniqueItems and
+ * schema default checks; it compares integer parts directly and never widens an
+ * int64 to double, which would lose precision above 2^53.
+ */
+
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -12,6 +25,8 @@ NumberOrder compare_signed_real(std::int64_t integer, double real) noexcept {
   if (std::isnan(real)) {
     return NumberOrder::unordered;
   }
+  // Converting a double at or beyond the int64 range to int64 is undefined
+  // behaviour, so settle those cases before the cast.
   if (real >= 0x1p63) {
     return NumberOrder::less;
   }
@@ -19,6 +34,8 @@ NumberOrder compare_signed_real(std::int64_t integer, double real) noexcept {
     return NumberOrder::greater;
   }
 
+  // Compare integer parts first, then the fractional remainder; converting
+  // both to double would lose precision for large int64 values.
   const std::int64_t real_integer = static_cast<std::int64_t>(real);
   if (integer < real_integer) {
     return NumberOrder::less;
@@ -46,6 +63,8 @@ NumberOrder compare_unsigned_real(std::uint64_t integer, double real) noexcept {
     return NumberOrder::less;
   }
 
+  // Same guard as the signed path: only values strictly inside the uint64
+  // range may be cast, otherwise the conversion is undefined behaviour.
   const std::uint64_t real_integer = static_cast<std::uint64_t>(real);
   if (integer < real_integer) {
     return NumberOrder::less;
@@ -63,6 +82,8 @@ NumberOrder compare_unsigned_real(std::uint64_t integer, double real) noexcept {
 }
 
 NumberOrder reverse(NumberOrder order) noexcept {
+  // Only used for the asymmetric integer/real dispatch below: the helper always
+  // compares "integer on the left", so the mirrored call must flip the result.
   if (order == NumberOrder::less) {
     return NumberOrder::greater;
   }
@@ -75,6 +96,9 @@ NumberOrder reverse(NumberOrder order) noexcept {
 }  // namespace
 
 NumberOrder compare_numbers(const NumberView& lhs, const NumberView& rhs) noexcept {
+  // Four-way dispatch, most precise path first: integer/integer stays exact,
+  // integer/real defers to the guarded helpers above, real/real is a plain
+  // double compare with NaN mapped to `unordered` rather than to `equal`.
   if (lhs.is_integer && rhs.is_integer) {
     if (!lhs.is_unsigned && !rhs.is_unsigned) {
       if (lhs.as_signed < rhs.as_signed) {
@@ -95,6 +119,8 @@ NumberOrder compare_numbers(const NumberView& lhs, const NumberView& rhs) noexce
       return NumberOrder::equal;
     }
     if (lhs.is_unsigned) {
+      // Mixed sign: a negative signed value is always smaller; otherwise cast
+      // it to unsigned after the sign check, never before.
       if (rhs.as_signed < 0) {
         return NumberOrder::greater;
       }
@@ -130,6 +156,7 @@ NumberOrder compare_numbers(const NumberView& lhs, const NumberView& rhs) noexce
   return NumberOrder::equal;
 }
 
+// Bit-copy helpers avoid strict-aliasing and alignment issues of a reinterpret_cast.
 double decode_double(std::uint64_t bits) noexcept {
   double value = 0.0;
   std::memcpy(&value, &bits, sizeof(value));
@@ -218,6 +245,8 @@ ValueView ValueView::find(std::string_view key_name) const noexcept {
   if (current.kind != ValueKind::object) {
     return {};
   }
+  // Linear scan: the arena has no key index. Keys are stored on child nodes,
+  // so the comparison reads directly from the shared text buffer.
   for (std::uint32_t index = 0; index < current.child_count; ++index) {
     const std::uint32_t child = doc_->children_[static_cast<std::size_t>(current.child_off) + index];
     const detail::Node& candidate = doc_->nodes_[child];
@@ -258,6 +287,9 @@ ValueView ValueView::child_at(std::size_t position) const noexcept {
   return ValueView(doc_, doc_->children_[static_cast<std::size_t>(current.child_off) + position]);
 }
 
+// The only place that decodes the scalar word. A non-numeric view yields a
+// default-constructed NumberView (is_integer == false, as_real == 0.0), so
+// callers must gate on is_number() first; every caller in the library does.
 NumberView ValueView::as_number() const noexcept {
   NumberView out;
   if (!valid()) {
@@ -269,6 +301,8 @@ NumberView ValueView::as_number() const noexcept {
       out.is_integer = true;
       out.is_unsigned = (current.flags & detail::node_flag_unsigned) != 0;
       out.as_unsigned = current.scalar;
+      // as_signed is intentionally 0 rather than a truncated value when the
+      // integer does not fit; callers must check is_unsigned first.
       const bool fits_signed = current.scalar <= static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max());
       out.as_signed = out.is_unsigned ? (fits_signed ? static_cast<std::int64_t>(current.scalar) : 0)
                                       : detail::decode_signed(current.scalar);
@@ -286,6 +320,9 @@ NumberView ValueView::as_number() const noexcept {
   return out;
 }
 
+// Node 0 is the root by convention rather than by enforcement: a child can only
+// be attached to an existing parent, so the first node allocated is necessarily
+// some root, and every adapter builds the document root first.
 ValueView ParsedDocument::root() const noexcept {
   if (nodes_.empty()) {
     return ValueView();
@@ -305,6 +342,8 @@ bool deep_equal(const ValueView& lhs, const ValueView& rhs) noexcept {
   const bool lhs_number = lhs_kind == ValueKind::integer || lhs_kind == ValueKind::real;
   const bool rhs_number = rhs_kind == ValueKind::integer || rhs_kind == ValueKind::real;
 
+  // JSON numbers compare by value across kinds, so 1 and 1.0 are equal.
+  // compare_numbers keeps integer-integer comparisons exact.
   if (lhs_number || rhs_number) {
     if (!(lhs_number && rhs_number)) {
       return false;
@@ -338,6 +377,7 @@ bool deep_equal(const ValueView& lhs, const ValueView& rhs) noexcept {
       if (lhs.size() != rhs.size()) {
         return false;
       }
+      // Match by name, not position: member order is not significant in JSON.
       for (const ValueView member : lhs) {
         const ValueView other = rhs.find(member.key());
         if (!other.valid() || !deep_equal(member, other)) {

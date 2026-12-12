@@ -1,9 +1,17 @@
-#pragma once
+/**
+ * @file oascpp.hpp
+ * @brief Umbrella header for the core layer and the compiled OpenAPI document API.
+ *
+ * Includes the value model, JSON Pointer helpers, error contract, Result and
+ * openapi::Document. JSON adapters are opt-in and live in <oascpp/adapters/...>;
+ * programs that only need the value model should include <oascpp/value.hpp> directly.
+ *
+ * Layer order: value/document_builder -> schema compiler/validator ->
+ * openapi::Document -> runtime or static bindings. Each layer borrows views
+ * from the one below it, so source documents outlive all compiled artifacts.
+ */
 
-// Umbrella header for the core layer: value model, JSON Pointer, error contract
-// and Result. JSON adapters are opt-in and live in <oascpp/adapters/...>; the
-// JSON Schema engine has its own umbrella at <oascpp/schema/schema.hpp> so
-// programs that only need the value model do not pay for it.
+#pragma once
 
 #include <oascpp/document_builder.hpp>
 #include <oascpp/error.hpp>

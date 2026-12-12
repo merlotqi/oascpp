@@ -1,3 +1,17 @@
+/**
+ * @file compiler_resources.cpp
+ * @brief Resource discovery, external document loading, and anchor finalisation.
+ *
+ * A resource is a subtree that establishes its own base URI via $id, or the
+ * document root when no $id is present. It owns the dialect, the vocabulary set,
+ * and the anchor tables that apply inside it, which is why every schema node has
+ * to be assigned to exactly one resource before any keyword is read.
+ *
+ * Discovery is idempotent per subtree: a document may be registered after part
+ * of it was already reached through a $ref, and the second walk must not create
+ * duplicate resources or anchors.
+ */
+
 #include <oascpp/schema/compiler.hpp>
 #include <utility>
 
@@ -25,6 +39,8 @@ constexpr const char* kSchemaMapKeywords[] = {
 
 }  // namespace
 
+// resources_ and resource_uris_ are parallel arrays: the URI is kept outside the
+// graph because it is only needed while resolving references, never at runtime.
 ResourceId SchemaCompiler::add_resource(std::uint32_t doc_index, std::uint32_t root_node_index, std::string uri) {
   SchemaResource resource;
   resource.id = static_cast<ResourceId>(schema_.resources_.size());
@@ -68,11 +84,30 @@ void SchemaCompiler::register_document(std::uint32_t doc_index, std::string_view
     document_uris_.resize(doc_index + 1);
   }
   document_uris_[doc_index] = canonical;
+  // emplace keeps the first registration of a URI: a later document with the
+  // same URI must not silently change earlier $ref targets.
   if (!canonical.empty()) {
     document_by_uri_.emplace(canonical, doc_index);
   }
 }
 
+/**
+ * Single pass over one subtree, assigning every schema object it reaches to a
+ * resource and recording $id / $anchor / $dynamicAnchor along the way.
+ *
+ * Two properties are relied on elsewhere:
+ *
+ *  - it only walks schema-valued keywords (kSingleSchemaKeywords and friends), so
+ *    data that merely looks like a schema (an `enum` value, an `example`) never
+ *    becomes a resource and never registers an anchor;
+ *  - it is idempotent per subtree: a node already claimed by an earlier pass is
+ *    skipped together with everything under it, which is what lets a document be
+ *    added after a $ref already pulled part of it in.
+ *
+ * The walk is an explicit stack because a parsed document can be arbitrarily
+ * deep, and resource_of_node_ only ever grows so that indices stay stable across
+ * passes over the same document.
+ */
 void SchemaCompiler::discover_resources(std::uint32_t doc_index, ValueView subtree_root, std::string_view base_uri,
                                         ResourceId enclosing_resource) {
   if (!subtree_root.valid() || failed_) {
@@ -207,6 +242,8 @@ bool SchemaCompiler::find_anchor(ResourceId resource, std::string_view name, Doc
       return true;
     }
   }
+  // A plain $ref may also target a $dynamicAnchor in the same resource; that
+  // is its static resolution, distinct from $dynamicRef dispatch.
   for (const PendingAnchor& anchor : pending_dynamic_anchors_) {
     if (anchor.resource == resource && anchor.name == name) {
       out_target = anchor.target;
@@ -238,10 +275,15 @@ ResourceId SchemaCompiler::load_document(const std::string& canonical_uri) {
   }
 
   std::shared_ptr<const ParsedDocument> document;
+  // Registry first: it is the caller's explicit "these documents are already in
+  // memory" channel, so it must win over the loader's implicit fetch.
   if (options_.registry != nullptr) {
     document = options_.registry->find(canonical_uri);
   }
   if (document == nullptr && options_.document_loader) {
+    // A loader error is intentionally swallowed: the reference that triggered the
+    // load reports unresolved_reference with its own $ref text, which is more
+    // actionable than a bare fetch failure.
     Result<std::shared_ptr<const ParsedDocument>> loaded = options_.document_loader(canonical_uri);
     if (loaded) {
       document = std::move(loaded.value());
@@ -278,6 +320,15 @@ ResourceId SchemaCompiler::load_document(const std::string& canonical_uri) {
   return root_resource;
 }
 
+/**
+ * Turns recorded anchors into runtime lookup tables.
+ *
+ * Both loops are index loops on purpose: compiling an anchor target can load
+ * another document, which contributes more anchors to the very vectors being
+ * walked. Each resource's anchors are collected locally and then appended to
+ * members_ in one contiguous block, so a resource addresses its anchors by
+ * (off, count) like every other run in the graph.
+ */
 void SchemaCompiler::finalize_resources() {
   if (failed_) {
     return;
@@ -331,8 +382,9 @@ void SchemaCompiler::finalize_resources() {
     }
   }
 
-  // The anchor name -> SchemaId tables are read through members_, so make sure
-  // text() keeps a trailing sentinel after any names appended above.
+  // Copy each resource URI into the text pool so resource_uri() can hand out a
+  // view. The trailing NUL that makes those views safe is appended once by
+  // SchemaCompileSession::finish(), after this pass and any later text appends.
   for (std::size_t index = 0; index < schema_.resources_.size(); ++index) {
     SchemaResource& resource = schema_.resources_[index];
     append_text(resource.uri_off, resource.uri_len, resource_uris_[index]);

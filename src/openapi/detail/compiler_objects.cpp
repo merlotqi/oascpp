@@ -1,3 +1,21 @@
+/**
+ * @file compiler_objects.cpp
+ * @brief Lowering of the non-schema OpenAPI objects into model.hpp structs.
+ *
+ * Paths, operations, parameters, media types, request bodies and responses are
+ * parsed here; anything schema-valued is handed to the schema session instead, so
+ * this file never compiles a JSON Schema. Two conventions run through it:
+ *
+ *  - names come from the enclosing object, not from the target: a path template,
+ *    a media type and a response status keep the key they were written under even
+ *    when the value was reached through a $ref;
+ *  - a $ref chain is followed eagerly and only for objects, with an explicit
+ *    active set, because the schema compiler's memoisation does not cover them.
+ *
+ * Version gating is a SpecProfile query, never a SpecVersion comparison, so all
+ * 3.0/3.1/3.2 differences stay in one table.
+ */
+
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -12,6 +30,8 @@ namespace oascpp::openapi::detail {
 
 namespace {
 
+// Methods available in every supported version. `query` is deliberately
+// absent here: it only becomes standard in OpenAPI 3.2.
 constexpr const char* kHttpMethods[] = {
     "get", "put", "post", "delete", "options", "head", "patch", "trace",
 };
@@ -44,6 +64,9 @@ bool is_standard_http_method(std::string_view lower_method) noexcept {
 
 }  // namespace
 
+// Both helpers distinguish "absent" from "present but wrong type": absent yields
+// the default and no error, a wrong type is a hard invalid_type. Callers rely on
+// that to keep optional fields genuinely optional while still rejecting typos.
 Result<std::string> read_optional_string(ValueView obj, std::string_view field_name) {
   const ValueView val = obj.find(field_name);
   if (!val.valid()) {
@@ -66,6 +89,15 @@ Result<bool> read_optional_bool(ValueView obj, std::string_view field_name, bool
   return val.as_boolean();
 }
 
+/**
+ * `name` and `in` are the only required fields; everything else is optional with a
+ * documented default. A parameter carries its payload either in `schema` or in a
+ * one-entry `content` map, and `schema` wins when both are present, which is what
+ * the specification implies by making `content` the alternative spelling.
+ *
+ * `in: querystring` is 3.2-only and rejected by profile here rather than at the
+ * operation level, so the error points at the offending parameter.
+ */
 Result<Parameter> OpenApiCompiler::parse_parameter(std::uint32_t doc_index, ValueView raw) {
   std::uint32_t param_doc = doc_index;
   ValueView param_view;
@@ -109,6 +141,8 @@ Result<Parameter> OpenApiCompiler::parse_parameter(std::uint32_t doc_index, Valu
   param.deprecated = deprecated.value();
   param.source = schema::DocumentRef{param_doc, param_view.index()};
 
+  // A parameter describes its payload either with `schema` or with a one-entry
+  // `content` map; the latter is used when `schema` is absent.
   const ValueView schema_val = param_view.find("schema");
   if (schema_val.valid()) {
     const Result<schema::SchemaId> id = add_schema_entry(schema::DocumentRef{param_doc, schema_val.index()});
@@ -147,6 +181,15 @@ Result<std::vector<Parameter>> OpenApiCompiler::parse_parameters(std::uint32_t d
   return result;
 }
 
+/**
+ * Lowers a `content` map. A Media Type Object may be a $ref in 3.2 only, and the
+ * media type *name* always comes from the key in this map, never from the target
+ * of the ref: the same reusable media type can be mounted under several names.
+ *
+ * `itemSchema` is likewise 3.2-only and is what makes per-item streaming
+ * validation possible; it is kept separate from `schema` so a caller cannot
+ * accidentally validate a whole body against the item shape.
+ */
 Result<std::vector<MediaType>> OpenApiCompiler::parse_content(std::uint32_t doc_index, ValueView content_val) {
   if (!content_val.is_object()) {
     return Error{ErrorCode::invalid_type, "content must be an object"};
@@ -168,6 +211,8 @@ Result<std::vector<MediaType>> OpenApiCompiler::parse_content(std::uint32_t doc_
       return Error{ErrorCode::invalid_type, "media type object must be an object"};
     }
 
+    // The media type name is the key in the enclosing `content` object, even
+    // when the object itself was reached through a $ref.
     MediaType mt;
     mt.media_type = std::string(member.key());
     mt.source = schema::DocumentRef{mt_doc, mt_view.index()};
@@ -228,6 +273,8 @@ Result<RequestBody> OpenApiCompiler::parse_request_body(std::uint32_t doc_index,
   return rb;
 }
 
+// `status` is the key this response was written under ("200", "4xx", "default"),
+// carried on the struct so find_response() can match without keeping the map.
 Result<Response> OpenApiCompiler::parse_response(std::uint32_t doc_index, std::string_view status, ValueView raw) {
   std::uint32_t resp_doc = doc_index;
   ValueView resp_view;
@@ -257,6 +304,16 @@ Result<Response> OpenApiCompiler::parse_response(std::uint32_t doc_index, std::s
   return resp;
 }
 
+/**
+ * Lowers one Path Item: template check, path-level parameters, then every
+ * operation it defines (the fixed method set, plus 3.2's `query` and
+ * additionalOperations).
+ *
+ * The path template always comes from the enclosing key, even when the item was
+ * reached through a $ref, because a reusable Path Item may be mounted at several
+ * paths and must report the one it was mounted at. Resolution starts in document
+ * 0 because the paths map itself always lives in the root document.
+ */
 Result<void> OpenApiCompiler::compile_path_item(ValueView path_member) {
   const std::string_view path_template = path_member.key();
   if (path_template.empty() || path_template.front() != '/') {
@@ -315,6 +372,8 @@ Result<void> OpenApiCompiler::compile_path_item(ValueView path_member) {
       if (op_id.empty()) {
         return Error{ErrorCode::invalid_value, "operationId must not be empty"};
       }
+      // operationId is the spec-level unique lookup key; duplicates would make
+      // find_operation(id) ambiguous.
       if (doc_.operation_by_id_.find(op_id) != doc_.operation_by_id_.end()) {
         return Error{ErrorCode::invalid_value, "duplicate operationId: " + std::string(op_id)};
       }
@@ -337,7 +396,8 @@ Result<void> OpenApiCompiler::compile_path_item(ValueView path_member) {
     op.description = std::move(op_description.value());
     op.deprecated = op_deprecated.value();
 
-    // Merge path-level and operation-level parameters.
+    // Path-level parameters are copied into every operation first; the
+    // operation-level loop below then overrides matching (name, in) pairs.
     op.parameters = path_params;
     const ValueView op_params_val = op_view.find("parameters");
     if (op_params_val.valid()) {
@@ -345,6 +405,8 @@ Result<void> OpenApiCompiler::compile_path_item(ValueView path_member) {
       if (!op_params) {
         return op_params.error();
       }
+      // Operation-level parameters override path-level ones with the same
+      // (name, in) pair, as required by OpenAPI.
       for (Parameter& param : op_params.value()) {
         auto it = std::find_if(op.parameters.begin(), op.parameters.end(), [&](const Parameter& existing) {
           return existing.name == param.name && existing.location == param.location;
@@ -366,6 +428,8 @@ Result<void> OpenApiCompiler::compile_path_item(ValueView path_member) {
         has_querystring = true;
       }
     }
+    // 3.2 defines `querystring` as a distinct location; mixing it with the
+    // ordinary `query` location on one operation is ambiguous.
     if (has_query && has_querystring) {
       return Error{ErrorCode::invalid_value,
                    "in: querystring cannot coexist with in: query parameters on the same operation"};
@@ -387,6 +451,8 @@ Result<void> OpenApiCompiler::compile_path_item(ValueView path_member) {
       if (!responses_val.is_object()) {
         return Error{ErrorCode::invalid_type, "responses must be an object"};
       }
+      // Responses Object keys are status codes, "Nxx" ranges or "default";
+      // the key is carried on Response::status even after a $ref resolution.
       op.responses.reserve(responses_val.size());
       for (const ValueView resp_member : responses_val) {
         Result<Response> resp = parse_response(path_doc, resp_member.key(), resp_member);
@@ -397,6 +463,10 @@ Result<void> OpenApiCompiler::compile_path_item(ValueView path_member) {
       }
     }
 
+    // Operations live in one flat vector and are referenced by index, not by
+    // pointer: pushing to it during a later path would invalidate any pointer.
+    // The id map is filled before the push so a failure cannot leave a dangling
+    // index behind.
     const std::size_t op_index = doc_.operations_.size();
     if (!op.operation_id.empty()) {
       doc_.operation_by_id_.emplace(op.operation_id, op_index);
@@ -448,8 +518,7 @@ Result<void> OpenApiCompiler::compile_path_item(ValueView path_member) {
                      "additionalOperations must not redefine standard HTTP method: " + std::string(raw_method)};
       }
       if (std::find(seen_methods.begin(), seen_methods.end(), lower_method) != seen_methods.end()) {
-        return Error{ErrorCode::invalid_value,
-                     "duplicate method in additionalOperations: " + std::string(raw_method)};
+        return Error{ErrorCode::invalid_value, "duplicate method in additionalOperations: " + std::string(raw_method)};
       }
       seen_methods.push_back(std::move(lower_method));
       const Result<void> status = compile_operation(raw_method, member);
@@ -459,6 +528,11 @@ Result<void> OpenApiCompiler::compile_path_item(ValueView path_member) {
     }
   }
 
+  // The path is appended last, once every operation it owns has been recorded, so
+  // a failure part-way through leaves no half-built PathItem in the document.
+  // A repeated template overwrites the lookup entry while paths_ keeps both
+  // entries; JSON objects cannot legally repeat a key, so this is only reachable
+  // through an adapter that does not enforce uniqueness.
   const std::size_t path_index = doc_.paths_.size();
   doc_.path_by_template_[path_item.path_template] = path_index;
   doc_.paths_.push_back(std::move(path_item));

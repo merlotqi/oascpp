@@ -1,8 +1,12 @@
-#pragma once
+/**
+ * @file schema.hpp
+ * @brief Umbrella header for the JSON Schema engine, plus an owning wrapper.
+ *
+ * The engine is usable without the wrapper: compile against a document you own,
+ * then validate instances against the resulting graph.
+ */
 
-// Umbrella header for the JSON Schema engine, plus a small owning wrapper for
-// the common case. The engine itself is usable without the wrapper: compile a
-// schema against a document you own, then validate instances against it.
+#pragma once
 
 #include <memory>
 #include <oascpp/schema/compiled_schema.hpp>
@@ -15,14 +19,15 @@
 
 namespace oascpp::schema {
 
-// Owns the schema documents together with their compiled graph, so a compiled
-// schema outlives every document it was built from.
+/** @brief Owns source documents together with their compiled graph. */
 class Schema {
  public:
   Schema() = default;
 
-  // Takes the document by value: the compiled graph borrows it, so it has to be
-  // moved onto storage that outlives the graph.
+  /**
+   * @brief Compiles @p document and retains it alongside the graph.
+   * @note The document is taken by value because the graph borrows its nodes.
+   */
   [[nodiscard]] static Result<Schema> compile(ParsedDocument document,
                                               const CompileOptions& options = CompileOptions());
 

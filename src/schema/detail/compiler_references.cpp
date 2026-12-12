@@ -1,3 +1,20 @@
+/**
+ * @file compiler_references.cpp
+ * @brief $ref and $dynamicRef resolution against discovered resources.
+ *
+ * A reference is resolved in four steps: resolve it against the base URI of the
+ * resource it appears in, split off the fragment, locate the target resource
+ * (current resource, known $id, known document, or a document fetched through the
+ * registry/loader seam), then read the fragment as either a JSON Pointer or an
+ * anchor name.
+ *
+ * A reference whose target has not been compiled yet is deferred rather than
+ * failed, because entry points are registered incrementally and a later entry may
+ * contribute the missing $id or anchor. finish() retries the deferred set with
+ * deferral switched off, so a reference that is genuinely broken reports exactly
+ * once, with a hint about the search scope.
+ */
+
 #include <oascpp/schema/compiler.hpp>
 
 #include "../../detail/json_pointer_nav.hpp"
@@ -152,6 +169,8 @@ constexpr const char* kDeferredScopeHint = "; anchors and $id resources are only
     }
   }
 
+  // Static fallback: resolve_reference() also searches $dynamicAnchor names,
+  // so an unknown dynamic anchor still behaves like an ordinary $ref anchor.
   return resolve_reference(ref, current_resource, true);
 }
 

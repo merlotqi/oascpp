@@ -1,3 +1,19 @@
+/**
+ * @file validator_number_string_array.cpp
+ * @brief Assertions for numbers, strings and arrays.
+ *
+ * Each function returns true immediately when the instance kind does not match,
+ * so check_node() calls all of them unconditionally and lets the type gate do the
+ * filtering. That keeps the applicator order in one place instead of duplicating
+ * a kind switch at every call site.
+ *
+ * Two choices are deliberate. uniqueItems compares pairwise, in quadratic time,
+ * because JSON equality includes numeric cross-kind equality (1 == 1.0), which a
+ * hash set would not preserve. `format` is asserted only when the caller asks for
+ * it or the resource enables the assertion vocabulary; otherwise it is an
+ * annotation, and a missing checker marks the run incomplete rather than passing.
+ */
+
 #include <algorithm>
 #include <vector>
 
@@ -11,6 +27,10 @@ bool ValidationRun::check_number(const SchemaNode& node, ValueView instance, boo
     return true;
   }
   const NumberView value = instance.as_number();
+  // Every bound reduces to one ordering comparison. Note the asymmetry: inclusive
+  // bounds only fail on a definite violation, while exclusive bounds require a
+  // definite pass. A NaN (reachable only from a host value, never from JSON)
+  // therefore fails every exclusive bound and passes every inclusive one.
   const auto compare = [&value](const NumberView& bound) { return oascpp::detail::compare_numbers(value, bound); };
   bool ok = true;
   if (has_keyword(node.present, Keyword::minimum) && compare(node.minimum) == oascpp::detail::NumberOrder::less) {
@@ -103,6 +123,8 @@ bool ValidationRun::check_array(const SchemaNode& node, ValueView instance, bool
     ok = false;
   }
   if (has_keyword(node.present, Keyword::unique_items)) {
+    // Quadratic pairwise comparison is intentional: JSON equality includes
+    // numeric cross-kind equality, which a hash-based set would not preserve.
     for (std::size_t left = 0; left < size && ok; ++left) {
       for (std::size_t right = left + 1; right < size; ++right) {
         if (deep_equal(instance.at(left), instance.at(right))) {
@@ -127,6 +149,8 @@ bool ValidationRun::check_array(const SchemaNode& node, ValueView instance, bool
     }
   }
   if (has_keyword(node.present, Keyword::items)) {
+    // Start at prefix_count, not at the number of elements actually checked:
+    // `items` applies to positions beyond the prefix in either case.
     for (std::size_t index = prefix_count; index < size; ++index) {
       ok = check_element(node.items, instance.at(index), index, record_errors) && ok;
     }
@@ -147,6 +171,8 @@ bool ValidationRun::check_array(const SchemaNode& node, ValueView instance, bool
       }
       annotations_.resize(contains_checkpoint);
     }
+    // `contains` requires at least one match unless minContains overrides it;
+    // minContains alone does not imply a contains keyword exists.
     const std::size_t minimum = has_keyword(node.present, Keyword::min_contains) ? node.min_contains : 1;
     if (matches < minimum) {
       add(record_errors, ErrorCode::array_contains, "array contains too few matching items");
