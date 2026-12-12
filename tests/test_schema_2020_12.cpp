@@ -258,7 +258,7 @@ TEST(Oascpp202012, multiple_of_handles_small_decimals_and_large_doubles) {
   // "small multiple of large integer" -> 12391239123 multipleOf 1e-8).
   const auto tiny_schema = js::Schema::compile(make_document(Json::object({{"multipleOf", 1e-8}})));
   ASSERT_TRUE(tiny_schema.has_value());
-  EXPECT_TRUE(tiny_schema.value().validate(make_document(Json(std::int64_t{12391239123})).root()).ok());
+  EXPECT_TRUE(tiny_schema.value().validate(make_document(Json(12391239123LL)).root()).ok());
 }
 
 TEST(Oascpp202012, unique_items_scales_linearly_and_preserves_json_equality) {
