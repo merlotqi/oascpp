@@ -211,18 +211,26 @@ bool ValidationRun::check_element(SchemaId id, ValueView value, std::size_t inde
   if (!std::isfinite(numeric_value) || !std::isfinite(numeric_divisor)) {
     return false;
   }
-  const double quotient = numeric_value / numeric_divisor;
-  if (!std::isfinite(quotient)) {
-    // The quotient overflowed, but the value can still be an exact multiple
-    // (1e308 is a multiple of 0.5). fmod stays finite, so test the remainder
-    // directly instead of reporting a false failure.
+  // std::fmod is exact in IEEE-754 binary64 (no rounding error). When the
+  // divisor is an exact integer (e.g., 3 or 7), use exact remainder so large
+  // reals like 1e16 or 1e20 are never accepted by a scaled quotient tolerance.
+  if (std::floor(numeric_divisor) == numeric_divisor) {
     return std::fmod(numeric_value, numeric_divisor) == 0.0;
   }
-  const double nearest = std::round(quotient);
-  // Floating division rarely lands exactly on an integer; scale the tolerance
-  // with the quotient so large multiples are not rejected by rounding noise.
-  const double tolerance = 4.0 * std::numeric_limits<double>::epsilon() * std::max(1.0, std::fabs(quotient));
-  return std::fabs(quotient - nearest) <= tolerance;
+  const double abs_value = std::fabs(numeric_value);
+  const double remainder = std::fmod(abs_value, numeric_divisor);
+  if (remainder == 0.0) {
+    return true;
+  }
+  const double tolerance = 4.0 * std::numeric_limits<double>::epsilon() * std::max(abs_value, numeric_divisor);
+  // Once the floating-point rounding tolerance reaches half the divisor,
+  // binary64 no longer has sub-divisor resolution at this magnitude; fall back
+  // to the exact remainder check already performed above.
+  if (tolerance >= 0.5 * numeric_divisor) {
+    return false;
+  }
+  const double distance = std::min(remainder, numeric_divisor - remainder);
+  return distance <= tolerance;
 }
 
 void ValidationRun::add(bool record_errors, ErrorCode code, const char* message) {

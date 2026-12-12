@@ -241,6 +241,18 @@ TEST(Oascpp202012, multiple_of_handles_small_decimals_and_large_doubles) {
   const auto half_schema = js::Schema::compile(make_document(Json::object({{"multipleOf", 0.5}})));
   ASSERT_TRUE(half_schema.has_value());
   EXPECT_TRUE(half_schema.value().validate(make_document(Json(1e308)).root()).ok());
+
+  // Large reals paired with small integer divisors must not pass via scaled
+  // quotient tolerance (1e16 % 3 == 1, 1e20 % 7 == 2).
+  const auto three_schema = js::Schema::compile(make_document(Json::object({{"multipleOf", 3}})));
+  ASSERT_TRUE(three_schema.has_value());
+  EXPECT_FALSE(three_schema.value().validate(make_document(Json(1e16)).root()).ok());
+  EXPECT_TRUE(three_schema.value().validate(make_document(Json(3e16)).root()).ok());
+
+  const auto seven_schema = js::Schema::compile(make_document(Json::object({{"multipleOf", 7}})));
+  ASSERT_TRUE(seven_schema.has_value());
+  EXPECT_FALSE(seven_schema.value().validate(make_document(Json(1e20)).root()).ok());
+  EXPECT_TRUE(seven_schema.value().validate(make_document(Json(7e15)).root()).ok());
 }
 
 }  // namespace
