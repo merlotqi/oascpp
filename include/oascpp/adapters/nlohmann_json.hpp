@@ -10,6 +10,7 @@
 #include <exception>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #include "oascpp/document_builder.hpp"
 #include "oascpp/error.hpp"
@@ -29,6 +30,9 @@
 #if OASCPP_HAS_NLOHMANN_JSON
 
 #include <nlohmann/json.hpp>
+
+#include "oascpp/openapi/document.hpp"
+#include "oascpp/schema/schema.hpp"
 
 namespace oascpp {
 namespace adapters {
@@ -96,6 +100,26 @@ inline Result<ParsedDocument> try_parse(std::string_view input) noexcept {
   } catch (...) {
     return Error{ErrorCode::parse_error, "unknown parse failure"};
   }
+}
+
+/** @brief Parses JSON text and compiles it into an owning schema::Schema in one step. */
+[[nodiscard]] inline Result<schema::Schema> load_schema(
+    std::string_view input, const schema::CompileOptions& options = schema::CompileOptions()) {
+  Result<ParsedDocument> parsed = try_parse(input);
+  if (!parsed) {
+    return parsed.error();
+  }
+  return schema::Schema::compile(std::move(parsed).value(), options);
+}
+
+/** @brief Parses JSON text and compiles it into an owning openapi::Document in one step. */
+[[nodiscard]] inline Result<openapi::Document> load_openapi(
+    std::string_view input, openapi::CompileOptions options = openapi::CompileOptions()) {
+  Result<ParsedDocument> parsed = try_parse(input);
+  if (!parsed) {
+    return parsed.error();
+  }
+  return openapi::Document::compile(std::move(parsed).value(), std::move(options));
 }
 
 }  // namespace nlohmann_json

@@ -20,6 +20,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #if defined(__has_include)
 #if __has_include(<yaml-cpp/yaml.h>)
@@ -34,6 +35,9 @@
 #if OASCPP_HAS_YAML_CPP
 
 #include <yaml-cpp/yaml.h>
+
+#include "oascpp/openapi/document.hpp"
+#include "oascpp/schema/schema.hpp"
 
 namespace oascpp {
 namespace adapters {
@@ -176,6 +180,28 @@ inline Result<ParsedDocument> try_parse(std::string_view input, std::size_t max_
   } catch (...) {
     return Error{ErrorCode::parse_error, "unknown parse failure"};
   }
+}
+
+/** @brief Parses YAML text and compiles it into an owning schema::Schema in one step. */
+[[nodiscard]] inline Result<schema::Schema> load_schema(
+    std::string_view input, const schema::CompileOptions& options = schema::CompileOptions(),
+    std::size_t max_parse_depth = 128) {
+  Result<ParsedDocument> parsed = try_parse(input, max_parse_depth);
+  if (!parsed) {
+    return parsed.error();
+  }
+  return schema::Schema::compile(std::move(parsed).value(), options);
+}
+
+/** @brief Parses YAML text and compiles it into an owning openapi::Document in one step. */
+[[nodiscard]] inline Result<openapi::Document> load_openapi(
+    std::string_view input, openapi::CompileOptions options = openapi::CompileOptions(),
+    std::size_t max_parse_depth = 128) {
+  Result<ParsedDocument> parsed = try_parse(input, max_parse_depth);
+  if (!parsed) {
+    return parsed.error();
+  }
+  return openapi::Document::compile(std::move(parsed).value(), std::move(options));
 }
 
 }  // namespace yaml_cpp

@@ -164,6 +164,56 @@ TEST(OascppYamlCpp, reports_invalid_yaml_syntax) {
   EXPECT_FALSE(res.error().message.empty());
 }
 
+TEST(OascppYamlCpp, load_schema_compiles_valid_and_reports_parse_error) {
+  const oascpp::Result<oascpp::schema::Schema> loaded = oascpp::adapters::yaml_cpp::load_schema(R"(
+type: integer
+minimum: 1
+)");
+  ASSERT_TRUE(loaded.has_value());
+  EXPECT_TRUE(loaded->valid());
+
+  const oascpp::ParsedDocument ok_instance = oascpp::adapters::yaml_cpp::parse("42");
+  EXPECT_TRUE(loaded->validate(ok_instance.root()).ok());
+
+  const oascpp::ParsedDocument bad_instance = oascpp::adapters::yaml_cpp::parse("0");
+  EXPECT_FALSE(loaded->validate(bad_instance.root()).ok());
+
+  const oascpp::Result<oascpp::schema::Schema> parse_failed =
+      oascpp::adapters::yaml_cpp::load_schema("key: [unterminated");
+  ASSERT_FALSE(parse_failed.has_value());
+  EXPECT_EQ(parse_failed.error().code, oascpp::ErrorCode::parse_error);
+}
+
+TEST(OascppYamlCpp, load_openapi_compiles_valid_and_reports_errors) {
+  const oascpp::Result<oascpp::openapi::Document> loaded = oascpp::adapters::yaml_cpp::load_openapi(R"(
+openapi: "3.1.0"
+info:
+  title: Pets
+  version: "1.0"
+paths: {}
+)");
+  ASSERT_TRUE(loaded.has_value());
+  EXPECT_TRUE(loaded->valid());
+  EXPECT_EQ(loaded->spec_version(), oascpp::openapi::SpecVersion::openapi_3_1);
+  EXPECT_EQ(loaded->info().title, "Pets");
+
+  const oascpp::Result<oascpp::openapi::Document> parse_failed =
+      oascpp::adapters::yaml_cpp::load_openapi("key: [unterminated");
+  ASSERT_FALSE(parse_failed.has_value());
+  EXPECT_EQ(parse_failed.error().code, oascpp::ErrorCode::parse_error);
+
+  const oascpp::Result<oascpp::openapi::Document> compile_failed = oascpp::adapters::yaml_cpp::load_openapi(R"(
+openapi: "2.0"
+info:
+  title: Old
+  version: "1.0"
+paths: {}
+)");
+  ASSERT_FALSE(compile_failed.has_value());
+  EXPECT_NE(compile_failed.error().code, oascpp::ErrorCode::none);
+  EXPECT_NE(compile_failed.error().code, oascpp::ErrorCode::parse_error);
+}
+
 #else
 
 TEST(OascppYamlCpp, header_compiles_cleanly_without_yaml_cpp) {
