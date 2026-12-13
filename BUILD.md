@@ -49,6 +49,7 @@ cmake --build build-lib -j4
 | `OASCPP_CONFORMANCE_SUITE_DIR` | empty | Use an existing JSON Schema Test Suite checkout |
 | `OASCPP_BUILD_EXAMPLES` | `ON` | Build the example runners |
 | `OASCPP_BUILD_BENCHMARKS` | `OFF` | Build the Google Benchmark micro-benchmark suite |
+| `OASCPP_BUILD_FUZZERS` | `OFF` | Build the libFuzzer harnesses under `fuzz/` |
 
 Options are read at configure time. Use separate build directories when you need
 different option sets.
@@ -153,6 +154,60 @@ example:
 ./build-release/benchmarks/oascpp_benchmarks --benchmark_filter=BM_Decode
 ./build-release/benchmarks/oascpp_benchmarks --benchmark_format=json
 ```
+
+## Fuzzing
+
+The harnesses under `fuzz/` feed untrusted bytes into the parts of the library
+that consume untrusted input: reference-token escaping, schema compilation plus
+validation, and the OpenAPI document compiler.
+
+```sh
+cmake -S . -B build-fuzz \
+  -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+  -DOASCPP_BUILD_TESTS=OFF \
+  -DOASCPP_BUILD_EXAMPLES=OFF \
+  -DOASCPP_BUILD_FUZZERS=ON \
+  -DOASCPP_ENABLE_SANITIZERS=ON
+cmake --build build-fuzz --target oascpp_fuzz_schema -j4
+./build-fuzz/fuzz/oascpp_fuzz_schema -max_total_time=60 \
+  build-fuzz/corpus/schema fuzz/corpus/schema
+```
+
+The first corpus directory is writable and collects inputs that reach new
+coverage; the second holds the committed seeds in `fuzz/corpus/` and is never
+modified. libFuzzer creates the writable directory on first use, and the
+standalone driver skips it when it does not exist yet, so both modes accept the
+same command line and the build tree stays the only place a run writes to.
+
+`OASCPP_ENABLE_SANITIZERS=ON` matters: the sanitizer flags propagate from the
+library target to the harnesses, so enabling it is what instruments the code
+under test rather than only the driver.
+
+Each target exposes the standard `LLVMFuzzerTestOneInput` entry point. When the
+toolchain has a libFuzzer runtime (`-fsanitize=fuzzer` compiles *and links*), the
+harnesses are built with it. Otherwise — notably Apple clang, which accepts the
+flag but ships no `libclang_rt.fuzzer_*` — the same targets link
+`fuzz/standalone_main.cpp` instead and can be run over individual files:
+
+```sh
+./build-fuzz/fuzz/oascpp_fuzz_openapi examples/quickstart/openapi.json
+cat some-input.json | ./build-fuzz/fuzz/oascpp_fuzz_schema
+```
+
+The standalone driver runs each input once; you lose the mutation loop, not the
+ability to replay a crashing input or run a corpus in CI. It also ignores
+engine flags such as `-max_total_time=60`, so a command line written for a real
+fuzzing run replays the inputs instead of treating the flag as a file name.
+
+| Target | Covers |
+| --- | --- |
+| `oascpp_fuzz_json_pointer` | RFC 6901 escape/unescape round-trip and totality |
+| `oascpp_fuzz_schema` | JSON → schema compile → validate/evaluate |
+| `oascpp_fuzz_openapi` | JSON → OpenAPI 3.0/3.1/3.2 compile → lookup → target validation |
+
+Seed inputs live in `fuzz/corpus/<target>/`. They are excluded from the prettier
+check because some are deliberately malformed. CI runs all three harnesses; see
+[CI.md](CI.md).
 
 ## Sanitizers
 

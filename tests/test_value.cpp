@@ -245,6 +245,88 @@ TEST(Oascpp, deep_equal_handles_very_deep_nesting_without_stack_overflow) {
   EXPECT_FALSE(oascpp::deep_equal(a.root(), c.root()));
 }
 
+// Objects above the indexing threshold keep a sorted child-id slice instead of
+// being scanned. These tests pin the behaviour the index must preserve:
+// document-order iteration, first-occurrence lookup for duplicate keys, and
+// name-based (not positional) equality.
+ParsedDocument make_wide_object(std::size_t member_count) {
+  DocumentBuilder builder;
+  const auto root = builder.make_object();
+  for (std::size_t index = 0; index < member_count; ++index) {
+    builder.append_member(root, "key_" + std::to_string(index), builder.make_integer(static_cast<std::int64_t>(index)));
+  }
+  return builder.finish();
+}
+
+TEST(Oascpp, value_finds_members_of_indexed_objects) {
+  constexpr std::size_t kMembers = 64;
+  const ParsedDocument document = make_wide_object(kMembers);
+  const ValueView root = document.root();
+
+  for (std::size_t index = 0; index < kMembers; ++index) {
+    const std::string name = "key_" + std::to_string(index);
+    const ValueView member = root.find(name);
+    ASSERT_TRUE(member.valid()) << name;
+    EXPECT_EQ(member.as_integer(), static_cast<std::int64_t>(index));
+    EXPECT_TRUE(root.contains(name));
+  }
+
+  EXPECT_FALSE(root.find("key_missing").valid());
+  EXPECT_FALSE(root.contains("key_missing"));
+  // The lower_bound must not accept a prefix of an existing key.
+  EXPECT_FALSE(root.find("key_1x").valid());
+}
+
+TEST(Oascpp, value_index_preserves_iteration_order) {
+  const ParsedDocument document = make_wide_object(32);
+  std::int64_t expected = 0;
+  for (const ValueView member : document.root()) {
+    EXPECT_EQ(member.as_integer(), expected);
+    ++expected;
+  }
+  EXPECT_EQ(expected, 32);
+}
+
+TEST(Oascpp, value_index_resolves_duplicate_keys_to_the_first_occurrence) {
+  DocumentBuilder builder;
+  const auto root = builder.make_object();
+  for (int index = 0; index < 12; ++index) {
+    builder.append_member(root, "dup", builder.make_integer(index));
+  }
+  builder.append_member(root, "zzz", builder.make_integer(-1));
+  const ParsedDocument document = builder.finish();
+
+  const ValueView found = document.root().find("dup");
+  ASSERT_TRUE(found.valid());
+  EXPECT_EQ(found.as_integer(), 0);
+}
+
+TEST(Oascpp, deep_equal_matches_large_objects_by_name_not_position) {
+  constexpr int kMembers = 40;
+  DocumentBuilder a_builder;
+  const auto a_root = a_builder.make_object();
+  for (int index = 0; index < kMembers; ++index) {
+    a_builder.append_member(a_root, "k" + std::to_string(index), a_builder.make_integer(index));
+  }
+  DocumentBuilder b_builder;
+  const auto b_root = b_builder.make_object();
+  for (int index = kMembers - 1; index >= 0; --index) {
+    b_builder.append_member(b_root, "k" + std::to_string(index), b_builder.make_integer(index));
+  }
+  DocumentBuilder c_builder;
+  const auto c_root = c_builder.make_object();
+  for (int index = 0; index < kMembers; ++index) {
+    c_builder.append_member(c_root, "k" + std::to_string(index), c_builder.make_integer(index == 7 ? -7 : index));
+  }
+
+  const ParsedDocument a = a_builder.finish();
+  const ParsedDocument b = b_builder.finish();
+  const ParsedDocument c = c_builder.finish();
+
+  EXPECT_TRUE(oascpp::deep_equal(a.root(), b.root()));
+  EXPECT_FALSE(oascpp::deep_equal(a.root(), c.root()));
+}
+
 TEST(Oascpp, document_builder_try_append_returns_errors_without_throwing) {
   DocumentBuilder builder;
   const auto arr = builder.make_array();

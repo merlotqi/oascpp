@@ -30,9 +30,38 @@ version headings mark development milestones rather than tagged releases.
   and coarse `ErrorCondition` categories. User-defined `std::error_category`
   values returned from `bind_custom()` now pass through `DecodeResult<T>` to
   `ValidationError::code` unchanged.
+- **Fuzz harnesses (`fuzz/`)** — three `LLVMFuzzerTestOneInput` targets covering
+  JSON Pointer escaping, schema compile-plus-validate, and the OpenAPI document
+  compiler, gated behind `-DOASCPP_BUILD_FUZZERS=ON`. Targets link libFuzzer when
+  the toolchain has a runtime for it, and fall back to `standalone_main.cpp`
+  otherwise (Apple clang accepts `-fsanitize=fuzzer` but ships no
+  `libclang_rt.fuzzer_*`), so the same harnesses stay buildable and replayable
+  everywhere. Seed corpora live in `fuzz/corpus/` and are excluded from the
+  prettier check because some inputs are deliberately malformed.
+- **CI covers fuzzing and the no-RTTI surface** — a `fuzz` job builds the
+  harnesses with Clang and runs each for 45 seconds against the seed corpus,
+  failing outright if the runner has no libFuzzer runtime so a green job always
+  means real fuzzing happened; a `no-rtti` job builds the library with
+  `-fno-rtti` and compiles the public headers under `-fno-rtti` and
+  `-fno-rtti -fno-exceptions` with `-Werror`.
 
 ### Changed
 
+- **License is now MIT** (previously GPLv3).
+- **The OpenAPI layer no longer requires RTTI** — `openapi/document.hpp` includes
+  only `binding/types.hpp`, and `Target`'s runtime-`Bindings` `decode<T>()`
+  overloads are declared only when the translation unit has RTTI enabled
+  (`__cpp_rtti` / `_CPPRTTI`). A `-fno-rtti` build can now include
+  `<oascpp/openapi/openapi.hpp>` and use the compile-time `decode<T>()` path
+  instead of failing inside the binding registry.
+- **Object member lookup is indexed** — `DocumentBuilder::finish()` builds a
+  sorted child-id slice for objects with more than 8 members, so
+  `ValueView::find()` / `contains()` are O(log n) rather than O(n) on wide
+  objects, which also removes the quadratic factor from object `deep_equal`.
+  Comparing two 256-member objects went from 53 µs to 17 µs in a Release build;
+  objects at or below the threshold keep the linear scan, which is faster there.
+  The new `Node::index_off` occupies what was tail padding, so `Node` stays 40
+  bytes on LP64. Iteration order and duplicate-key resolution are unchanged.
 - **Renamed `Kind`-named identifiers to `Type`** — `ValueKind` is now
   `ValueType`, `ValueView::kind()` is now `type()`, and the internal arena node
   field `kind` is now `type`. Test helpers and design-doc identifiers follow the
@@ -49,6 +78,15 @@ version headings mark development milestones rather than tagged releases.
   use the removed global `ErrorCode` enum. Branch on domain enums such as
   `schema::SchemaError::type_mismatch` or on `ErrorCondition` categories.
   This is a source-breaking change for callers that compared against `ErrorCode`.
+
+### Fixed
+
+- **Wide `required` lists validated in quadratic time** — schemas with more than
+  64 required properties fell off the 64-bit presence mask onto one linear
+  `instance.contains()` scan per name. Presence is now tracked in a bitset that
+  stays on the stack for up to 256 names, so a wide object validates in linear
+  time: a 128-property object dropped from 34 µs to 19 µs per call in a Release
+  build, and doubling 64 → 128 properties now costs 2.2x instead of 4.0x.
 
 ## [0.9.0] - 2026-12-12
 

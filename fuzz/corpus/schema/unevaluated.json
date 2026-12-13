@@ -1,0 +1,13 @@
+{
+  "type": "object",
+  "properties": {
+    "a": { "type": "integer" },
+    "b": { "type": "integer" }
+  },
+  "patternProperties": {
+    "^x-": { "type": "string" }
+  },
+  "unevaluatedProperties": false,
+  "dependentRequired": { "a": ["b"] },
+  "propertyNames": { "maxLength": 16 }
+}

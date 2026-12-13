@@ -46,6 +46,61 @@ TEST(Oascpp, schema_reports_missing_required_property) {
   EXPECT_TRUE(result.first_error()->instance_path.to_string() == "/name");
 }
 
+// Wide `required` lists used to fall off the 64-name bitmask onto one linear
+// instance scan per name, which made validation quadratic. The bitset keeps a
+// single path; this pins that it still reports every missing name exactly once.
+[[nodiscard]] oascpp::ParsedDocument make_wide_required_schema(std::size_t member_count) {
+  oascpp::DocumentBuilder builder;
+  const auto root = builder.make_object();
+  builder.append_member(root, "type", builder.make_string("object"));
+  const auto properties = builder.make_object();
+  const auto required = builder.make_array();
+  for (std::size_t index = 0; index < member_count; ++index) {
+    const std::string name = "p" + std::to_string(index);
+    const auto property = builder.make_object();
+    builder.append_member(property, "type", builder.make_string("integer"));
+    builder.append_member(properties, name, property);
+    builder.append(required, builder.make_string(name));
+  }
+  builder.append_member(root, "properties", properties);
+  builder.append_member(root, "required", required);
+  return builder.finish();
+}
+
+TEST(Oascpp, schema_tracks_more_than_64_required_names) {
+  constexpr std::size_t kMembers = 70;
+  auto compiled = js::Schema::compile(make_wide_required_schema(kMembers));
+  ASSERT_TRUE(compiled.has_value());
+  const js::Schema& schema = compiled.value();
+
+  oascpp::DocumentBuilder complete;
+  const auto complete_root = complete.make_object();
+  for (std::size_t index = 0; index < kMembers; ++index) {
+    complete.append_member(complete_root, "p" + std::to_string(index),
+                           complete.make_integer(static_cast<std::int64_t>(index)));
+  }
+  const oascpp::ParsedDocument complete_document = complete.finish();
+  EXPECT_TRUE(schema.validate(complete_document.root()).ok());
+
+  // Two missing names, one on each side of the old 64-name cutoff.
+  oascpp::DocumentBuilder incomplete;
+  const auto incomplete_root = incomplete.make_object();
+  for (std::size_t index = 0; index < kMembers; ++index) {
+    if (index == 5 || index == 67) {
+      continue;
+    }
+    incomplete.append_member(incomplete_root, "p" + std::to_string(index),
+                             incomplete.make_integer(static_cast<std::int64_t>(index)));
+  }
+  const oascpp::ParsedDocument incomplete_document = incomplete.finish();
+  const oascpp::ValidationResult result = schema.validate(incomplete_document.root());
+  EXPECT_FALSE(result.ok());
+  ASSERT_EQ(result.errors().size(), std::size_t{2});
+  for (const oascpp::ValidationError& error : result.errors()) {
+    EXPECT_TRUE(error.code == js::SchemaError::object_required);
+  }
+}
+
 TEST(Oascpp, schema_reports_nested_type_mismatch) {
   const js::Schema schema = compile_or_fail(Json::object({
       {"properties", Json::object({{"age", Json::object({{"type", "integer"}})}})},

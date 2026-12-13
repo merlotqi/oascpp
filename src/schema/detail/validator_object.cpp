@@ -9,12 +9,14 @@
  * names are emitted as annotations at the end of check_object, before
  * unevaluatedProperties gets to look at them.
  *
- * `required` is tracked with a 64-bit mask when the list is short enough and by
- * instance.contains() per name otherwise. Both paths must produce identical
+ * `required` is tracked with a bitset that stays on the stack for up to 256
+ * names, so presence checking is O(1) per member regardless of how wide the
+ * schema is. Both the member pass and the missing pass must produce identical
  * diagnostics, including the access-mode exemption for readOnly/writeOnly.
  */
 
 #include <cstdint>
+#include <oascpp/detail/small_vector.hpp>
 #include <string_view>
 #include <vector>
 
@@ -98,15 +100,20 @@ bool ValidationRun::check_object(const SchemaNode& node, ValueView instance, boo
   }
 
   const bool has_required = has_keyword(node.present, Keyword::required) && node.required.count > 0;
-  // Up to 64 required names are tracked in one bitmask; larger schemas fall
-  // back to instance.contains() per name. `all_required` is the saturation value
-  // for the mask, with the 64-name case special-cased to avoid a shift by 64.
-  const bool use_required_mask = has_required && node.required.count <= 64;
-  std::uint64_t seen_required = 0;
-  const std::uint64_t all_required =
-      use_required_mask
-          ? (node.required.count == 64 ? ~std::uint64_t{0} : ((std::uint64_t{1} << node.required.count) - 1))
-          : 0;
+  // Presence is tracked in a bitset instead of a single 64-bit word. The old
+  // 64-name cutoff silently fell back to one linear instance.contains() scan per
+  // name, which turned a wide object quadratic (128 required names meant 16k
+  // string comparisons). Four inline words cover 256 names without touching the
+  // heap; beyond that the vector spills and the path stays O(n log n) because
+  // ValueView::find() is indexed for large objects.
+  oascpp::detail::SmallVector<std::uint64_t, 4> seen_required;
+  std::uint32_t seen_count = 0;
+  if (has_required) {
+    const std::uint32_t words = (node.required.count + 63u) / 64u;
+    for (std::uint32_t index = 0; index < words; ++index) {
+      seen_required.push_back(0);
+    }
+  }
 
   const bool has_properties = has_keyword(node.present, Keyword::properties);
   const bool has_pattern_keywords = has_keyword(node.present, Keyword::pattern_properties);
@@ -124,10 +131,16 @@ bool ValidationRun::check_object(const SchemaNode& node, ValueView instance, boo
 
   for (const ValueView member : instance) {
     const std::string_view name = member.key();
-    if (use_required_mask && seen_required != all_required) {
+    if (has_required && seen_count < node.required.count) {
       const std::uint32_t req_index = find_required_index(schema_, node.required, name);
       if (req_index < node.required.count) {
-        seen_required |= (std::uint64_t{1} << req_index);
+        const std::uint32_t word = req_index >> 6;
+        const std::uint64_t bit = std::uint64_t{1} << (req_index & 63u);
+        // A duplicate member name must not count twice towards seen_count.
+        if ((seen_required[word] & bit) == 0) {
+          seen_required[word] |= bit;
+          ++seen_count;
+        }
       }
     }
     bool covered = false;
@@ -161,50 +174,28 @@ bool ValidationRun::check_object(const SchemaNode& node, ValueView instance, boo
     }
   }
 
-  if (use_required_mask) {
-    if (seen_required != all_required) {
-      for (std::uint32_t index = 0; index < node.required.count; ++index) {
-        if ((seen_required & (std::uint64_t{1} << index)) != 0) {
-          continue;
-        }
-        const std::string_view name = schema_.name(schema_.name_at(node.required, index));
-        // In one exchange direction a readOnly/writeOnly property is not
-        // expected from the peer, so it cannot be a missing required field.
-        if (options_.access_mode == AccessMode::request && property_has_access_flag(node, name, "readOnly")) {
-          continue;
-        }
-        if (options_.access_mode == AccessMode::response && property_has_access_flag(node, name, "writeOnly")) {
-          continue;
-        }
-        if (record_errors) {
-          LocationToken token;
-          token.key = name;
-          instance_tokens_.push_back(token);
-          add(true, oascpp::schema::SchemaError::object_required, "required property is missing", "present", "missing");
-          instance_tokens_.pop_back();
-        }
-        ok = false;
-      }
-    }
-  } else if (has_required) {
+  if (has_required && seen_count != node.required.count) {
     for (std::uint32_t index = 0; index < node.required.count; ++index) {
-      const std::string_view name = schema_.name(schema_.name_at(node.required, index));
-      if (!instance.contains(name)) {
-        if (options_.access_mode == AccessMode::request && property_has_access_flag(node, name, "readOnly")) {
-          continue;
-        }
-        if (options_.access_mode == AccessMode::response && property_has_access_flag(node, name, "writeOnly")) {
-          continue;
-        }
-        if (record_errors) {
-          LocationToken token;
-          token.key = name;
-          instance_tokens_.push_back(token);
-          add(true, oascpp::schema::SchemaError::object_required, "required property is missing", "present", "missing");
-          instance_tokens_.pop_back();
-        }
-        ok = false;
+      if ((seen_required[index >> 6] & (std::uint64_t{1} << (index & 63u))) != 0) {
+        continue;
       }
+      const std::string_view name = schema_.name(schema_.name_at(node.required, index));
+      // In one exchange direction a readOnly/writeOnly property is not
+      // expected from the peer, so it cannot be a missing required field.
+      if (options_.access_mode == AccessMode::request && property_has_access_flag(node, name, "readOnly")) {
+        continue;
+      }
+      if (options_.access_mode == AccessMode::response && property_has_access_flag(node, name, "writeOnly")) {
+        continue;
+      }
+      if (record_errors) {
+        LocationToken token;
+        token.key = name;
+        instance_tokens_.push_back(token);
+        add(true, oascpp::schema::SchemaError::object_required, "required property is missing", "present", "missing");
+        instance_tokens_.pop_back();
+      }
+      ok = false;
     }
   }
 

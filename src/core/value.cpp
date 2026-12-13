@@ -247,8 +247,38 @@ ValueView ValueView::find(std::string_view key_name) const noexcept {
   if (current.type != ValueType::object) {
     return {};
   }
-  // Linear scan: the arena has no key index. Keys are stored on child nodes,
-  // so the comparison reads directly from the shared text buffer.
+  // Large objects carry a sorted child-id index built in DocumentBuilder::finish(),
+  // so the lookup is a lower_bound over that slice instead of a linear scan. The
+  // index is stable-sorted by key, so duplicates still resolve to the first
+  // occurrence in document order, exactly like the scan below.
+  if ((current.flags & detail::node_flag_indexed) != 0) {
+    const std::uint32_t base = current.index_off;
+    std::uint32_t low = 0;
+    std::uint32_t high = current.child_count;
+    while (low < high) {
+      const std::uint32_t mid = low + (high - low) / 2;
+      const std::uint32_t child = doc_->member_index_[static_cast<std::size_t>(base) + mid];
+      const detail::Node& candidate = doc_->nodes_[child];
+      const std::string_view stored(doc_->chars_.data() + candidate.key_off, candidate.key_len);
+      if (stored < key_name) {
+        low = mid + 1;
+      } else {
+        high = mid;
+      }
+    }
+    if (low < current.child_count) {
+      const std::uint32_t child = doc_->member_index_[static_cast<std::size_t>(base) + low];
+      const detail::Node& candidate = doc_->nodes_[child];
+      const std::string_view stored(doc_->chars_.data() + candidate.key_off, candidate.key_len);
+      if (stored == key_name) {
+        return ValueView(doc_, child);
+      }
+    }
+    return {};
+  }
+  // Linear scan for small objects: the arena has no per-object key table at this
+  // size, and the children array is one cache line away. Keys are stored on child
+  // nodes, so the comparison reads directly from the shared text buffer.
   for (std::uint32_t index = 0; index < current.child_count; ++index) {
     const std::uint32_t child = doc_->children_[static_cast<std::size_t>(current.child_off) + index];
     const detail::Node& candidate = doc_->nodes_[child];

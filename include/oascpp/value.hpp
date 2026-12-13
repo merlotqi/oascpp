@@ -74,11 +74,13 @@ enum class NumberOrder : std::int8_t {
 
 [[nodiscard]] NumberOrder compare_numbers(const NumberView& lhs, const NumberView& rhs) noexcept;
 
-// Node flags. Only node_flag_unsigned is produced by DocumentBuilder today; the
-// remaining bits are reserved for exact number tokens and future needs.
+// Node flags. `unsigned` marks integers that only fit uint64; `indexed` marks an
+// object whose children also appear, sorted by member name, in
+// ParsedDocument::member_index_ so that find() can binary-search instead of scan.
 enum NodeFlags : std::uint8_t {
   node_flag_none = 0,
   node_flag_unsigned = 1u << 0,
+  node_flag_indexed = 1u << 1,
 };
 
 // Flat arena node. Reachable from adapters, but not part of the stable API.
@@ -91,6 +93,10 @@ struct Node {
   std::uint32_t child_count = 0;
   std::uint32_t text_off = 0;
   std::uint32_t text_len = 0;
+  // Offset of this object's sorted child ids in ParsedDocument::member_index_.
+  // Only meaningful when node_flag_indexed is set; occupies the word that would
+  // otherwise be tail padding, so Node stays 40 bytes on LP64.
+  std::uint32_t index_off = 0;
   std::uint64_t scalar = 0;
 };
 
@@ -122,6 +128,9 @@ class ParsedDocument {
 
   std::vector<detail::Node> nodes_;
   std::vector<std::uint32_t> children_;
+  // Sorted child ids of every object large enough to be worth indexing; objects
+  // slice this array by (index_off, child_count). Empty for small documents.
+  std::vector<std::uint32_t> member_index_;
   std::vector<char> chars_;
 };
 
@@ -180,7 +189,9 @@ class ValueView {
   /**
    * @brief Looks up the object member named @p key_name.
    * @return An invalid view when absent or not an object.
-   * @note Lookup is linear today; a sorted key index may replace it later.
+   * @note Objects with more than a handful of members carry a sorted key index
+   *       built in DocumentBuilder::finish() and are searched in O(log n);
+   *       smaller ones are scanned linearly, which is faster at that size.
    */
   [[nodiscard]] ValueView find(std::string_view key_name) const noexcept;
 

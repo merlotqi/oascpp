@@ -32,9 +32,6 @@ Pre-alpha, library version **0.9.0**.
   validate-and-decode pipeline work end to end.
 - Runtime bindings and compile-time static bindings are both available.
 
-Not implemented yet: HTTP path matching, parameter serialization/deserialization,
-content negotiation, security-scheme evaluation, and arbitrary-precision arithmetic.
-
 ## Feature map
 
 ### Core
@@ -227,6 +224,7 @@ registration, validation options, and case-driven inputs. See
 | `tests/` | Unit tests and optional conformance runner |
 | `examples/` | Runnable examples and their OpenAPI/data fixtures |
 | `benchmarks/` | Optional micro-benchmark suite |
+| `fuzz/` | Optional libFuzzer harnesses and their seed corpora |
 | `docs/` | Architecture and design documents |
 | `cmake/` | Installed package configuration template |
 
@@ -243,7 +241,7 @@ include [`oascpp/binding.hpp`](include/oascpp/binding.hpp) or
 - Macros: `OASCPP_` prefix; file names: `snake_case`
 - Namespaces: `oascpp`; implementation details in `oascpp::detail`
 - Validation hot paths do not throw; failures accumulate in `ValidationResult`
-- `-fno-rtti` is supported for core + schema + static bindings (`static_binding.hpp`); for `-fno-exceptions` builds, use `DocumentBuilder::try_append()` / `try_append_member()` instead of the throwing `append()` / `append_member()` wrappers
+- `-fno-rtti` is supported for the whole library, including `<oascpp/openapi/openapi.hpp>`: only the runtime `Bindings` registry and its `Target::decode<T>(..., bindings)` overloads need RTTI, and they are simply absent from a `-fno-rtti` build; for `-fno-exceptions` builds, use `DocumentBuilder::try_append()` / `try_append_member()` instead of the throwing `append()` / `append_member()` wrappers
 
 ## Roadmap
 
@@ -254,4 +252,4 @@ include [`oascpp/binding.hpp`](include/oascpp/binding.hpp) or
 
 ## License
 
-GPLv3. See [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE).

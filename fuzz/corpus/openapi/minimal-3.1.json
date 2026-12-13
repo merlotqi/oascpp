@@ -1,0 +1,45 @@
+{
+  "openapi": "3.1.0",
+  "info": { "title": "seed31", "version": "1.0.0", "summary": "minimal 3.1 document" },
+  "jsonSchemaDialect": "https://json-schema.org/draft/2020-12/schema",
+  "webhooks": {
+    "itemCreated": {
+      "post": {
+        "requestBody": {
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Item" } } }
+        },
+        "responses": { "200": { "description": "ok" } }
+      }
+    }
+  },
+  "paths": {
+    "/items/{id}": {
+      "get": {
+        "operationId": "getItem",
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "ok",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Item" } } }
+          },
+          "4XX": { "description": "client error" }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Item": {
+        "type": ["object", "null"],
+        "properties": {
+          "id": { "type": "integer" },
+          "name": { "type": "string", "default": "unnamed" }
+        },
+        "required": ["id"],
+        "unevaluatedProperties": false
+      }
+    }
+  }
+}

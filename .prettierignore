@@ -1,3 +1,7 @@
 /build/
 /.dsh-acl-recovery/
 /tests/data/metaschema/
+# Fuzz seeds are arbitrary bytes on purpose: one of them is deliberately
+# malformed JSON, and libFuzzer writes non-JSON inputs back into these
+# directories when a run finds new coverage.
+/fuzz/corpus/

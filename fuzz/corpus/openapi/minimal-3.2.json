@@ -1,0 +1,41 @@
+{
+  "openapi": "3.2.0",
+  "$self": "https://example.test/seed32",
+  "info": { "title": "seed32", "version": "1.0.0" },
+  "paths": {
+    "/events": {
+      "post": {
+        "operationId": "sendEvent",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": { "type": "array", "items": { "$ref": "#/components/schemas/Event" } },
+              "itemSchema": { "$ref": "#/components/schemas/Event" }
+            }
+          }
+        },
+        "responses": { "202": { "description": "accepted" } },
+        "additionalOperations": {
+          "PURGE": {
+            "responses": { "204": { "description": "purged" } }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "mediaTypes": {
+      "EventJson": {
+        "schema": { "$ref": "#/components/schemas/Event" },
+        "itemSchema": { "$ref": "#/components/schemas/Event" }
+      }
+    },
+    "schemas": {
+      "Event": {
+        "type": "object",
+        "properties": { "kind": { "type": "string" }, "at": { "type": "string", "format": "date-time" } },
+        "required": ["kind"]
+      }
+    }
+  }
+}

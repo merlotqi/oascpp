@@ -85,6 +85,11 @@ if(OASCPP_BUILD_BENCHMARKS)
   add_subdirectory(benchmarks)
 endif()
 
+option(OASCPP_BUILD_FUZZERS "Build the libFuzzer harnesses" OFF)
+if(OASCPP_BUILD_FUZZERS)
+  add_subdirectory(fuzz)
+endif()
+
 include(CMakePackageConfigHelpers)
 
 install(TARGETS oascpp EXPORT oascppTargets

@@ -5,7 +5,7 @@
 
 | Workflow | Trigger | Purpose |
 | --- | --- | --- |
-| [`ci.yml`](.github/workflows/ci.yml) | Push to `main` / `master`, pull request, manual | Cross-platform build and test, conformance, sanitizers, benchmarks, formatting |
+| [`ci.yml`](.github/workflows/ci.yml) | Push to `main` / `master`, pull request, manual | Cross-platform build and test, conformance, sanitizers, benchmarks, fuzzing, no-RTTI surface, formatting |
 | [`release.yml`](.github/workflows/release.yml) | Push a `v*` tag | Build install trees, package artifacts, publish a GitHub Release |
 
 No repository secrets are required. The release workflow uses the built-in
@@ -59,6 +59,36 @@ Builds `oascpp_benchmarks` in Release mode and runs a short smoke pass with
 `--benchmark_min_time=0.01s`. This verifies that benchmark code keeps compiling
 without making CI timing-sensitive.
 
+### Fuzzing
+
+Builds the three harnesses from [`fuzz/`](fuzz) on `ubuntu-latest` with Clang,
+`OASCPP_BUILD_FUZZERS=ON`, and `OASCPP_ENABLE_SANITIZERS=ON`, then runs each one
+for 45 seconds against a writable corpus seeded from [`fuzz/corpus`](fuzz/corpus)
+plus the example descriptions.
+
+The job first asserts that `OASCPP_HAVE_LIBFUZZER` is set in the CMake cache. If
+the runner has no libFuzzer runtime the targets fall back to the standalone
+driver, which only replays each input once — a green job that did not actually
+fuzz is worse than a red one, so it fails loudly instead. Crash artifacts go to
+`build-fuzz/artifacts/` and are uploaded when the job fails.
+
+Time budget per target is `-max_total_time=45`, so a full run adds roughly three
+minutes on top of the build.
+
+### No-RTTI surface
+
+Two independent checks on `ubuntu-latest`:
+
+1. Build the library with `-DCMAKE_CXX_FLAGS=-fno-rtti` to prove the static
+   library itself does not depend on RTTI.
+2. Compile a translation unit that includes
+   `<oascpp/openapi/openapi.hpp>`, `<oascpp/binding/static_binding.hpp>`, and
+   `<oascpp/schema/presets.hpp>` with `-fno-rtti -Werror`, plus a second one with
+   `-fno-rtti -fno-exceptions`.
+
+The OpenAPI layer used to require RTTI through `<oascpp/binding.hpp>`; these
+checks are what keep that boundary from regressing.
+
 ### Formatting
 
 Runs `prettier --check "**/*.json"` with Node.js 20, using
@@ -89,6 +119,29 @@ ctest --test-dir build --output-on-failure
 ```
 
 For the full CI-equivalent set of local checks, see [BUILD.md](BUILD.md).
+
+The two jobs that are easy to skip locally are the fuzz smoke run and the
+no-RTTI compile check:
+
+```sh
+# Fuzzing: 45 s per harness, same flags as CI.
+cmake -S . -B build-fuzz -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+  -DOASCPP_BUILD_TESTS=OFF -DOASCPP_BUILD_EXAMPLES=OFF \
+  -DOASCPP_BUILD_FUZZERS=ON -DOASCPP_ENABLE_SANITIZERS=ON
+cmake --build build-fuzz --parallel 4
+./build-fuzz/fuzz/oascpp_fuzz_schema -max_total_time=45 \
+  build-fuzz/corpus/schema fuzz/corpus/schema
+
+# No-RTTI surface.
+cmake -S . -B build-no-rtti -DCMAKE_BUILD_TYPE=Release \
+  -DOASCPP_BUILD_TESTS=OFF -DOASCPP_BUILD_EXAMPLES=OFF \
+  -DCMAKE_CXX_FLAGS=-fno-rtti
+cmake --build build-no-rtti --parallel 4
+```
+
+On a toolchain without a libFuzzer runtime (Apple clang, for example) the same
+command line still works: the standalone driver ignores the engine flags and
+replays each corpus file once.
 
 ## Adding a platform or compiler
 

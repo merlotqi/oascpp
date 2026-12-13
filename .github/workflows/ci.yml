@@ -117,6 +117,131 @@ jobs:
       - name: Smoke run benchmarks
         run: ./build/benchmarks/oascpp_benchmarks --benchmark_min_time=0.01s
 
+  fuzz:
+    name: fuzz
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Configure
+        run: >-
+          cmake -S . -B build-fuzz
+          -DCMAKE_C_COMPILER=clang
+          -DCMAKE_CXX_COMPILER=clang++
+          -DCMAKE_BUILD_TYPE=RelWithDebInfo
+          -DOASCPP_BUILD_TESTS=OFF
+          -DOASCPP_BUILD_EXAMPLES=OFF
+          -DOASCPP_BUILD_FUZZERS=ON
+          -DOASCPP_ENABLE_SANITIZERS=ON
+
+      - name: Build fuzz targets
+        run: cmake --build build-fuzz --parallel 4
+
+      - name: Require a libFuzzer runtime
+        run: |
+          # Without the runtime the targets silently fall back to the standalone
+          # driver, which replays seeds once. A green job that did not fuzz is
+          # worse than a red one, so fail loudly here.
+          if ! grep -q '^OASCPP_HAVE_LIBFUZZER:INTERNAL=1' build-fuzz/CMakeCache.txt; then
+            echo "::error::No libFuzzer runtime found; the harnesses would only replay seeds."
+            exit 1
+          fi
+
+      - name: Fuzz
+        run: |
+          set -euo pipefail
+          mkdir -p build-fuzz/artifacts
+          for target in json_pointer schema openapi; do
+            mkdir -p "build-fuzz/corpus/${target}"
+          done
+          # Real descriptions as extra seeds for the OpenAPI compiler.
+          cp examples/*/openapi.json build-fuzz/corpus/openapi/
+
+          for target in json_pointer schema openapi; do
+            echo "::group::fuzz ${target}"
+            # The first corpus directory is writable and collects new coverage;
+            # the committed seeds in fuzz/corpus stay untouched.
+            ./build-fuzz/fuzz/oascpp_fuzz_${target} \
+              -max_total_time=45 \
+              -timeout=10 \
+              -rss_limit_mb=2048 \
+              -max_len=8192 \
+              -use_value_profile=1 \
+              -print_final_stats=1 \
+              -artifact_prefix=build-fuzz/artifacts/ \
+              "build-fuzz/corpus/${target}" "fuzz/corpus/${target}"
+            echo "::endgroup::"
+          done
+
+      - name: Upload crash artifacts
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-artifacts
+          path: build-fuzz/artifacts/
+          if-no-files-found: ignore
+
+  no-rtti:
+    name: no-rtti
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Build the library without RTTI
+        run: |
+          cmake -S . -B build-no-rtti \
+            -DCMAKE_C_COMPILER=clang \
+            -DCMAKE_CXX_COMPILER=clang++ \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DOASCPP_BUILD_TESTS=OFF \
+            -DOASCPP_BUILD_EXAMPLES=OFF \
+            -DCMAKE_CXX_FLAGS=-fno-rtti
+          cmake --build build-no-rtti --parallel 4
+
+      - name: Compile the public surface without RTTI
+        run: |
+          cat > "${RUNNER_TEMP}/no_rtti.cpp" <<'EOF'
+          #include <oascpp/binding/static_binding.hpp>
+          #include <oascpp/openapi/openapi.hpp>
+          #include <oascpp/schema/presets.hpp>
+
+          struct Smoke {
+            int value = 0;
+          };
+
+          OASCPP_STATIC_BIND(Smoke, oascpp::static_field("value", &Smoke::value));
+
+          int main() {
+            oascpp::openapi::Target target;
+            return target.valid() ? 1 : 0;
+          }
+          EOF
+          clang++ -std=c++17 -Iinclude -fno-rtti \
+            -Wall -Wextra -Wpedantic -Werror -fsyntax-only "${RUNNER_TEMP}/no_rtti.cpp"
+
+      - name: Compile the public surface without exceptions
+        run: |
+          cat > "${RUNNER_TEMP}/no_exceptions.cpp" <<'EOF'
+          #include <oascpp/binding/static_binding.hpp>
+          #include <oascpp/document_builder.hpp>
+          #include <oascpp/openapi/openapi.hpp>
+
+          int main() {
+            oascpp::DocumentBuilder builder;
+            const auto root = builder.make_object();
+            if (!builder.try_append_member(root, "value", builder.make_integer(1))) {
+              return 1;
+            }
+            const oascpp::ParsedDocument document = builder.finish();
+            return document.root().find("value").is_integer() ? 0 : 1;
+          }
+          EOF
+          clang++ -std=c++17 -Iinclude -fno-rtti -fno-exceptions \
+            -Wall -Wextra -Wpedantic -Werror -fsyntax-only "${RUNNER_TEMP}/no_exceptions.cpp"
+
   format:
     name: json-format
     runs-on: ubuntu-latest

@@ -149,5 +149,5 @@ not requirements. For explicit error-code checks, include the relevant
 
 ## License
 
-The installed library is distributed under GPLv3. See
+The installed library is distributed under the MIT license. See
 [`LICENSE`](LICENSE) in the source repository.

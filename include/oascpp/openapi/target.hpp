@@ -6,11 +6,20 @@
  * Resolve an OperationView or Target once (at startup or route registration),
  * then call validate() or decode<T>() per request/response with zero repeated
  * lookups and zero ValidationOptions copies on the default hot path.
+ *
+ * RTTI boundary: the compile-time decode<T>() overloads are always available and
+ * need no RTTI. The runtime `Bindings` overloads are declared only when the
+ * translation unit is compiled with RTTI enabled (`__cpp_rtti` / `_CPPRTTI`),
+ * because the registry keys decoders by `std::type_index`. A `-fno-rtti` build
+ * therefore sees a complete, self-contained header instead of failing deep inside
+ * the binding registry. `OASCPP_OPENAPI_HAS_RUNTIME_BINDINGS` reports which
+ * configuration the current translation unit got, for code that has to compile
+ * both ways.
  */
 
 #pragma once
 
-#include <oascpp/binding.hpp>
+#include <oascpp/binding/types.hpp>
 #include <oascpp/error.hpp>
 #include <oascpp/openapi/document.hpp>
 #include <oascpp/openapi/model.hpp>
@@ -20,6 +29,16 @@
 #include <oascpp/value.hpp>
 #include <string_view>
 #include <utility>
+
+// static_binding.hpp is RTTI-free; binding.hpp adds the type_index-based
+// registry, which cannot be compiled without RTTI.
+#if defined(__cpp_rtti) || defined(_CPPRTTI)
+#include <oascpp/binding.hpp>
+#define OASCPP_OPENAPI_HAS_RUNTIME_BINDINGS 1
+#else
+#include <oascpp/binding/static_binding.hpp>
+#define OASCPP_OPENAPI_HAS_RUNTIME_BINDINGS 0
+#endif
 
 namespace oascpp::openapi {
 
@@ -66,7 +85,8 @@ class Target {
     return oascpp::decode<T>(instance, doc_->schemas(), schema_id_, decode_options);
   }
 
-  // Runtime binding decode<T> (uses Bindings::decode<T>).
+#if OASCPP_OPENAPI_HAS_RUNTIME_BINDINGS
+  // Runtime binding decode<T> (uses Bindings::decode<T>). Absent in -fno-rtti builds.
   template <class T>
   [[nodiscard]] DecodeResult<T> decode(ValueView instance, const Bindings& bindings) const {
     ValidationResult vr = validate(instance);
@@ -86,6 +106,7 @@ class Target {
     }
     return bindings.decode<T>(instance, doc_->schemas(), schema_id_, decode_options);
   }
+#endif  // OASCPP_OPENAPI_HAS_RUNTIME_BINDINGS
 
  private:
   friend class Document;

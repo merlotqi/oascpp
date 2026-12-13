@@ -14,11 +14,26 @@
  * adapter path, never on validation.
  */
 
+#include <algorithm>
 #include <cassert>
 #include <oascpp/document_builder.hpp>
 #include <stdexcept>
 
 namespace oascpp {
+namespace {
+
+// Objects at or below this size are faster to scan than to index: the whole
+// children slice is a single cache line, and every indexed object costs 4 bytes
+// per member in ParsedDocument::member_index_.
+constexpr std::uint32_t kObjectIndexThreshold = 8;
+
+[[nodiscard]] std::string_view member_key(const std::vector<detail::Node>& nodes, const std::vector<char>& chars,
+                                          std::uint32_t id) {
+  const detail::Node& node = nodes[id];
+  return std::string_view(chars.data() + node.key_off, node.key_len);
+}
+
+}  // namespace
 
 void DocumentBuilder::reserve(std::size_t node_count, std::size_t char_count) {
   nodes_.reserve(node_count);
@@ -136,6 +151,32 @@ ParsedDocument DocumentBuilder::finish() {
       doc.children_.push_back(child);
       ++node.child_count;
     }
+  }
+
+  // Object member index. ValueView::find() is the inner loop of object equality,
+  // required-property checks and additionalProperties coverage, so scanning every
+  // member of a wide object would make those quadratic. Building a sorted child-id
+  // slice once, here, keeps lookups O(log n) without changing iteration order:
+  // children_ keeps document order and the index is a separate array.
+  std::vector<NodeId> order;
+  for (std::size_t id = 0; id < doc.nodes_.size(); ++id) {
+    detail::Node& node = doc.nodes_[id];
+    if (node.type != ValueType::object || node.child_count <= kObjectIndexThreshold) {
+      continue;
+    }
+    order.clear();
+    order.reserve(node.child_count);
+    for (std::uint32_t index = 0; index < node.child_count; ++index) {
+      order.push_back(doc.children_[static_cast<std::size_t>(node.child_off) + index]);
+    }
+    // Stable so that duplicate member names keep document order among themselves
+    // and the lower_bound in find() still resolves to the first occurrence.
+    std::stable_sort(order.begin(), order.end(), [&doc](NodeId lhs, NodeId rhs) {
+      return member_key(doc.nodes_, doc.chars_, lhs) < member_key(doc.nodes_, doc.chars_, rhs);
+    });
+    node.index_off = static_cast<std::uint32_t>(doc.member_index_.size());
+    node.flags |= detail::node_flag_indexed;
+    doc.member_index_.insert(doc.member_index_.end(), order.begin(), order.end());
   }
 
   // Keep data() dereferenceable for empty strings and provide free terminators.

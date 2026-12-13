@@ -21,7 +21,7 @@
 #include <functional>
 #include <map>
 #include <memory>
-#include <oascpp/binding.hpp>
+#include <oascpp/binding/types.hpp>
 #include <oascpp/error.hpp>
 #include <oascpp/openapi/error.hpp>
 #include <oascpp/openapi/model.hpp>

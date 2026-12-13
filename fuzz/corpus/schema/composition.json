@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.test/composition",
+  "$defs": {
+    "base": { "type": "object", "properties": { "kind": { "const": "pet" } }, "required": ["kind"] },
+    "tag": { "type": "string", "pattern": "^[a-z]+$" }
+  },
+  "allOf": [{ "$ref": "#/$defs/base" }],
+  "anyOf": [
+    { "properties": { "legs": { "const": 4 } } },
+    { "properties": { "legs": { "const": 2 } } }
+  ],
+  "not": { "required": ["forbidden"] },
+  "if": { "properties": { "legs": { "const": 2 } }, "required": ["legs"] },
+  "then": { "required": ["wings"] },
+  "else": { "required": ["fur"] }
+}

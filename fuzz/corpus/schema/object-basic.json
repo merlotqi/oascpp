@@ -1,0 +1,11 @@
+{
+  "type": "object",
+  "properties": {
+    "id": { "type": "integer", "minimum": 1 },
+    "name": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "active": { "type": "boolean" },
+    "score": { "type": "number", "exclusiveMaximum": 100 }
+  },
+  "required": ["id", "name"],
+  "additionalProperties": false
+}
