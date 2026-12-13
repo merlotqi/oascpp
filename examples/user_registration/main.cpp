@@ -205,37 +205,52 @@ int main(int argc, char** argv) {
   // Register every struct that appears as a member type; the top-level type
   // passed to decode_request_body() must be registered as well.
   Bindings bindings;
-  OASCPP_BIND(bindings, Address,
-              field("street", &Address::street),
-              field("city", &Address::city),
-              field("postalCode", &Address::postal_code),
-              field("country", &Address::country),
-              field("region", &Address::region));
-  OASCPP_BIND(bindings, ContactChannel,
-              field("kind", &ContactChannel::type),
-              field("value", &ContactChannel::value),
-              field("verified", &ContactChannel::verified));
-  OASCPP_BIND(bindings, NotificationPreferences,
-              field("marketing", &NotificationPreferences::marketing),
-              field("security", &NotificationPreferences::security),
-              field("digest", &NotificationPreferences::digest));
-  OASCPP_BIND(bindings, Profile,
-              field("displayName", &Profile::display_name),
-              field("avatarUrl", &Profile::avatar_url),
-              field("interests", &Profile::interests));
-  OASCPP_BIND(bindings, RegistrationRequest,
-              field("username", &RegistrationRequest::username),
-              field("email", &RegistrationRequest::email),
-              field("password", &RegistrationRequest::password),
-              field("age", &RegistrationRequest::age),
-              field("profile", &RegistrationRequest::profile),
-              field("billingAddress", &RegistrationRequest::billing_address),
-              field("shippingAddress", &RegistrationRequest::shipping_address),
-              field("contactChannels", &RegistrationRequest::contact_channels),
-              field("notifications", &RegistrationRequest::notifications),
-              field("tags", &RegistrationRequest::tags),
-              field("id", &RegistrationRequest::id),
-              field("createdAt", &RegistrationRequest::created_at));
+  if (auto r = OASCPP_BIND(bindings, Address,
+                           field("street", &Address::street),
+                           field("city", &Address::city),
+                           field("postalCode", &Address::postal_code),
+                           field("country", &Address::country),
+                           field("region", &Address::region));
+      !r) {
+    return report("bind Address: " + r.error().message);
+  }
+  if (auto r = OASCPP_BIND(bindings, ContactChannel,
+                           field("kind", &ContactChannel::type),
+                           field("value", &ContactChannel::value),
+                           field("verified", &ContactChannel::verified));
+      !r) {
+    return report("bind ContactChannel: " + r.error().message);
+  }
+  if (auto r = OASCPP_BIND(bindings, NotificationPreferences,
+                           field("marketing", &NotificationPreferences::marketing),
+                           field("security", &NotificationPreferences::security),
+                           field("digest", &NotificationPreferences::digest));
+      !r) {
+    return report("bind NotificationPreferences: " + r.error().message);
+  }
+  if (auto r = OASCPP_BIND(bindings, Profile,
+                           field("displayName", &Profile::display_name),
+                           field("avatarUrl", &Profile::avatar_url),
+                           field("interests", &Profile::interests));
+      !r) {
+    return report("bind Profile: " + r.error().message);
+  }
+  if (auto r = OASCPP_BIND(bindings, RegistrationRequest,
+                           field("username", &RegistrationRequest::username),
+                           field("email", &RegistrationRequest::email),
+                           field("password", &RegistrationRequest::password),
+                           field("age", &RegistrationRequest::age),
+                           field("profile", &RegistrationRequest::profile),
+                           field("billingAddress", &RegistrationRequest::billing_address),
+                           field("shippingAddress", &RegistrationRequest::shipping_address),
+                           field("contactChannels", &RegistrationRequest::contact_channels),
+                           field("notifications", &RegistrationRequest::notifications),
+                           field("tags", &RegistrationRequest::tags),
+                           field("id", &RegistrationRequest::id),
+                           field("createdAt", &RegistrationRequest::created_at));
+      !r) {
+    return report("bind RegistrationRequest: " + r.error().message);
+  }
 
   std::vector<std::filesystem::path> inputs;
   for (const std::filesystem::directory_entry& candidate :

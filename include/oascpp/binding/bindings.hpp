@@ -22,6 +22,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <type_traits>
 #include <typeindex>
 #include <unordered_map>
@@ -39,27 +40,45 @@ class Bindings {
  public:
   /** @brief Registers a struct with mapped member fields; rejects duplicate types. */
   template <class T, class... Fields>
-  Result<void> bind(Fields... fields) {
+  [[nodiscard]] Result<void> bind(Fields... fields) {
     static_assert(!std::is_const_v<T> && !std::is_volatile_v<T> && !std::is_reference_v<T>,
                   "bound type must be an unqualified non-reference type");
     if (decoders_.find(typeid(T)) != decoders_.end() || custom_decoders_.find(typeid(T)) != custom_decoders_.end()) {
       return Error{ErrorCode::invalid_value, "C++ type is already registered"};
     }
-    const auto decode = [fields...](const Bindings& bindings, detail::DecodeContext& context, ValueView input,
-                                    void* destination) {
+    auto owned_fields = std::make_tuple(own_field(fields)...);
+    const auto decode = [owned_fields = std::move(owned_fields)](const Bindings& bindings,
+                                                                 detail::DecodeContext& context, ValueView input,
+                                                                 void* destination) {
+      static_cast<void>(bindings);
+      static_cast<void>(context);
+      static_cast<void>(input);
       auto& output = *static_cast<T*>(destination);
       static_cast<void>(output);
       bool ok = true;
-      ((ok = bindings.decode_member(context, input, output, fields) && ok), ...);
+      std::apply(
+          [&](const auto&... f) { ((ok = bindings.decode_member(context, input, output, f) && ok), ...); },
+          owned_fields);
       return ok;
     };
+    const auto verify = [](const Bindings& bindings, std::vector<std::type_index>& visited) -> Result<void> {
+      static_cast<void>(bindings);
+      static_cast<void>(visited);
+      Result<void> res;
+      static_cast<void>(
+          ((res = bindings.verify_type<typename decltype(member_tag(std::declval<Fields>()))::type>(visited),
+            res.has_value()) &&
+           ...));
+      return res;
+    };
     decoders_.emplace(typeid(T), decode);
+    verifiers_.emplace(typeid(T), verify);
     return Result<void>{};
   }
 
   /** @brief Registers string-to-enumerator mappings; unknown strings report enum_mismatch. */
   template <class E>
-  Result<void> bind_enum(std::initializer_list<std::pair<std::string_view, E>> entries) {
+  [[nodiscard]] Result<void> bind_enum(std::initializer_list<std::pair<std::string_view, E>> entries) {
     static_assert(!std::is_const_v<E> && !std::is_volatile_v<E> && !std::is_reference_v<E>,
                   "bound type must be an unqualified non-reference type");
     static_assert(std::is_enum_v<E>, "bind_enum requires an enum type");
@@ -91,7 +110,7 @@ class Bindings {
 
   /** @brief Registers a custom ValueView -> Result<T> decoder for a domain type. */
   template <class T, class Fn>
-  Result<void> bind_custom(Fn&& decoder) {
+  [[nodiscard]] Result<void> bind_custom(Fn&& decoder) {
     static_assert(!std::is_const_v<T> && !std::is_volatile_v<T> && !std::is_reference_v<T>,
                   "bound type must be an unqualified non-reference type");
     static_assert(!detail::is_bound_optional<T>, "bind_custom registers T directly, not std::optional<T>");
@@ -120,7 +139,7 @@ class Bindings {
    *       Unregistered std::variant fields instead try each alternative with oneOf semantics.
    */
   template <class Variant, class... Cases>
-  Result<void> bind_variant(std::string_view discriminator_property, Cases... cases) {
+  [[nodiscard]] Result<void> bind_variant(std::string_view discriminator_property, Cases... cases) {
     static_assert(!std::is_const_v<Variant> && !std::is_volatile_v<Variant> && !std::is_reference_v<Variant>,
                   "bound type must be an unqualified non-reference type");
     static_assert(detail::is_bound_variant<Variant>, "bind_variant requires a std::variant type");
@@ -155,27 +174,32 @@ class Bindings {
     if (duplicate_tag) {
       return Error{ErrorCode::invalid_value, "duplicate discriminator tag"};
     }
-    const auto decode = [prop = std::string(discriminator_property), cases...](const Bindings& bindings,
-                                                                               detail::DecodeContext& context,
-                                                                               ValueView input, void* destination) {
+    auto owned_cases = std::make_tuple(own_variant_case(cases)...);
+    const auto decode = [prop = std::string(discriminator_property), owned_cases = std::move(owned_cases)](
+                            const Bindings& bindings, detail::DecodeContext& context, ValueView input,
+                            void* destination) {
       constexpr bool has_default = (detail::is_variant_default<Cases> || ...);
       if (!input.is_object()) {
         return context.report(ErrorCode::type_mismatch, "expected an object", input, "object");
       }
       [[maybe_unused]] const auto try_default = [&]() -> bool {
         bool ok = false;
-        const auto run_default = [&]([[maybe_unused]] const auto& c) {
-          using CaseType = std::decay_t<decltype(c)>;
-          if constexpr (detail::is_variant_default<CaseType>) {
-            using Alt = typename CaseType::type;
-            Alt alt{};
-            ok = bindings.decode_value(context, input, alt);
-            if (ok) {
-              static_cast<Variant*>(destination)->template emplace<Alt>(std::move(alt));
-            }
-          }
-        };
-        (run_default(cases), ...);
+        std::apply(
+            [&](const auto&... c) {
+              const auto run_default = [&]([[maybe_unused]] const auto& item) {
+                using CaseType = std::decay_t<decltype(item)>;
+                if constexpr (detail::is_variant_default<CaseType>) {
+                  using Alt = typename CaseType::type;
+                  Alt alt{};
+                  ok = bindings.decode_value(context, input, alt);
+                  if (ok) {
+                    static_cast<Variant*>(destination)->template emplace<Alt>(std::move(alt));
+                  }
+                }
+              };
+              (run_default(c), ...);
+            },
+            owned_cases);
         return ok;
       };
       const ValueView disc = input.find(prop);
@@ -197,26 +221,30 @@ class Bindings {
       }
       const std::string_view tag = disc.as_string();
       bool ok = false;
-      const auto try_case = [&](const auto& c) -> bool {
-        using CaseType = std::decay_t<decltype(c)>;
-        if constexpr (detail::is_variant_case<CaseType>) {
-          if (tag != c.tag) {
-            return false;
-          }
-          using Alt = typename CaseType::type;
-          Alt alt{};
-          ok = bindings.decode_value(context, input, alt);
-          if (ok) {
-            static_cast<Variant*>(destination)->template emplace<Alt>(std::move(alt));
-          }
-          return true;
-        } else {
-          static_cast<void>(c);
-          static_cast<void>(tag);
-          return false;
-        }
-      };
-      const bool matched = (try_case(cases) || ...);
+      const bool matched = std::apply(
+          [&](const auto&... c) -> bool {
+            const auto try_case = [&](const auto& item) -> bool {
+              using CaseType = std::decay_t<decltype(item)>;
+              if constexpr (!detail::is_variant_default<CaseType>) {
+                if (tag != item.tag) {
+                  return false;
+                }
+                using Alt = typename CaseType::type;
+                Alt alt{};
+                ok = bindings.decode_value(context, input, alt);
+                if (ok) {
+                  static_cast<Variant*>(destination)->template emplace<Alt>(std::move(alt));
+                }
+                return true;
+              } else {
+                static_cast<void>(item);
+                static_cast<void>(tag);
+                return false;
+              }
+            };
+            return (try_case(c) || ...);
+          },
+          owned_cases);
       if (!matched) {
         if constexpr (has_default) {
           return try_default();
@@ -229,8 +257,24 @@ class Bindings {
       }
       return ok;
     };
+    const auto verify = [](const Bindings& bindings, std::vector<std::type_index>& visited) -> Result<void> {
+      Result<void> res;
+      static_cast<void>(((res = bindings.verify_type<typename Cases::type>(visited), res.has_value()) && ...));
+      return res;
+    };
     decoders_.emplace(typeid(Variant), decode);
+    verifiers_.emplace(typeid(Variant), verify);
     return Result<void>{};
+  }
+
+  /**
+   * @brief Verifies at startup that T and every reachable nested type are registered.
+   * @return Empty Result on success, or ErrorCode::binding_not_registered on the first missing type.
+   */
+  template <class T>
+  [[nodiscard]] Result<void> verify() const {
+    std::vector<std::type_index> visited;
+    return verify_type<T>(visited);
   }
 
   /** @brief Decodes @p input into T using the registered decoders only. */
@@ -267,9 +311,120 @@ class Bindings {
   }
 
  private:
+  template <class T>
+  struct TypeTag {
+    using type = T;
+  };
+
+  template <class Owner, class Member>
+  struct OwnedField {
+    std::string name;
+    Member Owner::* member;
+  };
+
+  template <class Owner, class Member>
+  static OwnedField<Owner, Member> own_field(const FieldDescriptor<Owner, Member>& f) {
+    return {std::string(f.name), f.member};
+  }
+
+  template <class Owner, class Member>
+  static TypeTag<Member> member_tag(const FieldDescriptor<Owner, Member>&) noexcept {
+    return {};
+  }
+
+  template <class Alt>
+  struct OwnedVariantCase {
+    using type = Alt;
+    std::string tag;
+  };
+
+  template <class Alt>
+  static OwnedVariantCase<Alt> own_variant_case(const VariantCase<Alt>& c) {
+    return {std::string(c.tag)};
+  }
+
+  template <class Alt>
+  static VariantDefault<Alt> own_variant_case(const VariantDefault<Alt>& c) noexcept {
+    return c;
+  }
+
+  static bool contains_type(const std::vector<std::type_index>& visited, std::type_index key) noexcept {
+    for (const std::type_index& entry : visited) {
+      if (entry == key) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  template <std::size_t I, class Variant>
+  Result<void> verify_variant_alternatives(std::vector<std::type_index>& visited) const {
+    if constexpr (I < std::variant_size_v<Variant>) {
+      auto res = verify_type<std::variant_alternative_t<I, Variant>>(visited);
+      if (!res) {
+        return res;
+      }
+      return verify_variant_alternatives<I + 1, Variant>(visited);
+    } else {
+      static_cast<void>(visited);
+      return Result<void>{};
+    }
+  }
+
+  template <class T>
+  Result<void> verify_type(std::vector<std::type_index>& visited) const {
+    static_assert(!std::is_const_v<T> && !std::is_volatile_v<T> && !std::is_reference_v<T>,
+                  "bound type must be an unqualified non-reference type");
+    if constexpr (detail::is_bound_optional<T>) {
+      return verify_type<typename T::value_type>(visited);
+    } else {
+      if (custom_decoders_.find(typeid(T)) != custom_decoders_.end()) {
+        return Result<void>{};
+      }
+      if constexpr (std::is_same_v<T, bool> || std::is_arithmetic_v<T> || std::is_same_v<T, std::string>) {
+        return Result<void>{};
+      } else if constexpr (detail::is_bound_vector<T>) {
+        return verify_type<typename T::value_type>(visited);
+      } else if constexpr (detail::is_bound_map<T>) {
+        return verify_type<typename T::mapped_type>(visited);
+      } else if constexpr (std::is_enum_v<T>) {
+        if (decoders_.find(typeid(T)) == decoders_.end()) {
+          return Error{ErrorCode::binding_not_registered, "C++ enum type has no registered binding"};
+        }
+        return Result<void>{};
+      } else if constexpr (detail::is_bound_variant<T>) {
+        const std::type_index key(typeid(T));
+        if (contains_type(visited, key)) {
+          return Result<void>{};
+        }
+        visited.push_back(key);
+        const auto verifier = verifiers_.find(key);
+        if (verifier != verifiers_.end()) {
+          return verifier->second(*this, visited);
+        }
+        return verify_variant_alternatives<0, T>(visited);
+      } else {
+        static_assert(std::is_class_v<T>, "Unsupported oascpp binding type");
+        const std::type_index key(typeid(T));
+        if (decoders_.find(key) == decoders_.end()) {
+          return Error{ErrorCode::binding_not_registered, "C++ type has no registered object binding"};
+        }
+        if (contains_type(visited, key)) {
+          return Result<void>{};
+        }
+        visited.push_back(key);
+        const auto verifier = verifiers_.find(key);
+        if (verifier != verifiers_.end()) {
+          return verifier->second(*this, visited);
+        }
+        return Result<void>{};
+      }
+    }
+  }
+
   template <class T, class Owner, class Member>
   bool decode_member(detail::DecodeContext& context, ValueView input, T& output,
-                     const BoundField<Owner, Member>& field) const {
+                     const OwnedField<Owner, Member>& field) const {
     context.push_key(field.name);
     const schema::SchemaId saved_schema = context.current_schema;
     ValueView member_view = input.find(field.name);
@@ -486,8 +641,10 @@ class Bindings {
   }
 
   using Decoder = std::function<bool(const Bindings&, detail::DecodeContext&, ValueView, void*)>;
+  using Verifier = std::function<Result<void>(const Bindings&, std::vector<std::type_index>&)>;
   std::unordered_map<std::type_index, Decoder> decoders_;
   std::unordered_map<std::type_index, Decoder> custom_decoders_;
+  std::unordered_map<std::type_index, Verifier> verifiers_;
 };
 
 }  // namespace oascpp

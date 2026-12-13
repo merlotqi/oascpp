@@ -62,10 +62,7 @@ template <class Alt>
 inline constexpr bool is_variant_default<VariantDefault<Alt>> = true;
 
 template <class T>
-inline constexpr bool is_static_variant_case = false;
-
-template <class Alt>
-inline constexpr bool is_static_variant_case<StaticVariantCase<Alt>> = true;
+inline constexpr bool is_static_variant_case = is_variant_case<T>;
 
 // True when decoding an already-present value of type T may descend into child
 // object fields that could consult `context.current_schema` (e.g. for `default`

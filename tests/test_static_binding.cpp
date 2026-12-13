@@ -130,6 +130,17 @@ struct StreamEventItem {
   std::optional<std::string> internal_token;
 };
 
+struct UnifiedAlpha {
+  std::string label;
+  int count = 0;
+};
+
+struct UnifiedBeta {
+  bool flag = false;
+};
+
+using UnifiedVariant = std::variant<UnifiedAlpha, UnifiedBeta>;
+
 }  // namespace static_binding_test
 
 OASCPP_STATIC_BIND(static_binding_test::Address,
@@ -237,6 +248,17 @@ OASCPP_STATIC_BIND(static_binding_test::StreamEventItem,
                    oascpp::static_field("seq", &static_binding_test::StreamEventItem::seq),
                    oascpp::static_field("type", &static_binding_test::StreamEventItem::type),
                    oascpp::static_field("internal_token", &static_binding_test::StreamEventItem::internal_token));
+
+OASCPP_STATIC_BIND(static_binding_test::UnifiedAlpha,
+                   oascpp::field("label", &static_binding_test::UnifiedAlpha::label),
+                   oascpp::field("count", &static_binding_test::UnifiedAlpha::count));
+
+OASCPP_STATIC_BIND(static_binding_test::UnifiedBeta,
+                   oascpp::field("flag", &static_binding_test::UnifiedBeta::flag));
+
+OASCPP_STATIC_VARIANT(static_binding_test::UnifiedVariant, "type",
+                      oascpp::variant_case<static_binding_test::UnifiedAlpha>("alpha"),
+                      oascpp::variant_case<static_binding_test::UnifiedBeta>("beta"));
 
 namespace {
 
@@ -770,6 +792,26 @@ TEST(StaticBinding, openapi_document_decodes_all_entry_points_without_bindings) 
       api.decode_response_item<StreamEventItem>("streamEvents", 200, "text/event-stream", evt_wo_doc.root());
   ASSERT_FALSE(evt_wo.has_value());
   EXPECT_EQ(evt_wo.diagnostics().first_error_code(), oascpp::ErrorCode::object_write_only_property);
+}
+
+TEST(StaticBinding, unified_field_and_variant_case_work_with_static_macros) {
+  constexpr auto f = oascpp::field("label", &UnifiedAlpha::label);
+  static_assert(f.name == "label");
+  constexpr auto c = oascpp::variant_case<UnifiedAlpha>("alpha");
+  static_assert(c.tag == "alpha");
+
+  const auto alpha_doc = make_document(Json::object({{"type", "alpha"}, {"label", "hello"}, {"count", 3}}));
+  const auto alpha_res = oascpp::decode<UnifiedVariant>(alpha_doc.root());
+  ASSERT_TRUE(alpha_res.has_value());
+  ASSERT_TRUE(std::holds_alternative<UnifiedAlpha>(alpha_res.value()));
+  EXPECT_EQ(std::get<UnifiedAlpha>(alpha_res.value()).label, "hello");
+  EXPECT_EQ(std::get<UnifiedAlpha>(alpha_res.value()).count, 3);
+
+  const auto beta_doc = make_document(Json::object({{"type", "beta"}, {"flag", true}}));
+  const auto beta_res = oascpp::decode<UnifiedVariant>(beta_doc.root());
+  ASSERT_TRUE(beta_res.has_value());
+  ASSERT_TRUE(std::holds_alternative<UnifiedBeta>(beta_res.value()));
+  EXPECT_TRUE(std::get<UnifiedBeta>(beta_res.value()).flag);
 }
 
 }  // namespace

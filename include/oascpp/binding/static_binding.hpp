@@ -94,7 +94,8 @@ template <class T>
 bool static_decode_value(DecodeContext& context, ValueView input, T& output);
 
 template <class T, class Owner, class Member>
-bool static_decode_member(DecodeContext& context, ValueView input, T& output, const StaticField<Owner, Member>& field) {
+bool static_decode_member(DecodeContext& context, ValueView input, T& output,
+                          const FieldDescriptor<Owner, Member>& field) {
   context.push_key(field.name);
   const schema::SchemaId saved_schema = context.current_schema;
   ValueView member_view = input.find(field.name);
@@ -164,13 +165,13 @@ template <class Variant, class... Cases>
 bool static_decode_variant_discriminated(DecodeContext& context, ValueView input, Variant& output,
                                          std::string_view prop, const std::tuple<Cases...>& cases_tuple) {
   static_assert(sizeof...(Cases) > 0,
-                "BindingTraits<Variant>::cases() requires at least one static_variant_case or variant_default");
+                "BindingTraits<Variant>::cases() requires at least one variant_case or variant_default");
   static_assert(((is_static_variant_case<Cases> || is_variant_default<Cases>) && ...),
-                "BindingTraits<Variant>::cases() elements must be static_variant_case or variant_default");
+                "BindingTraits<Variant>::cases() elements must be variant_case or variant_default");
   static_assert(((is_variant_default<Cases> ? 1 : 0) + ...) <= 1,
                 "BindingTraits<Variant>::cases() accepts at most one variant_default");
   static_assert((is_variant_alternative<typename Cases::type, Variant> && ...),
-                "static_variant_case / variant_default type must be an alternative of Variant");
+                "variant_case / variant_default type must be an alternative of Variant");
 
   constexpr bool has_default = (is_variant_default<Cases> || ...);
   if (!input.is_object()) {

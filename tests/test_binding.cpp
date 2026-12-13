@@ -731,3 +731,194 @@ TEST(Oascpp, binding_propagates_schema_defaults_into_vectors_and_maps) {
   EXPECT_EQ(decoded.value().by_name.at("alpha").retries, 6);
   EXPECT_EQ(decoded.value().by_name.at("beta").retries, 2);
 }
+
+namespace {
+
+struct VerifyLeaf {
+  int id = 0;
+};
+
+struct VerifyVecHolder {
+  std::vector<VerifyLeaf> leaves;
+};
+
+struct VerifyOptEnumHolder {
+  std::optional<PetStatus> status;
+};
+
+struct VerifyTreeNode {
+  std::string name;
+  std::vector<VerifyTreeNode> children;
+};
+
+struct VerifyOneOfHolder {
+  std::variant<Cat, Dog> pet;
+};
+
+struct LifetimeStruct {
+  std::string value;
+};
+
+struct LifetimeAltA {
+  int a = 0;
+};
+
+struct LifetimeAltB {
+  std::string b;
+};
+
+using LifetimeVariant = std::variant<LifetimeAltA, LifetimeAltB>;
+
+}  // namespace
+
+TEST(Oascpp, binding_verify_checks_registered_and_unregistered_graphs) {
+  // 1. Unregistered root struct
+  {
+    const oascpp::Bindings bindings;
+    const auto res = bindings.verify<VerifyLeaf>();
+    ASSERT_FALSE(res.has_value());
+    EXPECT_EQ(res.error().code, oascpp::ErrorCode::binding_not_registered);
+  }
+
+  // 2. Unregistered nested struct inside std::vector
+  {
+    oascpp::Bindings bindings;
+    ASSERT_TRUE(bindings.bind<VerifyVecHolder>(oascpp::field("leaves", &VerifyVecHolder::leaves)).has_value());
+    const auto missing = bindings.verify<VerifyVecHolder>();
+    ASSERT_FALSE(missing.has_value());
+    EXPECT_EQ(missing.error().code, oascpp::ErrorCode::binding_not_registered);
+
+    ASSERT_TRUE(bindings.bind<VerifyLeaf>(oascpp::field("id", &VerifyLeaf::id)).has_value());
+    const auto ok = bindings.verify<VerifyVecHolder>();
+    EXPECT_TRUE(ok.has_value());
+  }
+
+  // 3. Unregistered enum inside std::optional
+  {
+    oascpp::Bindings bindings;
+    ASSERT_TRUE(bindings.bind<VerifyOptEnumHolder>(oascpp::field("status", &VerifyOptEnumHolder::status)).has_value());
+    const auto missing = bindings.verify<VerifyOptEnumHolder>();
+    ASSERT_FALSE(missing.has_value());
+    EXPECT_EQ(missing.error().code, oascpp::ErrorCode::binding_not_registered);
+
+    ASSERT_TRUE(bindings.bind_enum<PetStatus>({{"available", PetStatus::available}}).has_value());
+    const auto ok = bindings.verify<VerifyOptEnumHolder>();
+    EXPECT_TRUE(ok.has_value());
+  }
+
+  // 4. Unregistered variant alternative (discriminated variant)
+  {
+    oascpp::Bindings bindings;
+    ASSERT_TRUE(bindings.bind<Cat>(oascpp::field("name", &Cat::name), oascpp::field("lives", &Cat::lives)).has_value());
+    ASSERT_TRUE(bindings
+                    .bind_variant<PetVariant>("petType", oascpp::variant_case<Cat>("cat"),
+                                              oascpp::variant_case<Dog>("dog"))
+                    .has_value());
+    const auto missing = bindings.verify<PetVariant>();
+    ASSERT_FALSE(missing.has_value());
+    EXPECT_EQ(missing.error().code, oascpp::ErrorCode::binding_not_registered);
+
+    ASSERT_TRUE(
+        bindings.bind<Dog>(oascpp::field("name", &Dog::name), oascpp::field("good_boy", &Dog::good_boy)).has_value());
+    const auto ok = bindings.verify<PetVariant>();
+    EXPECT_TRUE(ok.has_value());
+  }
+
+  // 5. Unregistered variant alternative (generic oneOf fallback)
+  {
+    oascpp::Bindings bindings;
+    ASSERT_TRUE(bindings.bind<Cat>(oascpp::field("name", &Cat::name), oascpp::field("lives", &Cat::lives)).has_value());
+    ASSERT_TRUE(bindings.bind<VerifyOneOfHolder>(oascpp::field("pet", &VerifyOneOfHolder::pet)).has_value());
+    const auto missing = bindings.verify<VerifyOneOfHolder>();
+    ASSERT_FALSE(missing.has_value());
+    EXPECT_EQ(missing.error().code, oascpp::ErrorCode::binding_not_registered);
+
+    ASSERT_TRUE(
+        bindings.bind<Dog>(oascpp::field("name", &Dog::name), oascpp::field("good_boy", &Dog::good_boy)).has_value());
+    const auto ok = bindings.verify<VerifyOneOfHolder>();
+    EXPECT_TRUE(ok.has_value());
+  }
+
+  // 6. Recursive struct (std::vector<VerifyTreeNode>) terminates cleanly
+  {
+    oascpp::Bindings bindings;
+    ASSERT_TRUE(bindings
+                    .bind<VerifyTreeNode>(oascpp::field("name", &VerifyTreeNode::name),
+                                          oascpp::field("children", &VerifyTreeNode::children))
+                    .has_value());
+    const auto ok = bindings.verify<VerifyTreeNode>();
+    EXPECT_TRUE(ok.has_value());
+  }
+
+  // 7. Custom-bound type
+  {
+    oascpp::Bindings bindings;
+    ASSERT_TRUE(bindings
+                    .bind<TaggedItem>(oascpp::field("primary", &TaggedItem::primary),
+                                      oascpp::field("secondary", &TaggedItem::secondary))
+                    .has_value());
+    const auto missing = bindings.verify<TaggedItem>();
+    ASSERT_FALSE(missing.has_value());
+    EXPECT_EQ(missing.error().code, oascpp::ErrorCode::binding_not_registered);
+
+    ASSERT_TRUE(bindings
+                    .bind_custom<CustomTag>([](oascpp::ValueView) -> oascpp::Result<CustomTag> { return CustomTag{}; })
+                    .has_value());
+    const auto ok = bindings.verify<TaggedItem>();
+    EXPECT_TRUE(ok.has_value());
+  }
+}
+
+TEST(Oascpp, binding_copies_temporary_field_and_variant_case_strings) {
+  oascpp::Bindings bindings;
+  const std::string expected_field_name(64, 'f');
+  const std::string expected_disc_prop(64, 'p');
+  const std::string expected_tag_a(64, 'a');
+  const std::string expected_tag_b(64, 'b');
+
+  {
+    std::string temp_field = expected_field_name;
+    std::string temp_disc = expected_disc_prop;
+    std::string temp_tag_a = expected_tag_a;
+    std::string temp_tag_b = expected_tag_b;
+    std::string temp_a_field(64, 'x');
+    std::string temp_b_field(64, 'y');
+
+    ASSERT_TRUE(bindings.bind<LifetimeStruct>(oascpp::field(temp_field, &LifetimeStruct::value)).has_value());
+    ASSERT_TRUE(bindings.bind<LifetimeAltA>(oascpp::field(temp_a_field, &LifetimeAltA::a)).has_value());
+    ASSERT_TRUE(bindings.bind<LifetimeAltB>(oascpp::field(temp_b_field, &LifetimeAltB::b)).has_value());
+    ASSERT_TRUE(bindings
+                    .bind_variant<LifetimeVariant>(temp_disc, oascpp::variant_case<LifetimeAltA>(temp_tag_a),
+                                                   oascpp::variant_case<LifetimeAltB>(temp_tag_b))
+                    .has_value());
+
+    // Overwrite temporaries before they go out of scope to catch any dangling string_view.
+    temp_field.assign(64, '!');
+    temp_disc.assign(64, '!');
+    temp_tag_a.assign(64, '!');
+    temp_tag_b.assign(64, '!');
+    temp_a_field.assign(64, '!');
+    temp_b_field.assign(64, '!');
+  }
+
+  ASSERT_TRUE(bindings.verify<LifetimeStruct>().has_value());
+  ASSERT_TRUE(bindings.verify<LifetimeVariant>().has_value());
+
+  const auto struct_doc = make_document(Json::object({{expected_field_name, "safe"}}));
+  const auto struct_res = bindings.decode<LifetimeStruct>(struct_doc.root());
+  ASSERT_TRUE(struct_res.has_value());
+  EXPECT_EQ(struct_res.value().value, "safe");
+
+  const auto var_a_doc = make_document(Json::object({{expected_disc_prop, expected_tag_a}, {std::string(64, 'x'), 42}}));
+  const auto var_a_res = bindings.decode<LifetimeVariant>(var_a_doc.root());
+  ASSERT_TRUE(var_a_res.has_value());
+  ASSERT_TRUE(std::holds_alternative<LifetimeAltA>(var_a_res.value()));
+  EXPECT_EQ(std::get<LifetimeAltA>(var_a_res.value()).a, 42);
+
+  const auto var_b_doc =
+      make_document(Json::object({{expected_disc_prop, expected_tag_b}, {std::string(64, 'y'), "ok"}}));
+  const auto var_b_res = bindings.decode<LifetimeVariant>(var_b_doc.root());
+  ASSERT_TRUE(var_b_res.has_value());
+  ASSERT_TRUE(std::holds_alternative<LifetimeAltB>(var_b_res.value()));
+  EXPECT_EQ(std::get<LifetimeAltB>(var_b_res.value()).b, "ok");
+}

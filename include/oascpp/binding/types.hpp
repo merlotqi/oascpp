@@ -104,27 +104,47 @@ class DecodeResult {
   std::variant<T, ValidationResult> storage_;
 };
 
-// Factory functions below build descriptors for bind() and the OASCPP_STATIC_* macros.
+// Factory functions below build constexpr descriptors for bind() and the OASCPP_STATIC_* macros.
 template <class Owner, class Member>
-struct BoundField {
-  std::string name;
+struct FieldDescriptor {
+  std::string_view name;
   Member Owner::* member;
 };
 
 template <class Owner, class Member>
-[[nodiscard]] BoundField<Owner, Member> field(std::string_view name, Member Owner::* member) {
-  return {std::string(name), member};
+using BoundField = FieldDescriptor<Owner, Member>;
+
+template <class Owner, class Member>
+using StaticField = FieldDescriptor<Owner, Member>;
+
+template <class Owner, class Member>
+[[nodiscard]] constexpr FieldDescriptor<Owner, Member> field(std::string_view name, Member Owner::* member) noexcept {
+  return {name, member};
+}
+
+template <class Owner, class Member>
+[[nodiscard]] constexpr FieldDescriptor<Owner, Member> static_field(std::string_view name,
+                                                                    Member Owner::* member) noexcept {
+  return field(name, member);
 }
 
 template <class Alt>
 struct VariantCase {
   using type = Alt;
-  std::string tag;
+  std::string_view tag;
 };
 
 template <class Alt>
-[[nodiscard]] VariantCase<Alt> variant_case(std::string_view tag) {
-  return {std::string(tag)};
+using StaticVariantCase = VariantCase<Alt>;
+
+template <class Alt>
+[[nodiscard]] constexpr VariantCase<Alt> variant_case(std::string_view tag) noexcept {
+  return {tag};
+}
+
+template <class Alt>
+[[nodiscard]] constexpr VariantCase<Alt> static_variant_case(std::string_view tag) noexcept {
+  return variant_case<Alt>(tag);
 }
 
 template <class Alt>
@@ -137,18 +157,6 @@ template <class Alt>
   return {};
 }
 
-template <class Owner, class Member>
-struct StaticField {
-  std::string_view name;
-  Member Owner::* member;
-};
-
-template <class Owner, class Member>
-[[nodiscard]] constexpr StaticField<Owner, Member> static_field(std::string_view name,
-                                                                Member Owner::* member) noexcept {
-  return {name, member};
-}
-
 template <class E>
 struct EnumEntry {
   std::string_view name;
@@ -158,17 +166,6 @@ struct EnumEntry {
 template <class E>
 [[nodiscard]] constexpr EnumEntry<E> enum_entry(std::string_view name, E value) noexcept {
   return {name, value};
-}
-
-template <class Alt>
-struct StaticVariantCase {
-  using type = Alt;
-  std::string_view tag;
-};
-
-template <class Alt>
-[[nodiscard]] constexpr StaticVariantCase<Alt> static_variant_case(std::string_view tag) noexcept {
-  return {tag};
 }
 
 /**
