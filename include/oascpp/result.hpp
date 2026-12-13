@@ -11,6 +11,7 @@
 #include <oascpp/error.hpp>
 #include <optional>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <variant>
 
@@ -36,24 +37,66 @@ class Result {
   [[nodiscard]] bool has_value() const noexcept { return storage_.index() == 0; }
   explicit operator bool() const noexcept { return has_value(); }
 
-  [[nodiscard]] T& value() & {
+  [[nodiscard]] T& value() & noexcept {
     assert(has_value());
-    return std::get<T>(storage_);
+    return *std::get_if<0>(&storage_);
   }
 
-  [[nodiscard]] const T& value() const& {
+  [[nodiscard]] const T& value() const& noexcept {
     assert(has_value());
-    return std::get<T>(storage_);
+    return *std::get_if<0>(&storage_);
   }
 
-  [[nodiscard]] T&& value() && {
+  [[nodiscard]] T&& value() && noexcept {
     assert(has_value());
-    return std::get<T>(std::move(storage_));
+    return std::move(*std::get_if<0>(&storage_));
   }
 
-  [[nodiscard]] const Error& error() const& {
+  [[nodiscard]] const Error& error() const& noexcept {
     assert(!has_value());
-    return std::get<Error>(storage_);
+    return *std::get_if<1>(&storage_);
+  }
+
+  [[nodiscard]] T* operator->() noexcept {
+    assert(has_value());
+    return std::get_if<0>(&storage_);
+  }
+
+  [[nodiscard]] const T* operator->() const noexcept {
+    assert(has_value());
+    return std::get_if<0>(&storage_);
+  }
+
+  [[nodiscard]] T& operator*() & noexcept { return value(); }
+  [[nodiscard]] const T& operator*() const& noexcept { return value(); }
+  [[nodiscard]] T&& operator*() && noexcept { return std::move(*this).value(); }
+
+  template <class U>
+  [[nodiscard]] T value_or(U&& fallback) const& {
+    return has_value() ? value() : static_cast<T>(std::forward<U>(fallback));
+  }
+
+  template <class U>
+  [[nodiscard]] T value_or(U&& fallback) && {
+    return has_value() ? std::move(*this).value() : static_cast<T>(std::forward<U>(fallback));
+  }
+
+  template <class Fn>
+  [[nodiscard]] auto map(Fn&& fn) const& -> Result<std::decay_t<decltype(std::forward<Fn>(fn)(value()))>> {
+    using Out = std::decay_t<decltype(std::forward<Fn>(fn)(value()))>;
+    if (!has_value()) {
+      return Result<Out>(error());
+    }
+    return Result<Out>(std::forward<Fn>(fn)(value()));
+  }
+
+  template <class Fn>
+  [[nodiscard]] auto map(Fn&& fn) && -> Result<std::decay_t<decltype(std::forward<Fn>(fn)(std::move(*this).value()))>> {
+    using Out = std::decay_t<decltype(std::forward<Fn>(fn)(std::move(*this).value()))>;
+    if (!has_value()) {
+      return Result<Out>(std::move(*std::get_if<1>(&storage_)));
+    }
+    return Result<Out>(std::forward<Fn>(fn)(std::move(*this).value()));
   }
 
  private:
@@ -70,7 +113,7 @@ class Result<void> {
   [[nodiscard]] bool has_value() const noexcept { return !error_.has_value(); }
   explicit operator bool() const noexcept { return has_value(); }
 
-  [[nodiscard]] const Error& error() const& {
+  [[nodiscard]] const Error& error() const& noexcept {
     assert(!has_value());
     return *error_;
   }
