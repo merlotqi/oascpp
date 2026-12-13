@@ -1,0 +1,83 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "oascpp runtime bindings",
+    "version": "1.0.0",
+    "description": "Two wire formats for one logical order: `Order` uses camelCase names, `LegacyOrder` uses snake_case names. The example decodes both into the same C++ struct by registering two independent runtime Bindings. `LegacyOrder.priorityLevel` is deliberately a free-form string: the legacy producer reserves the right to add levels, so the schema accepts values the client's enum does not."
+  },
+  "components": {
+    "schemas": {
+      "Address": {
+        "type": "object",
+        "required": ["line1", "city", "postalCode"],
+        "properties": {
+          "line1": { "type": "string", "minLength": 3, "maxLength": 80 },
+          "city": { "type": "string", "minLength": 2, "maxLength": 60 },
+          "postalCode": { "type": "string", "pattern": "^[0-9]{6}$" }
+        },
+        "additionalProperties": false
+      },
+      "Order": {
+        "type": "object",
+        "required": [
+          "orderId",
+          "customer",
+          "amountCents",
+          "currency",
+          "priority",
+          "shippingAddress"
+        ],
+        "properties": {
+          "orderId": { "type": "string", "pattern": "^ORD-[0-9]{4}$" },
+          "customer": { "type": "string", "minLength": 1, "maxLength": 60 },
+          "amountCents": { "type": "integer", "minimum": 1, "maximum": 100000000 },
+          "currency": { "type": "string", "enum": ["CNY", "USD", "EUR"] },
+          "priority": { "type": "string", "enum": ["standard", "express"] },
+          "shippingAddress": { "$ref": "#/components/schemas/Address" },
+          "coupon": {
+            "anyOf": [{ "type": "string", "pattern": "^[A-Z0-9]{4,12}$" }, { "type": "null" }]
+          }
+        },
+        "additionalProperties": false
+      },
+      "LegacyAddress": {
+        "type": "object",
+        "required": ["address_line", "city", "zip"],
+        "properties": {
+          "address_line": { "type": "string", "minLength": 3, "maxLength": 80 },
+          "city": { "type": "string", "minLength": 2, "maxLength": 60 },
+          "zip": { "type": "string", "pattern": "^[0-9]{6}$" }
+        },
+        "additionalProperties": false
+      },
+      "LegacyOrder": {
+        "type": "object",
+        "required": [
+          "order_id",
+          "customer_name",
+          "amount_cents",
+          "currency_code",
+          "priority_level",
+          "ship_to"
+        ],
+        "properties": {
+          "order_id": { "type": "string", "pattern": "^ORD-[0-9]{4}$" },
+          "customer_name": { "type": "string", "minLength": 1, "maxLength": 60 },
+          "amount_cents": { "type": "integer", "minimum": 1, "maximum": 100000000 },
+          "currency_code": { "type": "string", "enum": ["CNY", "USD", "EUR"] },
+          "priority_level": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 20,
+            "description": "Free-form on purpose: the legacy producer may introduce levels the client does not know yet."
+          },
+          "ship_to": { "$ref": "#/components/schemas/LegacyAddress" },
+          "coupon": {
+            "anyOf": [{ "type": "string", "pattern": "^[A-Z0-9]{4,12}$" }, { "type": "null" }]
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  }
+}

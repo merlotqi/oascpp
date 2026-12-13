@@ -12,6 +12,13 @@ version headings mark development milestones rather than tagged releases.
   request `Target` from an OpenAPI operation, or resolve a component schema
   directly with `Document::schema_target()` when a document has no `paths`.
   Both use static bindings and valid/invalid JSON fixtures.
+- **Runtime-binding example (`examples/runtime_bindings`)** — registers one C++
+  `Order` struct twice, once with camelCase names for the `Order` schema and once
+  with snake_case names for `LegacyOrder`, then decodes both wire formats into
+  the same type and asserts the results are equal. It also demonstrates
+  `Bindings::verify<T>()` rejecting a registry whose nested `Address` type was
+  never registered, and a case that passes schema validation but fails in
+  `bind_enum()`, which is the only failure layer a static binding cannot model.
 - **Phase 1 ergonomic API** — `ValidationStatus` (`valid` / `invalid` /
   `incomplete`), `ValidationError::keyword` / `to_string()`,
   `ValidationResult::summary()`, `Result<T>` / `DecodeResult<T>` pointer and

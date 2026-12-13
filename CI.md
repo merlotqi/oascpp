@@ -25,8 +25,8 @@ permissions for this repository.
 | `windows-latest` | MSVC | Debug | `oascpp_tests` + all example targets |
 
 Example targets are `oascpp_example_quickstart`,
-`oascpp_example_quickstart_schema_only`, `oascpp_example_petstore`, and
-`oascpp_example_user_registration`.
+`oascpp_example_quickstart_schema_only`, `oascpp_example_petstore`,
+`oascpp_example_user_registration`, and `oascpp_example_runtime_bindings`.
 
 Configure and test commands are deliberately close to the local workflow in
 [BUILD.md](BUILD.md):

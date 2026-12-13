@@ -1,0 +1,11 @@
+{
+  "orderId": "ORD-0042",
+  "customer": "Ada Lovelace",
+  "amountCents": 129900,
+  "priority": "express",
+  "shippingAddress": {
+    "line1": "1 Analytical Way",
+    "city": "Beijing",
+    "postalCode": "100080"
+  }
+}

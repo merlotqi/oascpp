@@ -213,6 +213,14 @@ The `user_registration` example shows the full flow, including binding
 registration, validation options, and case-driven inputs. See
 [examples/user_registration](examples/user_registration).
 
+For the runtime `Bindings` registry specifically, see
+[examples/runtime_bindings](examples/runtime_bindings). It registers one C++
+struct twice — camelCase names for the `Order` schema, snake_case names for
+`LegacyOrder` — decodes both wire formats into the same type, and shows
+`Bindings::verify<T>()` rejecting an incomplete registry at startup. A
+compile-time `BindingTraits<T>` specialisation cannot express this, because a
+type has exactly one field map.
+
 ## Repository layout
 
 | Path | Purpose |

@@ -64,6 +64,7 @@ different option sets.
 | `oascpp_example_quickstart_schema_only` | Minimal component-schema-only `Target` example |
 | `oascpp_example_petstore` | Petstore example runner |
 | `oascpp_example_user_registration` | Validate-and-decode example runner |
+| `oascpp_example_runtime_bindings` | One struct decoded through two runtime `Bindings` field maps |
 | `oascpp_conformance_tests` | Optional official `draft2020-12` runner |
 | `oascpp_benchmarks` | Optional micro-benchmark executable |
 
@@ -92,11 +93,20 @@ Or run one example directly from the repository root:
 ./build/examples/oascpp_example_user_registration \
   examples/user_registration/openapi.json \
   examples/user_registration/data
+
+./build/examples/oascpp_example_runtime_bindings \
+  examples/runtime_bindings/openapi.json \
+  examples/runtime_bindings/data
 ```
 
 Each example directory contains an `openapi.json`, a `data/` directory, and a
 `main.cpp` runner. The schema-only quickstart is a sibling directory,
 `examples/quickstart_schema_only/`, and is registered as a separate CTest target.
+
+`oascpp_example_runtime_bindings` names its case files
+`<dialect>-<expectation>[-<code>].json`, where `dialect` selects the `Order` or
+`LegacyOrder` schema and `expectation` is `valid`, `invalid` (the schema must
+reject it) or `decode` (the schema accepts it but the binding must reject it).
 
 ## Conformance tests
 
