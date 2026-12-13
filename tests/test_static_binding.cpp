@@ -688,22 +688,34 @@ TEST(StaticBinding, openapi_document_decodes_all_entry_points_without_bindings) 
   ASSERT_TRUE(compiled.has_value()) << compiled.error().message;
   const oascpp::openapi::Document& api = compiled.value();
 
-  // 1. decode_schema<T> (with default fallback and missing schema error)
+  // 1. schema_target() -> decode<T> (with default fallback and missing schema error)
   const auto schema_input = make_document(Json::object({{"name", "Widget"}}));
-  const auto schema_res = api.decode_schema<ApiItem>("Item", schema_input.root());
+  const auto item_target = api.schema_target("Item");
+  ASSERT_TRUE(item_target.has_value());
+  const auto schema_res = item_target->decode<ApiItem>(schema_input.root());
   ASSERT_TRUE(schema_res.has_value());
   EXPECT_FALSE(schema_res.value().id.has_value());
   EXPECT_EQ(schema_res.value().name, "Widget");
   EXPECT_EQ(schema_res.value().tier, "standard");
   EXPECT_FALSE(schema_res.value().secret.has_value());
 
-  const auto missing_schema = api.decode_schema<ApiItem>("NoSuchSchema", schema_input.root());
+  const auto missing_schema = api.schema_target("NoSuchSchema");
   ASSERT_FALSE(missing_schema.has_value());
-  EXPECT_EQ(missing_schema.diagnostics().first_error_code(), oascpp::ErrorCode::schema_invalid);
+  EXPECT_EQ(missing_schema.error().code, oascpp::ErrorCode::schema_invalid);
 
-  // 2. decode_request_body<T> (both overloads, default fallback, and readOnly rejection)
+  // 2. operation()->request_body()->decode<T> (both lookups, default fallback, and readOnly rejection)
+  const auto create_op_id = api.operation("createItem");
+  ASSERT_TRUE(create_op_id.has_value());
+  const auto create_req_id = create_op_id->request_body("application/json");
+  ASSERT_TRUE(create_req_id.has_value());
+
+  const auto create_op_route = api.operation("POST", "/items");
+  ASSERT_TRUE(create_op_route.has_value());
+  const auto create_req_route = create_op_route->request_body("application/json");
+  ASSERT_TRUE(create_req_route.has_value());
+
   const auto req_ok_doc = make_document(Json::object({{"name", "Gadget"}, {"secret", "s3cr3t"}}));
-  const auto req_by_id = api.decode_request_body<ApiItem>("createItem", "application/json", req_ok_doc.root());
+  const auto req_by_id = create_req_id->decode<ApiItem>(req_ok_doc.root());
   ASSERT_TRUE(req_by_id.has_value());
   EXPECT_EQ(req_by_id.value().name, "Gadget");
   EXPECT_EQ(req_by_id.value().tier, "standard");
@@ -711,85 +723,101 @@ TEST(StaticBinding, openapi_document_decodes_all_entry_points_without_bindings) 
   EXPECT_EQ(*req_by_id.value().secret, "s3cr3t");
 
   const auto req_custom_tier = make_document(Json::object({{"name", "Gadget"}, {"tier", "pro"}}));
-  const auto req_by_route =
-      api.decode_request_body<ApiItem>("POST", "/items", "application/json", req_custom_tier.root());
+  const auto req_by_route = create_req_route->decode<ApiItem>(req_custom_tier.root());
   ASSERT_TRUE(req_by_route.has_value());
   EXPECT_EQ(req_by_route.value().tier, "pro");
 
   const auto req_readonly_doc = make_document(Json::object({{"id", 99}, {"name", "Gadget"}}));
-  const auto req_ro_id = api.decode_request_body<ApiItem>("createItem", "application/json", req_readonly_doc.root());
+  const auto req_ro_id = create_req_id->decode<ApiItem>(req_readonly_doc.root());
   ASSERT_FALSE(req_ro_id.has_value());
   EXPECT_EQ(req_ro_id.diagnostics().first_error_code(), oascpp::ErrorCode::object_read_only_property);
 
-  const auto req_ro_route =
-      api.decode_request_body<ApiItem>("POST", "/items", "application/json", req_readonly_doc.root());
+  const auto req_ro_route = create_req_route->decode<ApiItem>(req_readonly_doc.root());
   ASSERT_FALSE(req_ro_route.has_value());
   EXPECT_EQ(req_ro_route.diagnostics().first_error_code(), oascpp::ErrorCode::object_read_only_property);
 
-  // 3. decode_response_body<T> (both overloads and writeOnly rejection)
+  // 3. operation()->response()->decode<T> (both lookups and writeOnly rejection)
+  const auto create_resp_id = create_op_id->response(201, "application/json");
+  ASSERT_TRUE(create_resp_id.has_value());
+  const auto create_resp_route = create_op_route->response(201, "application/json");
+  ASSERT_TRUE(create_resp_route.has_value());
+
   const auto resp_ok_doc = make_document(Json::object({{"id", 7}, {"name", "Gadget"}}));
-  const auto resp_by_id = api.decode_response_body<ApiItem>("createItem", 201, "application/json", resp_ok_doc.root());
+  const auto resp_by_id = create_resp_id->decode<ApiItem>(resp_ok_doc.root());
   ASSERT_TRUE(resp_by_id.has_value());
   ASSERT_TRUE(resp_by_id.value().id.has_value());
   EXPECT_EQ(*resp_by_id.value().id, 7);
   EXPECT_EQ(resp_by_id.value().name, "Gadget");
   EXPECT_EQ(resp_by_id.value().tier, "standard");
 
-  const auto resp_by_route =
-      api.decode_response_body<ApiItem>("POST", "/items", 201, "application/json", resp_ok_doc.root());
+  const auto resp_by_route = create_resp_route->decode<ApiItem>(resp_ok_doc.root());
   ASSERT_TRUE(resp_by_route.has_value());
   EXPECT_EQ(*resp_by_route.value().id, 7);
 
   const auto resp_writeonly_doc = make_document(Json::object({{"id", 7}, {"name", "Gadget"}, {"secret", "leaked"}}));
-  const auto resp_wo_id =
-      api.decode_response_body<ApiItem>("createItem", 201, "application/json", resp_writeonly_doc.root());
+  const auto resp_wo_id = create_resp_id->decode<ApiItem>(resp_writeonly_doc.root());
   ASSERT_FALSE(resp_wo_id.has_value());
   EXPECT_EQ(resp_wo_id.diagnostics().first_error_code(), oascpp::ErrorCode::object_write_only_property);
 
-  const auto resp_wo_route =
-      api.decode_response_body<ApiItem>("POST", "/items", 201, "application/json", resp_writeonly_doc.root());
+  const auto resp_wo_route = create_resp_route->decode<ApiItem>(resp_writeonly_doc.root());
   ASSERT_FALSE(resp_wo_route.has_value());
   EXPECT_EQ(resp_wo_route.diagnostics().first_error_code(), oascpp::ErrorCode::object_write_only_property);
 
-  // 4. decode_request_item<T> (both overloads, default fallback, and readOnly rejection)
+  // 4. operation()->request_item()->decode<T> (both lookups, default fallback, and readOnly rejection)
+  const auto ingest_op_id = api.operation("ingestLogs");
+  ASSERT_TRUE(ingest_op_id.has_value());
+  const auto ingest_item_id = ingest_op_id->request_item("application/jsonl");
+  ASSERT_TRUE(ingest_item_id.has_value());
+
+  const auto ingest_op_route = api.operation("POST", "/logs");
+  ASSERT_TRUE(ingest_op_route.has_value());
+  const auto ingest_item_route = ingest_op_route->request_item("application/jsonl; charset=utf-8");
+  ASSERT_TRUE(ingest_item_route.has_value());
+
   const auto log_ok_doc = make_document(Json::object({{"message", "started"}}));
-  const auto log_by_id = api.decode_request_item<StreamLogItem>("ingestLogs", "application/jsonl", log_ok_doc.root());
+  const auto log_by_id = ingest_item_id->decode<StreamLogItem>(log_ok_doc.root());
   ASSERT_TRUE(log_by_id.has_value());
   EXPECT_FALSE(log_by_id.value().id.has_value());
   EXPECT_EQ(log_by_id.value().message, "started");
   EXPECT_EQ(log_by_id.value().level, "info");
 
   const auto log_warn_doc = make_document(Json::object({{"message", "low disk"}, {"level", "warn"}}));
-  const auto log_by_route = api.decode_request_item<StreamLogItem>("POST", "/logs", "application/jsonl; charset=utf-8",
-                                                                   log_warn_doc.root());
+  const auto log_by_route = ingest_item_route->decode<StreamLogItem>(log_warn_doc.root());
   ASSERT_TRUE(log_by_route.has_value());
   EXPECT_EQ(log_by_route.value().message, "low disk");
   EXPECT_EQ(log_by_route.value().level, "warn");
 
   const auto log_ro_doc = make_document(Json::object({{"id", 1}, {"message", "tampered"}}));
-  const auto log_ro = api.decode_request_item<StreamLogItem>("ingestLogs", "application/jsonl", log_ro_doc.root());
+  const auto log_ro = ingest_item_id->decode<StreamLogItem>(log_ro_doc.root());
   ASSERT_FALSE(log_ro.has_value());
   EXPECT_EQ(log_ro.diagnostics().first_error_code(), oascpp::ErrorCode::object_read_only_property);
 
-  // 5. decode_response_item<T> (both overloads and writeOnly rejection)
+  // 5. operation()->response_item()->decode<T> (both lookups and writeOnly rejection)
+  const auto stream_op_id = api.operation("streamEvents");
+  ASSERT_TRUE(stream_op_id.has_value());
+  const auto stream_item_id = stream_op_id->response_item(200, "text/event-stream");
+  ASSERT_TRUE(stream_item_id.has_value());
+
+  const auto stream_op_route = api.operation("GET", "/events");
+  ASSERT_TRUE(stream_op_route.has_value());
+  const auto stream_item_route = stream_op_route->response_item(200, "text/event-stream; charset=utf-8");
+  ASSERT_TRUE(stream_item_route.has_value());
+
   const auto evt_ok_doc = make_document(Json::object({{"seq", 42}, {"type", "heartbeat"}}));
-  const auto evt_by_id =
-      api.decode_response_item<StreamEventItem>("streamEvents", 200, "text/event-stream", evt_ok_doc.root());
+  const auto evt_by_id = stream_item_id->decode<StreamEventItem>(evt_ok_doc.root());
   ASSERT_TRUE(evt_by_id.has_value());
   EXPECT_EQ(evt_by_id.value().seq, 42);
   EXPECT_EQ(evt_by_id.value().type, "heartbeat");
   EXPECT_FALSE(evt_by_id.value().internal_token.has_value());
 
-  const auto evt_by_route = api.decode_response_item<StreamEventItem>(
-      "GET", "/events", 200, "text/event-stream; charset=utf-8", evt_ok_doc.root());
+  const auto evt_by_route = stream_item_route->decode<StreamEventItem>(evt_ok_doc.root());
   ASSERT_TRUE(evt_by_route.has_value());
   EXPECT_EQ(evt_by_route.value().seq, 42);
   EXPECT_EQ(evt_by_route.value().type, "heartbeat");
 
   const auto evt_wo_doc =
       make_document(Json::object({{"seq", 43}, {"type", "secret"}, {"internal_token", "tok_xyz"}}));
-  const auto evt_wo =
-      api.decode_response_item<StreamEventItem>("streamEvents", 200, "text/event-stream", evt_wo_doc.root());
+  const auto evt_wo = stream_item_id->decode<StreamEventItem>(evt_wo_doc.root());
   ASSERT_FALSE(evt_wo.has_value());
   EXPECT_EQ(evt_wo.diagnostics().first_error_code(), oascpp::ErrorCode::object_write_only_property);
 }

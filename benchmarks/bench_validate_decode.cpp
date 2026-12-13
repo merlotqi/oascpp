@@ -10,7 +10,6 @@
 #include <oascpp/document_builder.hpp>
 #include <oascpp/openapi/openapi.hpp>
 #include <oascpp/schema/schema.hpp>
-#include <string>
 #include <string_view>
 
 namespace {
@@ -53,14 +52,11 @@ struct BenchUser {
 
 }  // namespace
 
-OASCPP_STATIC_BIND(BenchAddress,
-                   oascpp::static_field("zip", &BenchAddress::zip),
+OASCPP_STATIC_BIND(BenchAddress, oascpp::static_field("zip", &BenchAddress::zip),
                    oascpp::static_field("building", &BenchAddress::building));
 
-OASCPP_STATIC_BIND(BenchUser,
-                   oascpp::static_field("id", &BenchUser::id),
-                   oascpp::static_field("active", &BenchUser::active),
-                   oascpp::static_field("score", &BenchUser::score),
+OASCPP_STATIC_BIND(BenchUser, oascpp::static_field("id", &BenchUser::id),
+                   oascpp::static_field("active", &BenchUser::active), oascpp::static_field("score", &BenchUser::score),
                    oascpp::static_field("address", &BenchUser::address));
 
 namespace {
@@ -298,6 +294,7 @@ struct BenchFixtures {
   oascpp::ParsedDocument user_instance;
   oascpp::Bindings bindings;
   oascpp::openapi::Document api;
+  oascpp::openapi::Target create_user_target;
 
   BenchFixtures() {
     auto small_res = oascpp::schema::Schema::compile(build_small_user_schema_doc());
@@ -318,16 +315,22 @@ struct BenchFixtures {
                                     oascpp::field("building", &BenchAddress::building))
                 .has_value(),
             "bind BenchAddress");
-    require(bindings
-                .bind<BenchUser>(oascpp::field("id", &BenchUser::id), oascpp::field("active", &BenchUser::active),
-                                 oascpp::field("score", &BenchUser::score),
-                                 oascpp::field("address", &BenchUser::address))
-                .has_value(),
-            "bind BenchUser");
+    require(
+        bindings
+            .bind<BenchUser>(oascpp::field("id", &BenchUser::id), oascpp::field("active", &BenchUser::active),
+                             oascpp::field("score", &BenchUser::score), oascpp::field("address", &BenchUser::address))
+            .has_value(),
+        "bind BenchUser");
 
     auto api_res = oascpp::openapi::Document::compile(build_openapi_doc());
     require(api_res.has_value(), "compile OpenAPI document");
     api = std::move(api_res).value();
+
+    auto op_res = api.operation("createUser");
+    require(op_res.has_value(), "resolve createUser operation");
+    auto target_res = op_res->request_body("application/json");
+    require(target_res.has_value(), "resolve createUser request body target");
+    create_user_target = target_res.value();
   }
 };
 
@@ -381,7 +384,7 @@ void BM_OpenApiDecodeRequestDynamic(benchmark::State& state) {
   const auto root = f.user_instance.root();
   AllocScope allocs(state);
   for (auto _ : state) {
-    auto res = f.api.decode_request_body<BenchUser>("createUser", "application/json", root, f.bindings);
+    auto res = f.create_user_target.decode<BenchUser>(root, f.bindings);
     benchmark::DoNotOptimize(res);
   }
 }
@@ -391,7 +394,7 @@ void BM_OpenApiDecodeRequestStatic(benchmark::State& state) {
   const auto root = f.user_instance.root();
   AllocScope allocs(state);
   for (auto _ : state) {
-    auto res = f.api.decode_request_body<BenchUser>("createUser", "application/json", root);
+    auto res = f.create_user_target.decode<BenchUser>(root);
     benchmark::DoNotOptimize(res);
   }
 }

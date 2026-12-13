@@ -2,6 +2,7 @@
 
 #include <memory>
 #include <oascpp/openapi/openapi.hpp>
+#include <oascpp/schema/presets.hpp>
 #include <string>
 
 #include "json_dsl.hpp"
@@ -208,51 +209,76 @@ TEST(OascppOpenApiDocument, compiles_petstore_and_validates_requests_and_respons
   EXPECT_TRUE(create_op->request_body->required);
 
   // Request body validation: accepts writeOnly, strips "; charset=utf-8".
+  const auto create_op_id = doc.operation("createPet");
+  ASSERT_TRUE(create_op_id.has_value());
+  EXPECT_EQ(create_op_id->model().operation_id, "createPet");
+  const auto create_op_route = doc.operation("POST", "/pets");
+  ASSERT_TRUE(create_op_route.has_value());
+
+  const auto req_target_id = create_op_id->request_body("application/json; charset=utf-8");
+  ASSERT_TRUE(req_target_id.has_value());
+  const auto req_target_route = create_op_route->request_body("APPLICATION/JSON; charset=utf-8");
+  ASSERT_TRUE(req_target_route.has_value());
+
   const auto valid_req = make_document(Json::object({{"name", "Fido"}, {"secret", "top"}}));
-  EXPECT_TRUE(doc.validate_request_body("createPet", "application/json; charset=utf-8", valid_req.root()).ok());
-  EXPECT_TRUE(doc.validate_request_body("POST", "/pets", "APPLICATION/JSON; charset=utf-8", valid_req.root()).ok());
+  EXPECT_TRUE(req_target_id->validate(valid_req.root()).ok());
+  EXPECT_TRUE(req_target_route->validate(valid_req.root()).ok());
 
   // Request body validation: AccessMode::request rejects readOnly property.
   const auto readonly_req = make_document(Json::object({{"id", 1}, {"name", "Fido"}}));
-  const auto req_res = doc.validate_request_body("createPet", "application/json", readonly_req.root());
+  const auto req_res = req_target_id->validate(readonly_req.root());
   EXPECT_FALSE(req_res.ok());
   EXPECT_EQ(req_res.first_error_code(), ErrorCode::object_read_only_property);
 
   // Response body validation: accepts readOnly on exact status 201.
+  const auto resp_201_id = create_op_id->response(201, "application/json");
+  ASSERT_TRUE(resp_201_id.has_value());
+  const auto create_op_lower = doc.operation("post", "/pets");
+  ASSERT_TRUE(create_op_lower.has_value());
+  const auto resp_201_route = create_op_lower->response(201, "application/json; charset=utf-8");
+  ASSERT_TRUE(resp_201_route.has_value());
+
   const auto valid_resp = make_document(Json::object({{"id", 42}, {"name", "Fido"}}));
-  EXPECT_TRUE(doc.validate_response_body("createPet", 201, "application/json", valid_resp.root()).ok());
-  EXPECT_TRUE(doc.validate_response_body("post", "/pets", 201, "application/json; charset=utf-8", valid_resp.root()).ok());
+  EXPECT_TRUE(resp_201_id->validate(valid_resp.root()).ok());
+  EXPECT_TRUE(resp_201_route->validate(valid_resp.root()).ok());
 
   // Response body validation: AccessMode::response rejects writeOnly property.
   const auto writeonly_resp = make_document(Json::object({{"id", 42}, {"name", "Fido"}, {"secret", "leak"}}));
-  const auto resp_res = doc.validate_response_body("createPet", 201, "application/json", writeonly_resp.root());
+  const auto resp_res = resp_201_id->validate(writeonly_resp.root());
   EXPECT_FALSE(resp_res.ok());
   EXPECT_EQ(resp_res.first_error_code(), ErrorCode::object_write_only_property);
 
   // Response status matching: 404 -> 4XX, 500 -> default.
+  const auto resp_404 = create_op_id->response(404, "application/json");
+  ASSERT_TRUE(resp_404.has_value());
+  const auto resp_500 = create_op_id->response(500, "application/json");
+  ASSERT_TRUE(resp_500.has_value());
+
   const auto err_body = make_document(Json::object({{"code", 404}, {"message", "not found"}}));
-  EXPECT_TRUE(doc.validate_response_body("createPet", 404, "application/json", err_body.root()).ok());
-  EXPECT_TRUE(doc.validate_response_body("createPet", 500, "application/json", err_body.root()).ok());
+  EXPECT_TRUE(resp_404->validate(err_body.root()).ok());
+  EXPECT_TRUE(resp_500->validate(err_body.root()).ok());
 
   const auto bad_err_body = make_document(Json::object({{"code", "not-an-int"}}));
-  EXPECT_FALSE(doc.validate_response_body("createPet", 404, "application/json", bad_err_body.root()).ok());
+  EXPECT_FALSE(resp_404->validate(bad_err_body.root()).ok());
 
-  // Lookup and routing error codes.
-  const auto missing_op = doc.validate_request_body("noSuchOp", "application/json", valid_req.root());
-  EXPECT_FALSE(missing_op.ok());
-  EXPECT_EQ(missing_op.first_error_code(), ErrorCode::route_not_found);
+  // Lookup and routing error codes returned directly via Result.
+  const auto missing_op = doc.operation("noSuchOp");
+  ASSERT_FALSE(missing_op.has_value());
+  EXPECT_EQ(missing_op.error().code, ErrorCode::route_not_found);
 
-  const auto no_body_op = doc.validate_request_body("listPets", "application/json", valid_req.root());
-  EXPECT_FALSE(no_body_op.ok());
-  EXPECT_EQ(no_body_op.first_error_code(), ErrorCode::request_body_missing);
+  const auto list_op_view = doc.operation("listPets");
+  ASSERT_TRUE(list_op_view.has_value());
+  const auto no_body_op = list_op_view->request_body("application/json");
+  ASSERT_FALSE(no_body_op.has_value());
+  EXPECT_EQ(no_body_op.error().code, ErrorCode::request_body_missing);
 
-  const auto bad_mt = doc.validate_request_body("createPet", "text/plain", valid_req.root());
-  EXPECT_FALSE(bad_mt.ok());
-  EXPECT_EQ(bad_mt.first_error_code(), ErrorCode::media_type_unsupported);
+  const auto bad_mt = create_op_id->request_body("text/plain");
+  ASSERT_FALSE(bad_mt.has_value());
+  EXPECT_EQ(bad_mt.error().code, ErrorCode::media_type_unsupported);
 
-  const auto unmatched_status = doc.validate_response_body("listPets", 404, "application/json", err_body.root());
-  EXPECT_FALSE(unmatched_status.ok());
-  EXPECT_EQ(unmatched_status.first_error_code(), ErrorCode::response_status_unmatched);
+  const auto unmatched_status = list_op_view->response(404, "application/json");
+  ASSERT_FALSE(unmatched_status.has_value());
+  EXPECT_EQ(unmatched_status.error().code, ErrorCode::response_status_unmatched);
 }
 
 TEST(OascppOpenApiDocument, rejects_unsupported_openapi_version_2_0) {
@@ -407,12 +433,19 @@ TEST(OascppOpenApiDocument, resolves_external_ref_via_schema_registry) {
   ASSERT_TRUE(compiled.has_value()) << compiled.error().message;
   const oa::Document& doc = compiled.value();
 
+  const auto widget_op = doc.operation("createWidget");
+  ASSERT_TRUE(widget_op.has_value());
+  const auto widget_req = widget_op->request_body("application/json");
+  ASSERT_TRUE(widget_req.has_value());
+  const auto widget_resp = widget_op->response(201, "application/json");
+  ASSERT_TRUE(widget_resp.has_value());
+
   const auto ok_widget = make_document(Json::object({{"sku", "ABC-123"}}));
   const auto bad_widget = make_document(Json::object({{"sku", "A"}}));
-  EXPECT_TRUE(doc.validate_request_body("createWidget", "application/json", ok_widget.root()).ok());
-  EXPECT_FALSE(doc.validate_request_body("createWidget", "application/json", bad_widget.root()).ok());
-  EXPECT_TRUE(doc.validate_response_body("createWidget", 201, "application/json", ok_widget.root()).ok());
-  EXPECT_FALSE(doc.validate_response_body("createWidget", 201, "application/json", bad_widget.root()).ok());
+  EXPECT_TRUE(widget_req->validate(ok_widget.root()).ok());
+  EXPECT_FALSE(widget_req->validate(bad_widget.root()).ok());
+  EXPECT_TRUE(widget_resp->validate(ok_widget.root()).ok());
+  EXPECT_FALSE(widget_resp->validate(bad_widget.root()).ok());
 }
 
 TEST(OascppOpenApiDocument, compiles_valid_document_with_zero_schemas) {
@@ -536,10 +569,12 @@ TEST(OascppOpenApiDocument, resolves_external_ref_via_document_loader) {
   ASSERT_TRUE(compiled.has_value()) << compiled.error().message;
   EXPECT_EQ(loader_calls, 1);
 
+  const auto ping_resp = compiled.value().operation("ping")->response(200, "application/json");
+  ASSERT_TRUE(ping_resp.has_value());
   const auto ok_body = make_document(Json::object({{"ok", true}}));
   const auto bad_body = make_document(Json::object({{"ok", "yes"}}));
-  EXPECT_TRUE(compiled.value().validate_response_body("ping", 200, "application/json", ok_body.root()).ok());
-  EXPECT_FALSE(compiled.value().validate_response_body("ping", 200, "application/json", bad_body.root()).ok());
+  EXPECT_TRUE(ping_resp->validate(ok_body.root()).ok());
+  EXPECT_FALSE(ping_resp->validate(bad_body.root()).ok());
 }
 
 TEST(OascppOpenApiDocument, resolves_ref_on_path_item) {
@@ -586,10 +621,10 @@ TEST(OascppOpenApiDocument, resolves_ref_on_path_item) {
   ASSERT_NE(path, nullptr);
   EXPECT_EQ(path->summary, "Items resource");
   ASSERT_NE(compiled.value().find_operation("getItems"), nullptr);
-  EXPECT_TRUE(
-      compiled.value().validate_response_body("GET", "/items", 200, "application/json", make_document(Json::array({"a", "b"})).root()).ok());
-  EXPECT_FALSE(
-      compiled.value().validate_response_body("GET", "/items", 200, "application/json", make_document(Json::array({1})).root()).ok());
+  const auto items_resp = compiled.value().operation("GET", "/items")->response(200, "application/json");
+  ASSERT_TRUE(items_resp.has_value());
+  EXPECT_TRUE(items_resp->validate(make_document(Json::array({"a", "b"})).root()).ok());
+  EXPECT_FALSE(items_resp->validate(make_document(Json::array({1})).root()).ok());
 }
 
 TEST(OascppOpenApiDocument, rejects_malformed_openapi_version_and_missing_info_version_and_bad_webhooks) {
@@ -767,8 +802,12 @@ TEST(OascppOpenApiDocument, decode_request_body_validates_and_decodes_with_defau
   // Valid request: status omitted -> populated from schema default "available".
   const auto valid_req = make_document(Json::object({{"name", "Fido"}, {"secret", "top-secret"}}));
 
-  const auto by_id = doc.decode_request_body<PetDto>("createPet", "application/json; charset=utf-8", valid_req.root(),
-                                                     bindings);
+  const auto create_op_id = doc.operation("createPet");
+  ASSERT_TRUE(create_op_id.has_value());
+  const auto req_target_id = create_op_id->request_body("application/json; charset=utf-8");
+  ASSERT_TRUE(req_target_id.has_value());
+
+  const auto by_id = req_target_id->decode<PetDto>(valid_req.root(), bindings);
   ASSERT_TRUE(by_id.has_value());
   EXPECT_FALSE(by_id.value().id.has_value());
   EXPECT_EQ(by_id.value().name, "Fido");
@@ -776,7 +815,12 @@ TEST(OascppOpenApiDocument, decode_request_body_validates_and_decodes_with_defau
   ASSERT_TRUE(by_id.value().secret.has_value());
   EXPECT_EQ(*by_id.value().secret, "top-secret");
 
-  const auto by_route = doc.decode_request_body<PetDto>("POST", "/pets", "application/json", valid_req.root(), bindings);
+  const auto create_op_route = doc.operation("POST", "/pets");
+  ASSERT_TRUE(create_op_route.has_value());
+  const auto req_target_route = create_op_route->request_body("application/json");
+  ASSERT_TRUE(req_target_route.has_value());
+
+  const auto by_route = req_target_route->decode<PetDto>(valid_req.root(), bindings);
   ASSERT_TRUE(by_route.has_value());
   EXPECT_EQ(by_route.value().name, "Fido");
   EXPECT_EQ(by_route.value().status, "available");
@@ -794,8 +838,7 @@ TEST(OascppOpenApiDocument, decode_request_body_validates_and_decodes_with_defau
       OASCPP_BIND(tracked_bindings, PetWithTrackedName, oascpp::field("name", &PetWithTrackedName::name)).has_value());
 
   const auto short_name_req = make_document(Json::object({{"name", "A"}}));
-  const auto short_res =
-      doc.decode_request_body<PetWithTrackedName>("createPet", "application/json", short_name_req.root(), tracked_bindings);
+  const auto short_res = req_target_id->decode<PetWithTrackedName>(short_name_req.root(), tracked_bindings);
   ASSERT_FALSE(short_res.has_value());
   EXPECT_EQ(decoder_calls, 0);
   ASSERT_NE(short_res.diagnostics().first_error(), nullptr);
@@ -806,7 +849,7 @@ TEST(OascppOpenApiDocument, decode_request_body_validates_and_decodes_with_defau
 
   // Schema violation: readOnly property rejected under default AccessMode::request.
   const auto readonly_req = make_document(Json::object({{"id", 7}, {"name", "Fido"}}));
-  const auto ro_res = doc.decode_request_body<PetDto>("POST", "/pets", "application/json", readonly_req.root(), bindings);
+  const auto ro_res = req_target_route->decode<PetDto>(readonly_req.root(), bindings);
   ASSERT_FALSE(ro_res.has_value());
   ASSERT_NE(ro_res.diagnostics().first_error(), nullptr);
   EXPECT_EQ(ro_res.diagnostics().first_error_code(), ErrorCode::object_read_only_property);
@@ -814,14 +857,14 @@ TEST(OascppOpenApiDocument, decode_request_body_validates_and_decodes_with_defau
   EXPECT_EQ(ro_res.diagnostics().first_error()->schema_path.to_string(), "/components/schemas/Pet/readOnly");
 
   // Unknown operation -> route_not_found.
-  const auto unknown_op = doc.decode_request_body<PetDto>("missingOp", "application/json", valid_req.root(), bindings);
+  const auto unknown_op = doc.operation("missingOp");
   ASSERT_FALSE(unknown_op.has_value());
-  EXPECT_EQ(unknown_op.diagnostics().first_error_code(), ErrorCode::route_not_found);
+  EXPECT_EQ(unknown_op.error().code, ErrorCode::route_not_found);
 
   // Unsupported media type -> media_type_unsupported.
-  const auto bad_mt = doc.decode_request_body<PetDto>("createPet", "text/plain", valid_req.root(), bindings);
+  const auto bad_mt = create_op_id->request_body("text/plain");
   ASSERT_FALSE(bad_mt.has_value());
-  EXPECT_EQ(bad_mt.diagnostics().first_error_code(), ErrorCode::media_type_unsupported);
+  EXPECT_EQ(bad_mt.error().code, ErrorCode::media_type_unsupported);
 }
 
 TEST(OascppOpenApiDocument, decode_response_body_validates_and_decodes) {
@@ -834,8 +877,13 @@ TEST(OascppOpenApiDocument, decode_response_body_validates_and_decodes) {
                           oascpp::field("status", &PetDto::status), oascpp::field("secret", &PetDto::secret))
                   .has_value());
 
+  const auto resp_target_id = doc.operation("createPet")->response(201, "application/json");
+  ASSERT_TRUE(resp_target_id.has_value());
+  const auto resp_target_route = doc.operation("post", "/pets")->response(201, "application/json; charset=utf-8");
+  ASSERT_TRUE(resp_target_route.has_value());
+
   const auto valid_resp = make_document(Json::object({{"id", 42}, {"name", "Fido"}}));
-  const auto by_id = doc.decode_response_body<PetDto>("createPet", 201, "application/json", valid_resp.root(), bindings);
+  const auto by_id = resp_target_id->decode<PetDto>(valid_resp.root(), bindings);
   ASSERT_TRUE(by_id.has_value());
   ASSERT_TRUE(by_id.value().id.has_value());
   EXPECT_EQ(*by_id.value().id, 42);
@@ -843,8 +891,7 @@ TEST(OascppOpenApiDocument, decode_response_body_validates_and_decodes) {
   EXPECT_EQ(by_id.value().status, "available");
   EXPECT_FALSE(by_id.value().secret.has_value());
 
-  const auto by_route =
-      doc.decode_response_body<PetDto>("post", "/pets", 201, "application/json; charset=utf-8", valid_resp.root(), bindings);
+  const auto by_route = resp_target_route->decode<PetDto>(valid_resp.root(), bindings);
   ASSERT_TRUE(by_route.has_value());
   ASSERT_TRUE(by_route.value().id.has_value());
   EXPECT_EQ(*by_route.value().id, 42);
@@ -853,8 +900,7 @@ TEST(OascppOpenApiDocument, decode_response_body_validates_and_decodes) {
 
   // writeOnly property rejected under default AccessMode::response.
   const auto writeonly_resp = make_document(Json::object({{"id", 42}, {"name", "Fido"}, {"secret", "leak"}}));
-  const auto wo_res =
-      doc.decode_response_body<PetDto>("createPet", 201, "application/json", writeonly_resp.root(), bindings);
+  const auto wo_res = resp_target_id->decode<PetDto>(writeonly_resp.root(), bindings);
   ASSERT_FALSE(wo_res.has_value());
   ASSERT_NE(wo_res.diagnostics().first_error(), nullptr);
   EXPECT_EQ(wo_res.diagnostics().first_error_code(), ErrorCode::object_write_only_property);
@@ -871,17 +917,20 @@ TEST(OascppOpenApiDocument, decode_schema_decodes_named_component_and_reports_un
                           oascpp::field("status", &PetDto::status), oascpp::field("secret", &PetDto::secret))
                   .has_value());
 
+  const auto pet_target = doc.schema_target("Pet");
+  ASSERT_TRUE(pet_target.has_value());
+
   const auto pet = make_document(Json::object({{"id", 9}, {"name", "Rex"}, {"status", "adopted"}}));
-  const auto decoded = doc.decode_schema<PetDto>("Pet", pet.root(), bindings);
+  const auto decoded = pet_target->decode<PetDto>(pet.root(), bindings);
   ASSERT_TRUE(decoded.has_value());
   ASSERT_TRUE(decoded.value().id.has_value());
   EXPECT_EQ(*decoded.value().id, 9);
   EXPECT_EQ(decoded.value().name, "Rex");
   EXPECT_EQ(decoded.value().status, "adopted");
 
-  const auto missing = doc.decode_schema<PetDto>("NoSuchSchema", pet.root(), bindings);
+  const auto missing = doc.schema_target("NoSuchSchema");
   ASSERT_FALSE(missing.has_value());
-  EXPECT_EQ(missing.diagnostics().first_error_code(), ErrorCode::schema_invalid);
+  EXPECT_EQ(missing.error().code, ErrorCode::schema_invalid);
 }
 
 struct Pet30 {
@@ -964,13 +1013,20 @@ TEST(OascppOpenApiDocument, compiles_openapi_3_0_document_and_validates_decodes_
                           oascpp::field("nickname", &Pet30::nickname), oascpp::field("weight", &Pet30::weight))
                   .has_value());
 
+  const auto create_op = api.operation("createPet");
+  ASSERT_TRUE(create_op.has_value());
+  const auto create_req = create_op->request_body("application/json");
+  ASSERT_TRUE(create_req.has_value());
+  const auto create_resp = create_op->response(201, "application/json");
+  ASSERT_TRUE(create_resp.has_value());
+
   // Valid request: readOnly `id` omitted despite being in `required`, nullable `nickname` is null, `weight` > 0.
   const auto valid_req = make_document(Json::object({
       {"name", "Milo"},
       {"nickname", nullptr},
       {"weight", 4.5},
   }));
-  const auto req_ok = api.decode_request_body<Pet30>("createPet", "application/json", valid_req.root(), bindings);
+  const auto req_ok = create_req->decode<Pet30>(valid_req.root(), bindings);
   ASSERT_TRUE(req_ok.has_value());
   EXPECT_FALSE(req_ok.value().id.has_value());
   EXPECT_EQ(req_ok.value().name, "Milo");
@@ -983,8 +1039,7 @@ TEST(OascppOpenApiDocument, compiles_openapi_3_0_document_and_validates_decodes_
       {"name", "Milo"},
       {"weight", 0},
   }));
-  const auto req_zero =
-      api.decode_request_body<Pet30>("createPet", "application/json", zero_weight_req.root(), bindings);
+  const auto req_zero = create_req->decode<Pet30>(zero_weight_req.root(), bindings);
   ASSERT_FALSE(req_zero.has_value());
   EXPECT_EQ(req_zero.diagnostics().first_error_code(), ErrorCode::numeric_exclusive_minimum);
 
@@ -994,7 +1049,7 @@ TEST(OascppOpenApiDocument, compiles_openapi_3_0_document_and_validates_decodes_
       {"name", "Milo"},
       {"weight", 4.5},
   }));
-  const auto req_ro = api.decode_request_body<Pet30>("createPet", "application/json", readonly_req.root(), bindings);
+  const auto req_ro = create_req->decode<Pet30>(readonly_req.root(), bindings);
   ASSERT_FALSE(req_ro.has_value());
   EXPECT_EQ(req_ro.diagnostics().first_error_code(), ErrorCode::object_read_only_property);
 
@@ -1005,8 +1060,7 @@ TEST(OascppOpenApiDocument, compiles_openapi_3_0_document_and_validates_decodes_
       {"nickname", nullptr},
       {"weight", 4.5},
   }));
-  const auto resp_ok =
-      api.decode_response_body<Pet30>("createPet", 201, "application/json", valid_resp.root(), bindings);
+  const auto resp_ok = create_resp->decode<Pet30>(valid_resp.root(), bindings);
   ASSERT_TRUE(resp_ok.has_value());
   ASSERT_TRUE(resp_ok.value().id.has_value());
   EXPECT_EQ(*resp_ok.value().id, 7);
@@ -1091,6 +1145,234 @@ TEST(OascppOpenApiDocument, strictly_rejects_invalid_openapi_3_0_documents) {
     ASSERT_FALSE(res.has_value()) << bad_ver;
     EXPECT_EQ(res.error().code, ErrorCode::invalid_value) << bad_ver;
   }
+}
+
+TEST(OascppOpenApiDocument, target_resolution_errors_are_returned_as_result_errors) {
+  auto spec = make_document(Json::object({
+      {"openapi", "3.1.0"},
+      {"info", Json::object({{"title", "Errors"}, {"version", "1.0.0"}})},
+      {"paths",
+       Json::object({
+           {"/no-schema",
+            Json::object({
+                {"post",
+                 Json::object({
+                     {"operationId", "postNoSchema"},
+                     {"requestBody",
+                      Json::object({
+                          {"content", Json::object({{"application/json", Json::object({})}})},
+                      })},
+                     {"responses",
+                      Json::object({
+                          {"200",
+                           Json::object({
+                               {"description", "Empty media type"},
+                               {"content", Json::object({{"application/json", Json::object({})}})},
+                           })},
+                      })},
+                 })},
+            })},
+           {"/no-body",
+            Json::object({
+                {"get",
+                 Json::object({
+                     {"operationId", "getOnly"},
+                     {"responses", Json::object({{"204", Json::object({{"description", "No content"}})}})},
+                 })},
+            })},
+       })},
+  }));
+
+  auto compiled = oa::Document::compile(std::move(spec));
+  ASSERT_TRUE(compiled.has_value()) << compiled.error().message;
+  const oa::Document& doc = compiled.value();
+
+  // route_not_found (both by operationId and by method+path)
+  const auto missing_by_id = doc.operation("unknownOp");
+  ASSERT_FALSE(missing_by_id.has_value());
+  EXPECT_EQ(missing_by_id.error().code, ErrorCode::route_not_found);
+
+  const auto missing_by_route = doc.operation("DELETE", "/no-body");
+  ASSERT_FALSE(missing_by_route.has_value());
+  EXPECT_EQ(missing_by_route.error().code, ErrorCode::route_not_found);
+
+  // schema_invalid on missing component schema
+  const auto missing_schema = doc.schema_target("MissingSchema");
+  ASSERT_FALSE(missing_schema.has_value());
+  EXPECT_EQ(missing_schema.error().code, ErrorCode::schema_invalid);
+
+  // request_body_missing
+  const auto get_op = doc.operation("getOnly");
+  ASSERT_TRUE(get_op.has_value());
+  const auto missing_body = get_op->request_body();
+  ASSERT_FALSE(missing_body.has_value());
+  EXPECT_EQ(missing_body.error().code, ErrorCode::request_body_missing);
+
+  // response_status_unmatched
+  const auto unmatched_status = get_op->response(404);
+  ASSERT_FALSE(unmatched_status.has_value());
+  EXPECT_EQ(unmatched_status.error().code, ErrorCode::response_status_unmatched);
+
+  // media_type_unsupported
+  const auto post_op = doc.operation("postNoSchema");
+  ASSERT_TRUE(post_op.has_value());
+  const auto bad_req_mt = post_op->request_body("text/plain");
+  ASSERT_FALSE(bad_req_mt.has_value());
+  EXPECT_EQ(bad_req_mt.error().code, ErrorCode::media_type_unsupported);
+
+  const auto bad_resp_mt = post_op->response(200, "text/plain");
+  ASSERT_FALSE(bad_resp_mt.has_value());
+  EXPECT_EQ(bad_resp_mt.error().code, ErrorCode::media_type_unsupported);
+
+  // schema_invalid when media type has no schema
+  const auto no_req_schema = post_op->request_body("application/json");
+  ASSERT_FALSE(no_req_schema.has_value());
+  EXPECT_EQ(no_req_schema.error().code, ErrorCode::schema_invalid);
+
+  const auto no_resp_schema = post_op->response(200, "application/json");
+  ASSERT_FALSE(no_resp_schema.has_value());
+  EXPECT_EQ(no_resp_schema.error().code, ErrorCode::schema_invalid);
+
+  // Default-constructed Target is invalid and reports schema_invalid cleanly.
+  const oa::Target empty_target;
+  EXPECT_FALSE(empty_target.valid());
+  const auto empty_vr = empty_target.validate(make_document(Json::object({})).root());
+  EXPECT_FALSE(empty_vr.ok());
+  EXPECT_EQ(empty_vr.first_error_code(), ErrorCode::schema_invalid);
+}
+
+struct StrictUserDto {
+  std::string email;
+  std::string code;
+};
+
+TEST(OascppOpenApiDocument, document_default_validation_options_inherited_and_overridable) {
+  auto spec = make_document(Json::object({
+      {"openapi", "3.1.0"},
+      {"info", Json::object({{"title", "StrictAPI"}, {"version", "1.0.0"}})},
+      {"components",
+       Json::object({
+           {"schemas",
+            Json::object({
+                {"User",
+                 Json::object({
+                     {"type", "object"},
+                     {"properties",
+                      Json::object({
+                          {"email", Json::object({{"type", "string"}, {"format", "email"}})},
+                          {"code", Json::object({{"type", "string"}, {"pattern", "^[A-Z]{3}$"}})},
+                      })},
+                     {"required", Json::array({"email", "code"})},
+                 })},
+            })},
+       })},
+      {"paths",
+       Json::object({
+           {"/users",
+            Json::object({
+                {"post",
+                 Json::object({
+                     {"operationId", "createUser"},
+                     {"requestBody",
+                      Json::object({
+                          {"required", true},
+                          {"content",
+                           Json::object({
+                               {"application/json",
+                                Json::object({{"schema", Json::object({{"$ref", "#/components/schemas/User"}})}})},
+                           })},
+                      })},
+                     {"responses", Json::object({{"201", Json::object({{"description", "Created"}})}})},
+                 })},
+            })},
+       })},
+  }));
+
+  oa::CompileOptions opts;
+  opts.validation_options = js::make_strict_validation_options();
+  auto compiled = oa::Document::compile(std::move(spec), std::move(opts));
+  ASSERT_TRUE(compiled.has_value()) << compiled.error().message;
+  const oa::Document& doc = compiled.value();
+
+  EXPECT_EQ(doc.default_validation_options(js::AccessMode::none).access_mode, js::AccessMode::none);
+  EXPECT_EQ(doc.default_validation_options(js::AccessMode::request).access_mode, js::AccessMode::request);
+  EXPECT_EQ(doc.default_validation_options(js::AccessMode::response).access_mode, js::AccessMode::response);
+  EXPECT_TRUE(doc.default_validation_options(js::AccessMode::request).format_assertion);
+
+  oascpp::Bindings bindings;
+  ASSERT_TRUE(OASCPP_BIND(bindings, StrictUserDto, oascpp::field("email", &StrictUserDto::email),
+                          oascpp::field("code", &StrictUserDto::code))
+                  .has_value());
+
+  const auto target = doc.operation("createUser")->request_body();
+  ASSERT_TRUE(target.has_value());
+  EXPECT_TRUE(target->valid());
+  EXPECT_EQ(target->default_access_mode(), js::AccessMode::request);
+
+  // Reuse the same resolved Target across multiple instances.
+  const auto valid_user = make_document(Json::object({{"email", "ada@example.com"}, {"code", "ABC"}}));
+  const auto bad_email = make_document(Json::object({{"email", "not-an-email"}, {"code", "ABC"}}));
+  const auto bad_pattern = make_document(Json::object({{"email", "ada@example.com"}, {"code", "abc"}}));
+
+  EXPECT_TRUE(target->validate(valid_user.root()).ok());
+  const auto dec_ok = target->decode<StrictUserDto>(valid_user.root(), bindings);
+  ASSERT_TRUE(dec_ok.has_value());
+  EXPECT_EQ(dec_ok.value().email, "ada@example.com");
+  EXPECT_EQ(dec_ok.value().code, "ABC");
+
+  // Strict document defaults catch invalid email format and regex pattern.
+  const auto vr_email = target->validate(bad_email.root());
+  EXPECT_FALSE(vr_email.ok());
+  EXPECT_EQ(vr_email.first_error_code(), ErrorCode::string_format);
+
+  const auto dec_email = target->decode<StrictUserDto>(bad_email.root(), bindings);
+  ASSERT_FALSE(dec_email.has_value());
+  EXPECT_EQ(dec_email.diagnostics().first_error_code(), ErrorCode::string_format);
+
+  const auto vr_pattern = target->validate(bad_pattern.root());
+  EXPECT_FALSE(vr_pattern.ok());
+  EXPECT_EQ(vr_pattern.first_error_code(), ErrorCode::string_pattern);
+
+  // Per-call ValidationOptions overrides document defaults (e.g., disabling format_assertion).
+  js::ValidationOptions relaxed = js::make_strict_validation_options();
+  relaxed.format_assertion = false;
+  EXPECT_TRUE(target->validate(bad_email.root(), relaxed).ok());
+  const auto dec_relaxed = target->decode<StrictUserDto>(bad_email.root(), bindings, relaxed);
+  ASSERT_TRUE(dec_relaxed.has_value());
+  EXPECT_EQ(dec_relaxed.value().email, "not-an-email");
+}
+
+TEST(OascppOpenApiDocument, document_default_decode_options_inherited_by_target_decode) {
+  oa::CompileOptions opts;
+  opts.decode_options.apply_defaults = false;
+  auto compiled = oa::Document::compile(make_petstore_with_defaults_doc(), std::move(opts));
+  ASSERT_TRUE(compiled.has_value()) << compiled.error().message;
+  const oa::Document& doc = compiled.value();
+  EXPECT_FALSE(doc.default_decode_options().apply_defaults);
+
+  oascpp::Bindings bindings;
+  ASSERT_TRUE(OASCPP_BIND(bindings, PetDto, oascpp::field("id", &PetDto::id), oascpp::field("name", &PetDto::name),
+                          oascpp::field("status", &PetDto::status), oascpp::field("secret", &PetDto::secret))
+                  .has_value());
+
+  const auto target = doc.operation("createPet")->request_body();
+  ASSERT_TRUE(target.has_value());
+
+  // `status` is omitted from the payload; with apply_defaults=false, decode fails with missing_field
+  // because PetDto::status is a required (non-optional) std::string and no schema default is applied.
+  const auto omitted_status = make_document(Json::object({{"name", "Fido"}}));
+  const auto res = target->decode<PetDto>(omitted_status.root(), bindings);
+  ASSERT_FALSE(res.has_value());
+  EXPECT_EQ(res.diagnostics().first_error_code(), ErrorCode::missing_field);
+
+  // Explicit per-call DecodeOptions{apply_defaults=true} overrides the document default.
+  oascpp::DecodeOptions with_defaults;
+  with_defaults.apply_defaults = true;
+  const auto res_override =
+      target->decode<PetDto>(omitted_status.root(), bindings, js::ValidationOptions{}, with_defaults);
+  ASSERT_TRUE(res_override.has_value());
+  EXPECT_EQ(res_override.value().name, "Fido");
+  EXPECT_EQ(res_override.value().status, "available");
 }
 
 }  // namespace

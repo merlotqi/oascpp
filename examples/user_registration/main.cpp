@@ -1,6 +1,6 @@
 // Example: compile an OpenAPI 3.1 document via oascpp::openapi::Document,
-// validate and decode every JSON input in data/ in one step via
-// Document::decode_request_body<RegistrationRequest>(...).
+// resolve the registerUser request Target once, and validate + decode every
+// JSON input in data/ via Target::decode<RegistrationRequest>(...).
 //
 // Usage: oascpp_example_user_registration <openapi.json> <data-dir>
 
@@ -197,13 +197,22 @@ int main(int argc, char** argv) {
   if (!parsed_document) return report("openapi document: " + parsed_document.error().message);
   oa::CompileOptions compile_options;
   compile_options.base_uri = std::string(kBaseUri);
+  compile_options.validation_options.pattern_matcher = js::make_std_regex_matcher();
+  compile_options.validation_options.format_checker = js::make_default_format_checker(js::is_valid_std_regex);
+  compile_options.validation_options.format_assertion = true;
 
   auto compiled = oa::Document::compile(std::move(parsed_document.value()), std::move(compile_options));
   if (!compiled) return report("compile openapi document: " + compiled.error().message);
   const oa::Document api = std::move(compiled.value());
 
+  auto op = api.operation(kOperationId);
+  if (!op) return report("resolve operation: " + op.error().message);
+  auto target = op->request_body(kMediaType);
+  if (!target) return report("resolve request target: " + target.error().message);
+  const oa::Target register_target = target.value();
+
   // Register every struct that appears as a member type; the top-level type
-  // passed to decode_request_body() must be registered as well.
+  // passed to Target::decode() must be registered as well.
   Bindings bindings;
   if (auto r = OASCPP_BIND(bindings, Address,
                            field("street", &Address::street),
@@ -262,11 +271,6 @@ int main(int argc, char** argv) {
   std::sort(inputs.begin(), inputs.end());
   if (inputs.empty()) return report("no .json inputs under " + data_dir.string());
 
-  js::ValidationOptions validation_options;
-  validation_options.pattern_matcher = js::make_std_regex_matcher();
-  validation_options.format_checker = js::make_default_format_checker(js::is_valid_std_regex);
-  validation_options.format_assertion = true;
-
   std::cout << "compiled " << api.schemas().entry_count() << " schema(s) from "
             << document_path.string() << ", " << inputs.size() << " input(s)\n";
 
@@ -292,8 +296,7 @@ int main(int argc, char** argv) {
     }
     const oascpp::ParsedDocument instance = std::move(parsed_instance.value());
 
-    auto decoded = api.decode_request_body<RegistrationRequest>(
-        kOperationId, kMediaType, instance.root(), bindings, validation_options);
+    auto decoded = register_target.decode<RegistrationRequest>(instance.root(), bindings);
     ++checks;
 
     if (expect_valid) {

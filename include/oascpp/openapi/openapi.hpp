@@ -6,8 +6,8 @@
  * - parse a description with an adapter into ParsedDocument;
  * - Document::compile() to build the AST and its shared schema graph;
  * - inspect info(), paths(), operations() or the find_* lookups;
- * - validate_* / decode_* against a component schema, or an operation plus
- *   media type and status code;
+ * - resolve a Target via schema_target() or operation()->request_body() /
+ *   response() / request_item() / response_item(), then validate() / decode<T>();
  * - use source_view() on an AST object's DocumentRef for fields not promoted
  *   into the AST, including x- extensions.
  */
@@ -16,3 +16,4 @@
 
 #include <oascpp/openapi/document.hpp>
 #include <oascpp/openapi/model.hpp>
+#include <oascpp/openapi/target.hpp>

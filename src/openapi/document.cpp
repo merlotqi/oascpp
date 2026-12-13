@@ -1,15 +1,16 @@
 /**
  * @file document.cpp
- * @brief Query surface over a lowered Document, plus the validate_* entry points.
+ * @brief Query surface over a lowered Document, plus OperationView and Target.
  *
- * Nothing here parses or validates structure: every function is a lookup or a
- * delegation into schema::validate. Lookups are case-insensitive exactly where the
- * specification says so (media types, HTTP methods, "Nxx" response ranges) and
- * exact everywhere else (path templates, operation ids, component names).
+ * Nothing here parses or validates structure: every function is a lookup,
+ * target resolution, or delegation into schema::validate. Lookups are
+ * case-insensitive exactly where the specification says so (media types, HTTP
+ * methods, "Nxx" response ranges) and exact everywhere else (path templates,
+ * operation ids, component names).
  *
- * The validate_* family resolves a target schema first, then delegates, and
- * defaults access_mode from the direction of the call so that a readOnly or
- * writeOnly violation is caught without the caller having to opt in.
+ * Request and response targets default access_mode from the direction of the
+ * call so that readOnly or writeOnly violations are caught without the caller
+ * having to opt in.
  */
 
 #include <oascpp/openapi/document.hpp>
@@ -200,7 +201,22 @@ const std::vector<Operation>& Document::operations() const noexcept { return ope
 
 const std::vector<PathItem>& Document::paths() const noexcept { return paths_; }
 
-Result<schema::SchemaId> Document::resolve_schema_target(std::string_view schema_name) const {
+const schema::ValidationOptions& Document::default_validation_options(
+    schema::AccessMode default_access) const noexcept {
+  switch (default_access) {
+    case schema::AccessMode::request:
+      return validation_request_;
+    case schema::AccessMode::response:
+      return validation_response_;
+    case schema::AccessMode::none:
+    default:
+      return validation_none_;
+  }
+}
+
+const DecodeOptions& Document::default_decode_options() const noexcept { return default_decode_options_; }
+
+Result<Target> Document::schema_target(std::string_view schema_name) const {
   if (!valid()) {
     return Error{ErrorCode::schema_invalid, "OpenAPI document is not valid"};
   }
@@ -208,206 +224,115 @@ Result<schema::SchemaId> Document::resolve_schema_target(std::string_view schema
   if (id == schema::no_schema) {
     return Error{ErrorCode::schema_invalid, "Component schema not found: " + std::string(schema_name)};
   }
-  return id;
+  return Target(this, id, schema::AccessMode::none);
 }
 
-Result<schema::SchemaId> Document::resolve_request_body_target(const Operation* op, std::string_view media_type) const {
+Result<OperationView> Document::operation(std::string_view operation_id) const {
+  const Operation* op = find_operation(operation_id);
   if (op == nullptr) {
+    return Error{ErrorCode::route_not_found, "Operation not found: " + std::string(operation_id)};
+  }
+  return OperationView(this, op);
+}
+
+Result<OperationView> Document::operation(std::string_view method, std::string_view path_template) const {
+  const Operation* op = find_operation(method, path_template);
+  if (op == nullptr) {
+    return Error{ErrorCode::route_not_found,
+                 "Operation not found: " + std::string(method) + " " + std::string(path_template)};
+  }
+  return OperationView(this, op);
+}
+
+ValidationResult Target::validate(ValueView instance) const {
+  if (!valid()) {
+    return make_error_result(Error{ErrorCode::schema_invalid, "OpenAPI target is not valid"});
+  }
+  return schema::validate(doc_->schemas(), schema_id_, instance, doc_->default_validation_options(default_access_));
+}
+
+ValidationResult Target::validate(ValueView instance, schema::ValidationOptions options) const {
+  if (!valid()) {
+    return make_error_result(Error{ErrorCode::schema_invalid, "OpenAPI target is not valid"});
+  }
+  if (options.access_mode == schema::AccessMode::none) {
+    options.access_mode = default_access_;
+  }
+  return schema::validate(doc_->schemas(), schema_id_, instance, options);
+}
+
+Result<Target> OperationView::request_body(std::string_view media_type) const {
+  if (!valid()) {
     return Error{ErrorCode::route_not_found, "Operation not found"};
   }
-  if (!op->request_body.has_value()) {
+  if (!op_->request_body.has_value()) {
     return Error{ErrorCode::request_body_missing, "Operation has no request body"};
   }
-  const MediaType* mt = op->request_body->find_media_type(media_type);
+  const MediaType* mt = op_->request_body->find_media_type(media_type);
   if (mt == nullptr) {
     return Error{ErrorCode::media_type_unsupported, "Unsupported request media type: " + std::string(media_type)};
   }
   if (mt->schema == schema::no_schema) {
     return Error{ErrorCode::schema_invalid, "Request media type has no schema"};
   }
-  return mt->schema;
+  return Target(doc_, mt->schema, schema::AccessMode::request);
 }
 
-Result<schema::SchemaId> Document::resolve_response_body_target(const Operation* op, int status_code,
-                                                                std::string_view media_type) const {
-  if (op == nullptr) {
+Result<Target> OperationView::response(int status_code, std::string_view media_type) const {
+  if (!valid()) {
     return Error{ErrorCode::route_not_found, "Operation not found"};
   }
-  const Response* response = op->find_response(status_code);
-  if (response == nullptr) {
+  const Response* resp = op_->find_response(status_code);
+  if (resp == nullptr) {
     return Error{ErrorCode::response_status_unmatched,
                  "No matching response for status code " + std::to_string(status_code)};
   }
-  const MediaType* mt = response->find_media_type(media_type);
+  const MediaType* mt = resp->find_media_type(media_type);
   if (mt == nullptr) {
     return Error{ErrorCode::media_type_unsupported, "Unsupported response media type: " + std::string(media_type)};
   }
   if (mt->schema == schema::no_schema) {
     return Error{ErrorCode::schema_invalid, "Response media type has no schema"};
   }
-  return mt->schema;
+  return Target(doc_, mt->schema, schema::AccessMode::response);
 }
 
 // Streaming item helpers deliberately require itemSchema; they never fall back
 // to the whole-body schema, which would validate the wrong unit of data.
-Result<schema::SchemaId> Document::resolve_request_item_target(const Operation* op, std::string_view media_type) const {
-  if (op == nullptr) {
+Result<Target> OperationView::request_item(std::string_view media_type) const {
+  if (!valid()) {
     return Error{ErrorCode::route_not_found, "Operation not found"};
   }
-  if (!op->request_body.has_value()) {
+  if (!op_->request_body.has_value()) {
     return Error{ErrorCode::request_body_missing, "Operation has no request body"};
   }
-  const MediaType* mt = op->request_body->find_media_type(media_type);
+  const MediaType* mt = op_->request_body->find_media_type(media_type);
   if (mt == nullptr) {
     return Error{ErrorCode::media_type_unsupported, "Unsupported request media type: " + std::string(media_type)};
   }
   if (mt->item_schema == schema::no_schema) {
     return Error{ErrorCode::schema_invalid, "media type has no itemSchema"};
   }
-  return mt->item_schema;
+  return Target(doc_, mt->item_schema, schema::AccessMode::request);
 }
 
-Result<schema::SchemaId> Document::resolve_response_item_target(const Operation* op, int status_code,
-                                                                std::string_view media_type) const {
-  if (op == nullptr) {
+Result<Target> OperationView::response_item(int status_code, std::string_view media_type) const {
+  if (!valid()) {
     return Error{ErrorCode::route_not_found, "Operation not found"};
   }
-  const Response* response = op->find_response(status_code);
-  if (response == nullptr) {
+  const Response* resp = op_->find_response(status_code);
+  if (resp == nullptr) {
     return Error{ErrorCode::response_status_unmatched,
                  "No matching response for status code " + std::to_string(status_code)};
   }
-  const MediaType* mt = response->find_media_type(media_type);
+  const MediaType* mt = resp->find_media_type(media_type);
   if (mt == nullptr) {
     return Error{ErrorCode::media_type_unsupported, "Unsupported response media type: " + std::string(media_type)};
   }
   if (mt->item_schema == schema::no_schema) {
     return Error{ErrorCode::schema_invalid, "media type has no itemSchema"};
   }
-  return mt->item_schema;
-}
-
-// validate_schema() and the eight request/response overloads below are written out
-// by hand rather than generated: they are declared in the public header, and a
-// template would drag the resolve_* helpers into it. They differ only in the
-// resolver they call and the access mode they default to.
-ValidationResult Document::validate_schema(std::string_view schema_name, ValueView instance,
-                                           schema::ValidationOptions options) const {
-  const Result<schema::SchemaId> target = resolve_schema_target(schema_name);
-  if (!target) {
-    return make_error_result(target.error());
-  }
-  return schema::validate(compiled_schemas_, target.value(), instance, std::move(options));
-}
-
-ValidationResult Document::validate_request_body(std::string_view operation_id, std::string_view media_type,
-                                                 ValueView instance, schema::ValidationOptions options) const {
-  const Result<schema::SchemaId> target = resolve_request_body_target(find_operation(operation_id), media_type);
-  if (!target) {
-    return make_error_result(target.error());
-  }
-  // Defaulting only from `none` lets callers force response semantics on a
-  // request when they deliberately need to.
-  if (options.access_mode == schema::AccessMode::none) {
-    options.access_mode = schema::AccessMode::request;
-  }
-  return schema::validate(compiled_schemas_, target.value(), instance, std::move(options));
-}
-
-ValidationResult Document::validate_request_body(std::string_view method, std::string_view path_template,
-                                                 std::string_view media_type, ValueView instance,
-                                                 schema::ValidationOptions options) const {
-  const Result<schema::SchemaId> target =
-      resolve_request_body_target(find_operation(method, path_template), media_type);
-  if (!target) {
-    return make_error_result(target.error());
-  }
-  if (options.access_mode == schema::AccessMode::none) {
-    options.access_mode = schema::AccessMode::request;
-  }
-  return schema::validate(compiled_schemas_, target.value(), instance, std::move(options));
-}
-
-ValidationResult Document::validate_response_body(std::string_view operation_id, int status_code,
-                                                  std::string_view media_type, ValueView instance,
-                                                  schema::ValidationOptions options) const {
-  const Result<schema::SchemaId> target =
-      resolve_response_body_target(find_operation(operation_id), status_code, media_type);
-  if (!target) {
-    return make_error_result(target.error());
-  }
-  if (options.access_mode == schema::AccessMode::none) {
-    options.access_mode = schema::AccessMode::response;
-  }
-  return schema::validate(compiled_schemas_, target.value(), instance, std::move(options));
-}
-
-ValidationResult Document::validate_response_body(std::string_view method, std::string_view path_template,
-                                                  int status_code, std::string_view media_type, ValueView instance,
-                                                  schema::ValidationOptions options) const {
-  const Result<schema::SchemaId> target =
-      resolve_response_body_target(find_operation(method, path_template), status_code, media_type);
-  if (!target) {
-    return make_error_result(target.error());
-  }
-  if (options.access_mode == schema::AccessMode::none) {
-    options.access_mode = schema::AccessMode::response;
-  }
-  return schema::validate(compiled_schemas_, target.value(), instance, std::move(options));
-}
-
-ValidationResult Document::validate_request_item(std::string_view operation_id, std::string_view media_type,
-                                                 ValueView instance, schema::ValidationOptions options) const {
-  const Result<schema::SchemaId> target = resolve_request_item_target(find_operation(operation_id), media_type);
-  if (!target) {
-    return make_error_result(target.error());
-  }
-  if (options.access_mode == schema::AccessMode::none) {
-    options.access_mode = schema::AccessMode::request;
-  }
-  return schema::validate(compiled_schemas_, target.value(), instance, std::move(options));
-}
-
-ValidationResult Document::validate_request_item(std::string_view method, std::string_view path_template,
-                                                 std::string_view media_type, ValueView instance,
-                                                 schema::ValidationOptions options) const {
-  const Result<schema::SchemaId> target =
-      resolve_request_item_target(find_operation(method, path_template), media_type);
-  if (!target) {
-    return make_error_result(target.error());
-  }
-  if (options.access_mode == schema::AccessMode::none) {
-    options.access_mode = schema::AccessMode::request;
-  }
-  return schema::validate(compiled_schemas_, target.value(), instance, std::move(options));
-}
-
-ValidationResult Document::validate_response_item(std::string_view operation_id, int status_code,
-                                                  std::string_view media_type, ValueView instance,
-                                                  schema::ValidationOptions options) const {
-  const Result<schema::SchemaId> target =
-      resolve_response_item_target(find_operation(operation_id), status_code, media_type);
-  if (!target) {
-    return make_error_result(target.error());
-  }
-  if (options.access_mode == schema::AccessMode::none) {
-    options.access_mode = schema::AccessMode::response;
-  }
-  return schema::validate(compiled_schemas_, target.value(), instance, std::move(options));
-}
-
-ValidationResult Document::validate_response_item(std::string_view method, std::string_view path_template,
-                                                  int status_code, std::string_view media_type, ValueView instance,
-                                                  schema::ValidationOptions options) const {
-  const Result<schema::SchemaId> target =
-      resolve_response_item_target(find_operation(method, path_template), status_code, media_type);
-  if (!target) {
-    return make_error_result(target.error());
-  }
-  if (options.access_mode == schema::AccessMode::none) {
-    options.access_mode = schema::AccessMode::response;
-  }
-  return schema::validate(compiled_schemas_, target.value(), instance, std::move(options));
+  return Target(doc_, mt->item_schema, schema::AccessMode::response);
 }
 
 }  // namespace oascpp::openapi

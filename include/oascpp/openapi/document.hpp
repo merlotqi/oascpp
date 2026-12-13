@@ -37,6 +37,9 @@
 
 namespace oascpp::openapi {
 
+class Target;
+class OperationView;
+
 namespace detail {
 class OpenApiCompiler;
 }  // namespace detail
@@ -61,6 +64,8 @@ struct CompileOptions {
   std::size_t max_schemas = std::size_t{1} << 20;
   std::size_t max_documents = 1024;
   std::size_t max_depth = 256;
+  schema::ValidationOptions validation_options;
+  DecodeOptions decode_options;
 };
 
 /**
@@ -106,333 +111,24 @@ class Document {
   [[nodiscard]] const std::vector<Operation>& operations() const noexcept;
   [[nodiscard]] const std::vector<PathItem>& paths() const noexcept;
 
-  // Target resolution failures are reported as diagnostics rather than Results:
-  // route_not_found, request_body_missing, media_type_unsupported,
-  // response_status_unmatched and schema_invalid. decode_* below turns the same
-  // failures into DecodeResult diagnostics.
-  /** @brief Validates @p instance against a named entry from components.schemas. */
-  [[nodiscard]] ValidationResult validate_schema(std::string_view schema_name, ValueView instance,
-                                                 schema::ValidationOptions options = {}) const;
+  /**
+   * @brief Returns preconfigured default ValidationOptions for @p default_access.
+   * @note Returned by const reference so Target::validate() / Target::decode()
+   *       incur zero ValidationOptions copies on the default hot path.
+   */
+  [[nodiscard]] const schema::ValidationOptions& default_validation_options(
+      schema::AccessMode default_access = schema::AccessMode::none) const noexcept;
+  [[nodiscard]] const DecodeOptions& default_decode_options() const noexcept;
 
-  // Body validation locates the operation by id or by (method, path); access_mode
-  // defaults to AccessMode::request when left at none.
-  [[nodiscard]] ValidationResult validate_request_body(std::string_view operation_id, std::string_view media_type,
-                                                       ValueView instance,
-                                                       schema::ValidationOptions options = {}) const;
-
-  [[nodiscard]] ValidationResult validate_request_body(std::string_view method, std::string_view path_template,
-                                                       std::string_view media_type, ValueView instance,
-                                                       schema::ValidationOptions options = {}) const;
-
-  // Status is resolved as exact code, then "Nxx" range, then "default".
-  // Response validation defaults access_mode to AccessMode::response.
-  [[nodiscard]] ValidationResult validate_response_body(std::string_view operation_id, int status_code,
-                                                        std::string_view media_type, ValueView instance,
-                                                        schema::ValidationOptions options = {}) const;
-
-  [[nodiscard]] ValidationResult validate_response_body(std::string_view method, std::string_view path_template,
-                                                        int status_code, std::string_view media_type,
-                                                        ValueView instance,
-                                                        schema::ValidationOptions options = {}) const;
-
-  // Streaming item validation uses MediaType::itemSchema instead of the whole-body schema.
-  [[nodiscard]] ValidationResult validate_request_item(std::string_view operation_id, std::string_view media_type,
-                                                       ValueView instance,
-                                                       schema::ValidationOptions options = {}) const;
-
-  [[nodiscard]] ValidationResult validate_request_item(std::string_view method, std::string_view path_template,
-                                                       std::string_view media_type, ValueView instance,
-                                                       schema::ValidationOptions options = {}) const;
-
-  [[nodiscard]] ValidationResult validate_response_item(std::string_view operation_id, int status_code,
-                                                        std::string_view media_type, ValueView instance,
-                                                        schema::ValidationOptions options = {}) const;
-
-  [[nodiscard]] ValidationResult validate_response_item(std::string_view method, std::string_view path_template,
-                                                        int status_code, std::string_view media_type,
-                                                        ValueView instance,
-                                                        schema::ValidationOptions options = {}) const;
-
-  // Decode helpers validate first, then decode: overloads taking Bindings use
-  // runtime registration, the others use BindingTraits<T>. Failures, including
-  // unresolved targets, are returned as DecodeResult diagnostics.
-  //   decode_schema        - components.schemas entry
-  //   decode_request_body  - MediaType::schema; access_mode defaults to request
-  //   decode_response_body - MediaType::schema; access_mode defaults to response
-  //   decode_request_item  - MediaType::itemSchema (3.2), never body schema
-  //   decode_response_item - MediaType::itemSchema (3.2), never body schema
-  template <class T>
-  [[nodiscard]] DecodeResult<T> decode_schema(std::string_view schema_name, ValueView instance,
-                                              const Bindings& bindings,
-                                              schema::ValidationOptions validation_options = {},
-                                              DecodeOptions decode_options = {}) const {
-    return decode_with_target<T>(resolve_schema_target(schema_name), instance, bindings, std::move(validation_options),
-                                 decode_options);
-  }
-
-  template <class T>
-  [[nodiscard]] DecodeResult<T> decode_schema(std::string_view schema_name, ValueView instance,
-                                              schema::ValidationOptions validation_options = {},
-                                              DecodeOptions decode_options = {}) const {
-    return static_decode_with_target<T>(resolve_schema_target(schema_name), instance, std::move(validation_options),
-                                        decode_options);
-  }
-
-  template <class T>
-  [[nodiscard]] DecodeResult<T> decode_request_body(std::string_view operation_id, std::string_view media_type,
-                                                    ValueView instance, const Bindings& bindings,
-                                                    schema::ValidationOptions validation_options = {},
-                                                    DecodeOptions decode_options = {}) const {
-    if (validation_options.access_mode == schema::AccessMode::none) {
-      validation_options.access_mode = schema::AccessMode::request;
-    }
-    return decode_with_target<T>(resolve_request_body_target(find_operation(operation_id), media_type), instance,
-                                 bindings, std::move(validation_options), decode_options);
-  }
-
-  template <class T>
-  [[nodiscard]] DecodeResult<T> decode_request_body(std::string_view operation_id, std::string_view media_type,
-                                                    ValueView instance,
-                                                    schema::ValidationOptions validation_options = {},
-                                                    DecodeOptions decode_options = {}) const {
-    if (validation_options.access_mode == schema::AccessMode::none) {
-      validation_options.access_mode = schema::AccessMode::request;
-    }
-    return static_decode_with_target<T>(resolve_request_body_target(find_operation(operation_id), media_type), instance,
-                                        std::move(validation_options), decode_options);
-  }
-
-  template <class T>
-  [[nodiscard]] DecodeResult<T> decode_request_body(std::string_view method, std::string_view path_template,
-                                                    std::string_view media_type, ValueView instance,
-                                                    const Bindings& bindings,
-                                                    schema::ValidationOptions validation_options = {},
-                                                    DecodeOptions decode_options = {}) const {
-    if (validation_options.access_mode == schema::AccessMode::none) {
-      validation_options.access_mode = schema::AccessMode::request;
-    }
-    return decode_with_target<T>(resolve_request_body_target(find_operation(method, path_template), media_type),
-                                 instance, bindings, std::move(validation_options), decode_options);
-  }
-
-  template <class T>
-  [[nodiscard]] DecodeResult<T> decode_request_body(std::string_view method, std::string_view path_template,
-                                                    std::string_view media_type, ValueView instance,
-                                                    schema::ValidationOptions validation_options = {},
-                                                    DecodeOptions decode_options = {}) const {
-    if (validation_options.access_mode == schema::AccessMode::none) {
-      validation_options.access_mode = schema::AccessMode::request;
-    }
-    return static_decode_with_target<T>(resolve_request_body_target(find_operation(method, path_template), media_type),
-                                        instance, std::move(validation_options), decode_options);
-  }
-
-  template <class T>
-  [[nodiscard]] DecodeResult<T> decode_response_body(std::string_view operation_id, int status_code,
-                                                     std::string_view media_type, ValueView instance,
-                                                     const Bindings& bindings,
-                                                     schema::ValidationOptions validation_options = {},
-                                                     DecodeOptions decode_options = {}) const {
-    if (validation_options.access_mode == schema::AccessMode::none) {
-      validation_options.access_mode = schema::AccessMode::response;
-    }
-    return decode_with_target<T>(resolve_response_body_target(find_operation(operation_id), status_code, media_type),
-                                 instance, bindings, std::move(validation_options), decode_options);
-  }
-
-  template <class T>
-  [[nodiscard]] DecodeResult<T> decode_response_body(std::string_view operation_id, int status_code,
-                                                     std::string_view media_type, ValueView instance,
-                                                     schema::ValidationOptions validation_options = {},
-                                                     DecodeOptions decode_options = {}) const {
-    if (validation_options.access_mode == schema::AccessMode::none) {
-      validation_options.access_mode = schema::AccessMode::response;
-    }
-    return static_decode_with_target<T>(
-        resolve_response_body_target(find_operation(operation_id), status_code, media_type), instance,
-        std::move(validation_options), decode_options);
-  }
-
-  template <class T>
-  [[nodiscard]] DecodeResult<T> decode_response_body(std::string_view method, std::string_view path_template,
-                                                     int status_code, std::string_view media_type, ValueView instance,
-                                                     const Bindings& bindings,
-                                                     schema::ValidationOptions validation_options = {},
-                                                     DecodeOptions decode_options = {}) const {
-    if (validation_options.access_mode == schema::AccessMode::none) {
-      validation_options.access_mode = schema::AccessMode::response;
-    }
-    return decode_with_target<T>(
-        resolve_response_body_target(find_operation(method, path_template), status_code, media_type), instance,
-        bindings, std::move(validation_options), decode_options);
-  }
-
-  template <class T>
-  [[nodiscard]] DecodeResult<T> decode_response_body(std::string_view method, std::string_view path_template,
-                                                     int status_code, std::string_view media_type, ValueView instance,
-                                                     schema::ValidationOptions validation_options = {},
-                                                     DecodeOptions decode_options = {}) const {
-    if (validation_options.access_mode == schema::AccessMode::none) {
-      validation_options.access_mode = schema::AccessMode::response;
-    }
-    return static_decode_with_target<T>(
-        resolve_response_body_target(find_operation(method, path_template), status_code, media_type), instance,
-        std::move(validation_options), decode_options);
-  }
-
-  template <class T>
-  [[nodiscard]] DecodeResult<T> decode_request_item(std::string_view operation_id, std::string_view media_type,
-                                                    ValueView instance, const Bindings& bindings,
-                                                    schema::ValidationOptions validation_options = {},
-                                                    DecodeOptions decode_options = {}) const {
-    if (validation_options.access_mode == schema::AccessMode::none) {
-      validation_options.access_mode = schema::AccessMode::request;
-    }
-    return decode_with_target<T>(resolve_request_item_target(find_operation(operation_id), media_type), instance,
-                                 bindings, std::move(validation_options), decode_options);
-  }
-
-  template <class T>
-  [[nodiscard]] DecodeResult<T> decode_request_item(std::string_view operation_id, std::string_view media_type,
-                                                    ValueView instance,
-                                                    schema::ValidationOptions validation_options = {},
-                                                    DecodeOptions decode_options = {}) const {
-    if (validation_options.access_mode == schema::AccessMode::none) {
-      validation_options.access_mode = schema::AccessMode::request;
-    }
-    return static_decode_with_target<T>(resolve_request_item_target(find_operation(operation_id), media_type), instance,
-                                        std::move(validation_options), decode_options);
-  }
-
-  template <class T>
-  [[nodiscard]] DecodeResult<T> decode_request_item(std::string_view method, std::string_view path_template,
-                                                    std::string_view media_type, ValueView instance,
-                                                    const Bindings& bindings,
-                                                    schema::ValidationOptions validation_options = {},
-                                                    DecodeOptions decode_options = {}) const {
-    if (validation_options.access_mode == schema::AccessMode::none) {
-      validation_options.access_mode = schema::AccessMode::request;
-    }
-    return decode_with_target<T>(resolve_request_item_target(find_operation(method, path_template), media_type),
-                                 instance, bindings, std::move(validation_options), decode_options);
-  }
-
-  template <class T>
-  [[nodiscard]] DecodeResult<T> decode_request_item(std::string_view method, std::string_view path_template,
-                                                    std::string_view media_type, ValueView instance,
-                                                    schema::ValidationOptions validation_options = {},
-                                                    DecodeOptions decode_options = {}) const {
-    if (validation_options.access_mode == schema::AccessMode::none) {
-      validation_options.access_mode = schema::AccessMode::request;
-    }
-    return static_decode_with_target<T>(resolve_request_item_target(find_operation(method, path_template), media_type),
-                                        instance, std::move(validation_options), decode_options);
-  }
-
-  template <class T>
-  [[nodiscard]] DecodeResult<T> decode_response_item(std::string_view operation_id, int status_code,
-                                                     std::string_view media_type, ValueView instance,
-                                                     const Bindings& bindings,
-                                                     schema::ValidationOptions validation_options = {},
-                                                     DecodeOptions decode_options = {}) const {
-    if (validation_options.access_mode == schema::AccessMode::none) {
-      validation_options.access_mode = schema::AccessMode::response;
-    }
-    return decode_with_target<T>(resolve_response_item_target(find_operation(operation_id), status_code, media_type),
-                                 instance, bindings, std::move(validation_options), decode_options);
-  }
-
-  template <class T>
-  [[nodiscard]] DecodeResult<T> decode_response_item(std::string_view operation_id, int status_code,
-                                                     std::string_view media_type, ValueView instance,
-                                                     schema::ValidationOptions validation_options = {},
-                                                     DecodeOptions decode_options = {}) const {
-    if (validation_options.access_mode == schema::AccessMode::none) {
-      validation_options.access_mode = schema::AccessMode::response;
-    }
-    return static_decode_with_target<T>(
-        resolve_response_item_target(find_operation(operation_id), status_code, media_type), instance,
-        std::move(validation_options), decode_options);
-  }
-
-  template <class T>
-  [[nodiscard]] DecodeResult<T> decode_response_item(std::string_view method, std::string_view path_template,
-                                                     int status_code, std::string_view media_type, ValueView instance,
-                                                     const Bindings& bindings,
-                                                     schema::ValidationOptions validation_options = {},
-                                                     DecodeOptions decode_options = {}) const {
-    if (validation_options.access_mode == schema::AccessMode::none) {
-      validation_options.access_mode = schema::AccessMode::response;
-    }
-    return decode_with_target<T>(
-        resolve_response_item_target(find_operation(method, path_template), status_code, media_type), instance,
-        bindings, std::move(validation_options), decode_options);
-  }
-
-  template <class T>
-  [[nodiscard]] DecodeResult<T> decode_response_item(std::string_view method, std::string_view path_template,
-                                                     int status_code, std::string_view media_type, ValueView instance,
-                                                     schema::ValidationOptions validation_options = {},
-                                                     DecodeOptions decode_options = {}) const {
-    if (validation_options.access_mode == schema::AccessMode::none) {
-      validation_options.access_mode = schema::AccessMode::response;
-    }
-    return static_decode_with_target<T>(
-        resolve_response_item_target(find_operation(method, path_template), status_code, media_type), instance,
-        std::move(validation_options), decode_options);
-  }
+  /** @brief Resolves a named component schema into a reusable Target handle. */
+  [[nodiscard]] Result<Target> schema_target(std::string_view schema_name) const;
+  /** @brief Resolves an operation by operationId into an OperationView handle. */
+  [[nodiscard]] Result<OperationView> operation(std::string_view operation_id) const;
+  /** @brief Resolves an operation by HTTP method and path template into an OperationView handle. */
+  [[nodiscard]] Result<OperationView> operation(std::string_view method, std::string_view path_template) const;
 
  private:
   friend class detail::OpenApiCompiler;
-
-  template <class T>
-  [[nodiscard]] DecodeResult<T> decode_with_target(Result<schema::SchemaId> target, ValueView instance,
-                                                   const Bindings& bindings,
-                                                   schema::ValidationOptions validation_options,
-                                                   DecodeOptions decode_options) const {
-    if (!target) {
-      ValidationResult vr;
-      ValidationError err;
-      err.code = target.error().code;
-      err.message = target.error().message;
-      vr.add_error(std::move(err));
-      return DecodeResult<T>::from_diagnostics(std::move(vr));
-    }
-    ValidationResult vr = schema::validate(compiled_schemas_, target.value(), instance, std::move(validation_options));
-    if (!vr.ok()) {
-      return DecodeResult<T>::from_diagnostics(std::move(vr));
-    }
-    return bindings.decode<T>(instance, compiled_schemas_, target.value(), decode_options);
-  }
-
-  template <class T>
-  [[nodiscard]] DecodeResult<T> static_decode_with_target(Result<schema::SchemaId> target, ValueView instance,
-                                                          schema::ValidationOptions validation_options,
-                                                          DecodeOptions decode_options) const {
-    if (!target) {
-      ValidationResult vr;
-      ValidationError err;
-      err.code = target.error().code;
-      err.message = target.error().message;
-      vr.add_error(std::move(err));
-      return DecodeResult<T>::from_diagnostics(std::move(vr));
-    }
-    ValidationResult vr = schema::validate(compiled_schemas_, target.value(), instance, std::move(validation_options));
-    if (!vr.ok()) {
-      return DecodeResult<T>::from_diagnostics(std::move(vr));
-    }
-    return oascpp::decode<T>(instance, compiled_schemas_, target.value(), decode_options);
-  }
-
-  [[nodiscard]] Result<schema::SchemaId> resolve_schema_target(std::string_view schema_name) const;
-  [[nodiscard]] Result<schema::SchemaId> resolve_request_body_target(const Operation* op,
-                                                                     std::string_view media_type) const;
-  [[nodiscard]] Result<schema::SchemaId> resolve_response_body_target(const Operation* op, int status_code,
-                                                                      std::string_view media_type) const;
-  [[nodiscard]] Result<schema::SchemaId> resolve_request_item_target(const Operation* op,
-                                                                     std::string_view media_type) const;
-  [[nodiscard]] Result<schema::SchemaId> resolve_response_item_target(const Operation* op, int status_code,
-                                                                      std::string_view media_type) const;
 
   std::shared_ptr<const ParsedDocument> root_document_;
   std::vector<std::shared_ptr<const ParsedDocument>> documents_;
@@ -445,6 +141,12 @@ class Document {
   std::vector<PathItem> paths_;
   std::map<std::string, std::size_t, std::less<>> operation_by_id_;
   std::map<std::string, std::size_t, std::less<>> path_by_template_;
+  schema::ValidationOptions validation_none_;
+  schema::ValidationOptions validation_request_;
+  schema::ValidationOptions validation_response_;
+  DecodeOptions default_decode_options_;
 };
 
 }  // namespace oascpp::openapi
+
+#include <oascpp/openapi/target.hpp>

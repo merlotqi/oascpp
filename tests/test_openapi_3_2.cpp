@@ -42,10 +42,12 @@ TEST(OascppOpenApi32, compiles_valid_3_2_0_and_3_2_1_documents) {
     EXPECT_EQ(doc.spec_version(), oa::SpecVersion::openapi_3_2);
     EXPECT_EQ(doc.openapi_version(), version);
 
+    const auto pet_target = doc.schema_target("Pet");
+    ASSERT_TRUE(pet_target.has_value());
     const auto ok_pet = make_document(Json::object({{"name", "Milo"}}));
-    EXPECT_TRUE(doc.validate_schema("Pet", ok_pet.root()).ok());
+    EXPECT_TRUE(pet_target->validate(ok_pet.root()).ok());
     const auto bad_pet = make_document(Json::object({{"name", 42}}));
-    EXPECT_FALSE(doc.validate_schema("Pet", bad_pet.root()).ok());
+    EXPECT_FALSE(pet_target->validate(bad_pet.root()).ok());
   }
 }
 
@@ -122,10 +124,14 @@ TEST(OascppOpenApi32, self_resolves_relative_external_schema_and_openapi_refs) {
 
   const auto good = make_document(Json::object({{"name", "Luna"}}));
   const auto bad = make_document(Json::object({{"name", ""}}));
-  EXPECT_TRUE(doc.validate_schema("PetAlias", good.root()).ok());
-  EXPECT_FALSE(doc.validate_schema("PetAlias", bad.root()).ok());
-  EXPECT_TRUE(doc.validate_response_body("getPet", 200, "application/json", good.root()).ok());
-  EXPECT_FALSE(doc.validate_response_body("getPet", 200, "application/json", bad.root()).ok());
+  const auto pet_alias = doc.schema_target("PetAlias");
+  ASSERT_TRUE(pet_alias.has_value());
+  EXPECT_TRUE(pet_alias->validate(good.root()).ok());
+  EXPECT_FALSE(pet_alias->validate(bad.root()).ok());
+  const auto get_pet_resp = doc.operation("getPet")->response(200, "application/json");
+  ASSERT_TRUE(get_pet_resp.has_value());
+  EXPECT_TRUE(get_pet_resp->validate(good.root()).ok());
+  EXPECT_FALSE(get_pet_resp->validate(bad.root()).ok());
 }
 
 TEST(OascppOpenApi32, relative_self_resolves_against_compile_options_base_uri) {
@@ -164,10 +170,12 @@ TEST(OascppOpenApi32, relative_self_resolves_against_compile_options_base_uri) {
   const auto compiled = oa::Document::compile(std::move(root), options);
   ASSERT_TRUE(compiled.has_value()) << compiled.error().message;
 
+  const auto item_target = compiled.value().schema_target("Item");
+  ASSERT_TRUE(item_target.has_value());
   const auto good = make_document(Json::object({{"id", 7}}));
   const auto bad = make_document(Json::object({{"id", "nope"}}));
-  EXPECT_TRUE(compiled.value().validate_schema("Item", good.root()).ok());
-  EXPECT_FALSE(compiled.value().validate_schema("Item", bad.root()).ok());
+  EXPECT_TRUE(item_target->validate(good.root()).ok());
+  EXPECT_FALSE(item_target->validate(bad.root()).ok());
 }
 
 TEST(OascppOpenApi32, rejects_self_in_3_0_and_3_1) {
@@ -288,10 +296,12 @@ TEST(OascppOpenApi32, supports_query_method_in_3_2_and_ignores_in_3_1) {
   ASSERT_NE(op, nullptr);
   EXPECT_EQ(op->operation_id, "searchItems");
 
+  const auto search_req = doc.operation("QUERY", "/search")->request_body("application/json");
+  ASSERT_TRUE(search_req.has_value());
   const auto good = make_document(Json::object({{"q", "widgets"}}));
   const auto bad = make_document(Json::object({{"q", 123}}));
-  EXPECT_TRUE(doc.validate_request_body("QUERY", "/search", "application/json", good.root()).ok());
-  EXPECT_FALSE(doc.validate_request_body("QUERY", "/search", "application/json", bad.root()).ok());
+  EXPECT_TRUE(search_req->validate(good.root()).ok());
+  EXPECT_FALSE(search_req->validate(bad.root()).ok());
 
   auto doc31 = make_document(Json::object({
       {"openapi", "3.1.0"},
@@ -443,10 +453,12 @@ TEST(OascppOpenApi32, supports_media_type_ref_in_3_2_and_rejects_in_3_1) {
   ASSERT_TRUE(compiled.has_value()) << compiled.error().message;
   const oa::Document& doc = compiled.value();
 
+  const auto create_pet_req = doc.operation("createPet")->request_body("application/json");
+  ASSERT_TRUE(create_pet_req.has_value());
   const auto good = make_document(Json::object({{"name", "Biscuit"}}));
   const auto bad = make_document(Json::object({{"name", 99}}));
-  EXPECT_TRUE(doc.validate_request_body("createPet", "application/json", good.root()).ok());
-  EXPECT_FALSE(doc.validate_request_body("createPet", "application/json", bad.root()).ok());
+  EXPECT_TRUE(create_pet_req->validate(good.root()).ok());
+  EXPECT_FALSE(create_pet_req->validate(bad.root()).ok());
 
   // Reject MediaType $ref in OpenAPI 3.1.0.
   auto doc31 = make_document(Json::object({
@@ -799,50 +811,56 @@ TEST(OascppOpenApi32, validates_and_decodes_streaming_request_items) {
   const auto readonly_item = make_document(Json::object({{"id", 101}, {"message", "tampered"}}));
   const auto bad_item = make_document(Json::object({{"message", ""}}));
 
-  // validate_request_item (operationId and method+path overloads)
-  EXPECT_TRUE(doc.validate_request_item("ingestLogs", "application/jsonl", valid_item.root()).ok());
-  EXPECT_TRUE(doc.validate_request_item("POST", "/logs", "application/jsonl; charset=utf-8", valid_item.root()).ok());
-  EXPECT_FALSE(doc.validate_request_item("ingestLogs", "application/jsonl", bad_item.root()).ok());
+  const auto ingest_op_id = doc.operation("ingestLogs");
+  ASSERT_TRUE(ingest_op_id.has_value());
+  const auto item_by_id = ingest_op_id->request_item("application/jsonl");
+  ASSERT_TRUE(item_by_id.has_value());
 
-  const auto ro_val_id = doc.validate_request_item("ingestLogs", "application/jsonl", readonly_item.root());
+  const auto ingest_op_route = doc.operation("POST", "/logs");
+  ASSERT_TRUE(ingest_op_route.has_value());
+  const auto item_by_route = ingest_op_route->request_item("application/jsonl; charset=utf-8");
+  ASSERT_TRUE(item_by_route.has_value());
+
+  // Target::validate on streaming request items (operationId and method+path lookups)
+  EXPECT_TRUE(item_by_id->validate(valid_item.root()).ok());
+  EXPECT_TRUE(item_by_route->validate(valid_item.root()).ok());
+  EXPECT_FALSE(item_by_id->validate(bad_item.root()).ok());
+
+  const auto ro_val_id = item_by_id->validate(readonly_item.root());
   EXPECT_FALSE(ro_val_id.ok());
   EXPECT_EQ(ro_val_id.first_error_code(), ErrorCode::object_read_only_property);
 
-  const auto ro_val_route = doc.validate_request_item("POST", "/logs", "application/jsonl", readonly_item.root());
+  const auto ro_val_route = item_by_route->validate(readonly_item.root());
   EXPECT_FALSE(ro_val_route.ok());
   EXPECT_EQ(ro_val_route.first_error_code(), ErrorCode::object_read_only_property);
 
-  // decode_request_item<T> (operationId overload, including default fallback)
-  const auto dec_by_id =
-      doc.decode_request_item<LogEntry>("ingestLogs", "application/jsonl", valid_item.root(), bindings);
+  // Target::decode<T> (operationId lookup, including default fallback)
+  const auto dec_by_id = item_by_id->decode<LogEntry>(valid_item.root(), bindings);
   ASSERT_TRUE(dec_by_id.has_value());
   EXPECT_FALSE(dec_by_id.value().id.has_value());
   EXPECT_EQ(dec_by_id.value().message, "service started");
   EXPECT_EQ(dec_by_id.value().level, "info");
 
-  // decode_request_item<T> (method+path overload)
-  const auto dec_by_route = doc.decode_request_item<LogEntry>("post", "/logs", "application/jsonl; charset=utf-8",
-                                                              valid_with_level.root(), bindings);
+  // Target::decode<T> (method+path lookup, case-insensitive method)
+  const auto ingest_op_lower = doc.operation("post", "/logs");
+  ASSERT_TRUE(ingest_op_lower.has_value());
+  const auto item_by_lower = ingest_op_lower->request_item("application/jsonl; charset=utf-8");
+  ASSERT_TRUE(item_by_lower.has_value());
+  const auto dec_by_route = item_by_lower->decode<LogEntry>(valid_with_level.root(), bindings);
   ASSERT_TRUE(dec_by_route.has_value());
   EXPECT_FALSE(dec_by_route.value().id.has_value());
   EXPECT_EQ(dec_by_route.value().message, "disk low");
   EXPECT_EQ(dec_by_route.value().level, "warn");
 
-  // readOnly rejection in decode_request_item<T>
-  const auto dec_ro =
-      doc.decode_request_item<LogEntry>("POST", "/logs", "application/jsonl", readonly_item.root(), bindings);
+  // readOnly rejection in Target::decode<T>
+  const auto dec_ro = item_by_route->decode<LogEntry>(readonly_item.root(), bindings);
   ASSERT_FALSE(dec_ro.has_value());
   EXPECT_EQ(dec_ro.diagnostics().first_error_code(), ErrorCode::object_read_only_property);
 
   // Media type without itemSchema -> schema_invalid
-  const auto no_item_val = doc.validate_request_item("ingestLogs", "application/json", valid_item.root());
-  EXPECT_FALSE(no_item_val.ok());
-  EXPECT_EQ(no_item_val.first_error_code(), ErrorCode::schema_invalid);
-
-  const auto no_item_dec =
-      doc.decode_request_item<LogEntry>("ingestLogs", "application/json", valid_item.root(), bindings);
-  ASSERT_FALSE(no_item_dec.has_value());
-  EXPECT_EQ(no_item_dec.diagnostics().first_error_code(), ErrorCode::schema_invalid);
+  const auto no_item = ingest_op_id->request_item("application/json");
+  ASSERT_FALSE(no_item.has_value());
+  EXPECT_EQ(no_item.error().code, ErrorCode::schema_invalid);
 }
 
 TEST(OascppOpenApi32, validates_and_decodes_streaming_response_items) {
@@ -861,62 +879,60 @@ TEST(OascppOpenApi32, validates_and_decodes_streaming_response_items) {
       make_document(Json::object({{"seq", 43}, {"type", "secret"}, {"internal_token", "tok_xyz"}}));
   const auto bad_event = make_document(Json::object({{"seq", "forty-two"}, {"type", "heartbeat"}}));
 
-  // validate_response_item (operationId and method+path overloads)
-  EXPECT_TRUE(doc.validate_response_item("streamEvents", 200, "text/event-stream", valid_event.root()).ok());
-  EXPECT_TRUE(
-      doc.validate_response_item("GET", "/events", 200, "text/event-stream; charset=utf-8", valid_event.root()).ok());
-  EXPECT_FALSE(doc.validate_response_item("streamEvents", 200, "text/event-stream", bad_event.root()).ok());
+  const auto stream_op_id = doc.operation("streamEvents");
+  ASSERT_TRUE(stream_op_id.has_value());
+  const auto item_by_id = stream_op_id->response_item(200, "text/event-stream");
+  ASSERT_TRUE(item_by_id.has_value());
 
-  const auto wo_val_id = doc.validate_response_item("streamEvents", 200, "text/event-stream", writeonly_event.root());
+  const auto stream_op_route = doc.operation("GET", "/events");
+  ASSERT_TRUE(stream_op_route.has_value());
+  const auto item_by_route = stream_op_route->response_item(200, "text/event-stream; charset=utf-8");
+  ASSERT_TRUE(item_by_route.has_value());
+
+  // Target::validate on streaming response items (operationId and method+path lookups)
+  EXPECT_TRUE(item_by_id->validate(valid_event.root()).ok());
+  EXPECT_TRUE(item_by_route->validate(valid_event.root()).ok());
+  EXPECT_FALSE(item_by_id->validate(bad_event.root()).ok());
+
+  const auto wo_val_id = item_by_id->validate(writeonly_event.root());
   EXPECT_FALSE(wo_val_id.ok());
   EXPECT_EQ(wo_val_id.first_error_code(), ErrorCode::object_write_only_property);
 
-  const auto wo_val_route =
-      doc.validate_response_item("GET", "/events", 200, "text/event-stream", writeonly_event.root());
+  const auto wo_val_route = item_by_route->validate(writeonly_event.root());
   EXPECT_FALSE(wo_val_route.ok());
   EXPECT_EQ(wo_val_route.first_error_code(), ErrorCode::object_write_only_property);
 
-  // decode_response_item<T> (operationId overload)
-  const auto dec_by_id =
-      doc.decode_response_item<StreamEvent>("streamEvents", 200, "text/event-stream", valid_event.root(), bindings);
+  // Target::decode<T> (operationId lookup)
+  const auto dec_by_id = item_by_id->decode<StreamEvent>(valid_event.root(), bindings);
   ASSERT_TRUE(dec_by_id.has_value());
   EXPECT_EQ(dec_by_id.value().seq, 42);
   EXPECT_EQ(dec_by_id.value().type, "heartbeat");
   EXPECT_FALSE(dec_by_id.value().internal_token.has_value());
 
-  // decode_response_item<T> (method+path overload)
-  const auto dec_by_route = doc.decode_response_item<StreamEvent>(
-      "get", "/events", 200, "text/event-stream; charset=utf-8", valid_event.root(), bindings);
+  // Target::decode<T> (method+path lookup, case-insensitive method)
+  const auto stream_op_lower = doc.operation("get", "/events");
+  ASSERT_TRUE(stream_op_lower.has_value());
+  const auto item_by_lower = stream_op_lower->response_item(200, "text/event-stream; charset=utf-8");
+  ASSERT_TRUE(item_by_lower.has_value());
+  const auto dec_by_route = item_by_lower->decode<StreamEvent>(valid_event.root(), bindings);
   ASSERT_TRUE(dec_by_route.has_value());
   EXPECT_EQ(dec_by_route.value().seq, 42);
   EXPECT_EQ(dec_by_route.value().type, "heartbeat");
   EXPECT_FALSE(dec_by_route.value().internal_token.has_value());
 
-  // writeOnly rejection in decode_response_item<T>
-  const auto dec_wo = doc.decode_response_item<StreamEvent>("streamEvents", 200, "text/event-stream",
-                                                            writeonly_event.root(), bindings);
+  // writeOnly rejection in Target::decode<T>
+  const auto dec_wo = item_by_id->decode<StreamEvent>(writeonly_event.root(), bindings);
   ASSERT_FALSE(dec_wo.has_value());
   EXPECT_EQ(dec_wo.diagnostics().first_error_code(), ErrorCode::object_write_only_property);
 
   // Media type without itemSchema -> schema_invalid
-  const auto no_item_val_id = doc.validate_response_item("streamEvents", 200, "application/json", valid_event.root());
-  EXPECT_FALSE(no_item_val_id.ok());
-  EXPECT_EQ(no_item_val_id.first_error_code(), ErrorCode::schema_invalid);
+  const auto no_item_id = stream_op_id->response_item(200, "application/json");
+  ASSERT_FALSE(no_item_id.has_value());
+  EXPECT_EQ(no_item_id.error().code, ErrorCode::schema_invalid);
 
-  const auto no_item_val_route =
-      doc.validate_response_item("GET", "/events", 200, "application/json", valid_event.root());
-  EXPECT_FALSE(no_item_val_route.ok());
-  EXPECT_EQ(no_item_val_route.first_error_code(), ErrorCode::schema_invalid);
-
-  const auto no_item_dec_id =
-      doc.decode_response_item<StreamEvent>("streamEvents", 200, "application/json", valid_event.root(), bindings);
-  ASSERT_FALSE(no_item_dec_id.has_value());
-  EXPECT_EQ(no_item_dec_id.diagnostics().first_error_code(), ErrorCode::schema_invalid);
-
-  const auto no_item_dec_route =
-      doc.decode_response_item<StreamEvent>("GET", "/events", 200, "application/json", valid_event.root(), bindings);
-  ASSERT_FALSE(no_item_dec_route.has_value());
-  EXPECT_EQ(no_item_dec_route.diagnostics().first_error_code(), ErrorCode::schema_invalid);
+  const auto no_item_route = stream_op_route->response_item(200, "application/json");
+  ASSERT_FALSE(no_item_route.has_value());
+  EXPECT_EQ(no_item_route.error().code, ErrorCode::schema_invalid);
 }
 
 }  // namespace

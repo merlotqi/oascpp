@@ -337,6 +337,17 @@ Result<Document> OpenApiCompiler::compile() {
     doc_.compiled_schemas_ = std::move(compiled.value());
   }
 
+  doc_.validation_none_ = options_.validation_options;
+  doc_.validation_request_ = options_.validation_options;
+  if (doc_.validation_request_.access_mode == schema::AccessMode::none) {
+    doc_.validation_request_.access_mode = schema::AccessMode::request;
+  }
+  doc_.validation_response_ = options_.validation_options;
+  if (doc_.validation_response_.access_mode == schema::AccessMode::none) {
+    doc_.validation_response_.access_mode = schema::AccessMode::response;
+  }
+  doc_.default_decode_options_ = options_.decode_options;
+
   doc_.root_document_ = std::move(root_doc_);
   doc_.documents_ = std::move(owned_docs_);
   return std::move(doc_);
