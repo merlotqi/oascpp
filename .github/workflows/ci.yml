@@ -157,7 +157,10 @@ jobs:
             mkdir -p "build-fuzz/corpus/${target}"
           done
           # Real descriptions as extra seeds for the OpenAPI compiler.
-          cp examples/*/openapi.json build-fuzz/corpus/openapi/
+          for spec in examples/*/openapi.json; do
+            name="$(basename "$(dirname "${spec}")")"
+            cp "${spec}" "build-fuzz/corpus/openapi/${name}_openapi.json"
+          done
 
           for target in json_pointer schema openapi; do
             echo "::group::fuzz ${target}"
