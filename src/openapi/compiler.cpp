@@ -54,23 +54,24 @@ Result<SpecVersion> parse_openapi_version(std::string_view version) {
   // digits and may carry a '-'/'+' suffix.
   if (starts_with(version, "3.0.")) {
     if (!is_valid_patch_suffix(version.substr(4))) {
-      return Error{ErrorCode::invalid_value, "invalid OpenAPI version: " + std::string(version)};
+      return Error{CoreError::invalid_value, "invalid OpenAPI version: " + std::string(version)};
     }
     return SpecVersion::openapi_3_0;
   }
   if (starts_with(version, "3.1.")) {
     if (!is_valid_patch_suffix(version.substr(4))) {
-      return Error{ErrorCode::invalid_value, "invalid OpenAPI version: " + std::string(version)};
+      return Error{CoreError::invalid_value, "invalid OpenAPI version: " + std::string(version)};
     }
     return SpecVersion::openapi_3_1;
   }
   if (starts_with(version, "3.2.")) {
     if (!is_valid_patch_suffix(version.substr(4))) {
-      return Error{ErrorCode::invalid_value, "invalid OpenAPI version: " + std::string(version)};
+      return Error{CoreError::invalid_value, "invalid OpenAPI version: " + std::string(version)};
     }
     return SpecVersion::openapi_3_2;
   }
-  return Error{ErrorCode::unsupported_dialect, "OpenAPI 3.0, 3.1, or 3.2 is required; found: " + std::string(version)};
+  return Error{oascpp::schema::SchemaError::unsupported_dialect,
+               "OpenAPI 3.0, 3.1, or 3.2 is required; found: " + std::string(version)};
 }
 
 SpecProfile detect_spec_profile(ValueView root) {
@@ -100,7 +101,7 @@ Result<schema::Dialect> detect_default_dialect(ValueView root, const SpecProfile
     return profile.default_schema_dialect;
   }
   if (!dialect_val.is_string()) {
-    return Error{ErrorCode::invalid_type, "jsonSchemaDialect must be a string"};
+    return Error{CoreError::invalid_type, "jsonSchemaDialect must be a string"};
   }
   const std::string_view dialect_uri = dialect_val.as_string();
   if (dialect_uri == "https://json-schema.org/draft/2020-12/schema" ||
@@ -110,7 +111,8 @@ Result<schema::Dialect> detect_default_dialect(ValueView root, const SpecProfile
   if (dialect_uri == "https://spec.openapis.org/oas/3.1/dialect/base") {
     return schema::Dialect::openapi31;
   }
-  return Error{ErrorCode::unsupported_dialect, "unsupported jsonSchemaDialect: " + std::string(dialect_uri)};
+  return Error{oascpp::schema::SchemaError::unsupported_dialect,
+               "unsupported jsonSchemaDialect: " + std::string(dialect_uri)};
 }
 
 // $self (3.2) establishes the document base URI; when both are supplied it is
@@ -152,9 +154,9 @@ OpenApiCompiler::OpenApiCompiler(std::shared_ptr<const ParsedDocument> root_doc,
       options_(std::move(options)),
       profile_(profile),
       default_dialect_(std::move(default_dialect)),
-      session_(*root_doc_, make_schema_compile_options(default_dialect_.has_value() ? default_dialect_.value()
-                                                                                    : profile_.default_schema_dialect,
-                                                       options_, effective_base_uri)) {
+      session_(root_doc_, make_schema_compile_options(
+                              default_dialect_.has_value() ? default_dialect_.value() : profile_.default_schema_dialect,
+                              options_, effective_base_uri)) {
   docs_.push_back(root_doc_.get());
   owned_docs_.push_back(root_doc_);
   doc_uris_.push_back(std::move(effective_base_uri));
@@ -171,16 +173,16 @@ Result<schema::SchemaId> OpenApiCompiler::add_schema_entry(schema::DocumentRef r
 Result<Document> OpenApiCompiler::compile() {
   const ValueView root = root_doc_->root();
   if (!root.valid() || !root.is_object()) {
-    return Error{ErrorCode::invalid_type, "OpenAPI document root must be an object"};
+    return Error{CoreError::invalid_type, "OpenAPI document root must be an object"};
   }
 
   // Validate openapi version field.
   const ValueView openapi_val = root.find("openapi");
   if (!openapi_val.valid()) {
-    return Error{ErrorCode::missing_field, "missing required field: openapi"};
+    return Error{CoreError::missing_field, "missing required field: openapi"};
   }
   if (!openapi_val.is_string()) {
-    return Error{ErrorCode::invalid_value, "openapi field must be a string"};
+    return Error{CoreError::invalid_value, "openapi field must be a string"};
   }
   const std::string_view version = openapi_val.as_string();
   const Result<SpecVersion> parsed_version = parse_openapi_version(version);
@@ -196,23 +198,23 @@ Result<Document> OpenApiCompiler::compile() {
   const ValueView self_val = root.find("$self");
   if (self_val.valid()) {
     if (!profile_.allows_self) {
-      return Error{ErrorCode::unexpected_field, "$self is not supported in OpenAPI " + std::string(version)};
+      return Error{CoreError::unexpected_field, "$self is not supported in OpenAPI " + std::string(version)};
     }
     if (!self_val.is_string()) {
-      return Error{ErrorCode::invalid_type, "$self must be a string"};
+      return Error{CoreError::invalid_type, "$self must be a string"};
     }
     if (self_val.as_string().empty()) {
-      return Error{ErrorCode::invalid_value, "$self must not be empty"};
+      return Error{CoreError::invalid_value, "$self must not be empty"};
     }
     if (oascpp::detail::has_uri_fragment(self_val.as_string())) {
-      return Error{ErrorCode::invalid_value, "$self must not contain a URI fragment"};
+      return Error{CoreError::invalid_value, "$self must not contain a URI fragment"};
     }
   }
 
   // Validate optional jsonSchemaDialect (OpenAPI 3.1+).
   if (!profile_.allows_json_schema_dialect) {
     if (root.find("jsonSchemaDialect").valid()) {
-      return Error{ErrorCode::unexpected_field,
+      return Error{CoreError::unexpected_field,
                    "jsonSchemaDialect is not supported in OpenAPI " + std::string(version)};
     }
   } else if (!default_dialect_) {
@@ -222,24 +224,24 @@ Result<Document> OpenApiCompiler::compile() {
   // Validate info object.
   const ValueView info_val = root.find("info");
   if (!info_val.valid()) {
-    return Error{ErrorCode::missing_field, "missing required field: info"};
+    return Error{CoreError::missing_field, "missing required field: info"};
   }
   if (!info_val.is_object()) {
-    return Error{ErrorCode::invalid_type, "info field must be an object"};
+    return Error{CoreError::invalid_type, "info field must be an object"};
   }
   const ValueView title_val = info_val.find("title");
   if (!title_val.valid()) {
-    return Error{ErrorCode::missing_field, "missing required field: info.title"};
+    return Error{CoreError::missing_field, "missing required field: info.title"};
   }
   if (!title_val.is_string()) {
-    return Error{ErrorCode::invalid_type, "info.title must be a string"};
+    return Error{CoreError::invalid_type, "info.title must be a string"};
   }
   const ValueView info_ver_val = info_val.find("version");
   if (!info_ver_val.valid()) {
-    return Error{ErrorCode::missing_field, "missing required field: info.version"};
+    return Error{CoreError::missing_field, "missing required field: info.version"};
   }
   if (!info_ver_val.is_string()) {
-    return Error{ErrorCode::invalid_type, "info.version must be a string"};
+    return Error{CoreError::invalid_type, "info.version must be a string"};
   }
   auto info_summary = read_optional_string(info_val, "summary");
   if (!info_summary) {
@@ -262,22 +264,22 @@ Result<Document> OpenApiCompiler::compile() {
   const ValueView components_val = root.find("components");
   const ValueView webhooks_val = root.find("webhooks");
   if (!profile_.allows_webhooks && webhooks_val.valid()) {
-    return Error{ErrorCode::unexpected_field, "webhooks is not supported in OpenAPI " + std::string(version)};
+    return Error{CoreError::unexpected_field, "webhooks is not supported in OpenAPI " + std::string(version)};
   }
   if (profile_.paths_required) {
     if (!paths_val.valid()) {
-      return Error{ErrorCode::missing_field, "missing required field: paths"};
+      return Error{CoreError::missing_field, "missing required field: paths"};
     }
     if (!paths_val.is_object()) {
-      return Error{ErrorCode::invalid_type, "paths must be an object"};
+      return Error{CoreError::invalid_type, "paths must be an object"};
     }
   } else {
     if (!paths_val.valid() && !components_val.valid() && !webhooks_val.valid()) {
-      return Error{ErrorCode::missing_field,
+      return Error{CoreError::missing_field,
                    "OpenAPI document must contain at least one of paths, components, or webhooks"};
     }
     if (webhooks_val.valid() && !webhooks_val.is_object()) {
-      return Error{ErrorCode::invalid_type, "webhooks must be an object"};
+      return Error{CoreError::invalid_type, "webhooks must be an object"};
     }
   }
 
@@ -287,20 +289,20 @@ Result<Document> OpenApiCompiler::compile() {
   // Compile components.schemas.
   if (components_val.valid()) {
     if (!components_val.is_object()) {
-      return Error{ErrorCode::invalid_type, "components must be an object"};
+      return Error{CoreError::invalid_type, "components must be an object"};
     }
     if (!profile_.allows_component_path_items && components_val.find("pathItems").valid()) {
-      return Error{ErrorCode::unexpected_field,
+      return Error{CoreError::unexpected_field,
                    "components.pathItems is not supported in OpenAPI " + std::string(version)};
     }
     if (!profile_.allows_component_media_types && components_val.find("mediaTypes").valid()) {
-      return Error{ErrorCode::unexpected_field,
+      return Error{CoreError::unexpected_field,
                    "components.mediaTypes is not supported in OpenAPI " + std::string(version)};
     }
     const ValueView schemas_val = components_val.find("schemas");
     if (schemas_val.valid()) {
       if (!schemas_val.is_object()) {
-        return Error{ErrorCode::invalid_type, "components.schemas must be an object"};
+        return Error{CoreError::invalid_type, "components.schemas must be an object"};
       }
       for (const ValueView member : schemas_val) {
         const Result<schema::SchemaId> id = add_schema_entry(schema::DocumentRef{0, member.index()});
@@ -315,7 +317,7 @@ Result<Document> OpenApiCompiler::compile() {
   // Compile paths.
   if (paths_val.valid()) {
     if (!paths_val.is_object()) {
-      return Error{ErrorCode::invalid_type, "paths must be an object"};
+      return Error{CoreError::invalid_type, "paths must be an object"};
     }
     for (const ValueView path_member : paths_val) {
       const Result<void> status = compile_path_item(path_member);

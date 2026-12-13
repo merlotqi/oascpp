@@ -51,7 +51,7 @@ TEST(Oascpp202012, resolves_external_ref_via_registry_and_loader) {
     if (uri == "https://example.com/dynamic.json") {
       return std::make_shared<const oascpp::ParsedDocument>(make_document(Json::object({{"type", "string"}})));
     }
-    return oascpp::Error{oascpp::ErrorCode::unresolved_reference, "not found"};
+    return oascpp::Error{oascpp::schema::SchemaError::unresolved_reference, "not found"};
   };
 
   const auto root = make_document(Json::object({
@@ -224,7 +224,7 @@ TEST(Oascpp202012, rejects_unknown_required_vocabulary_in_meta_schema) {
   }));
   const auto compiled = js::Schema::compile(root, opts);
   EXPECT_FALSE(compiled.has_value());
-  EXPECT_EQ(compiled.error().code, oascpp::ErrorCode::unsupported_dialect);
+  EXPECT_EQ(compiled.error().code, oascpp::schema::SchemaError::unsupported_dialect);
 }
 
 TEST(Oascpp202012, multiple_of_handles_small_decimals_and_large_doubles) {
@@ -322,15 +322,15 @@ TEST(Oascpp202012, unique_items_scales_linearly_and_preserves_json_equality) {
 TEST(Oascpp202012, rejects_invalid_id_fragment_and_anchor_syntax) {
   // 2020-12 §8.2.1: $id must not contain a non-empty fragment.
   {
-    const auto compiled =
-        js::Schema::compile(make_document(Json::object({{"$id", "https://example.com/root#frag"}, {"type", "string"}})));
+    const auto compiled = js::Schema::compile(
+        make_document(Json::object({{"$id", "https://example.com/root#frag"}, {"type", "string"}})));
     EXPECT_FALSE(compiled.has_value());
-    EXPECT_EQ(compiled.error().code, oascpp::ErrorCode::schema_invalid);
+    EXPECT_EQ(compiled.error().code, oascpp::schema::SchemaError::schema_invalid);
   }
   {
     const auto compiled = js::Schema::compile(make_document(Json::object({{"$id", "#frag"}, {"type", "string"}})));
     EXPECT_FALSE(compiled.has_value());
-    EXPECT_EQ(compiled.error().code, oascpp::ErrorCode::schema_invalid);
+    EXPECT_EQ(compiled.error().code, oascpp::schema::SchemaError::schema_invalid);
   }
   // Empty trailing '#' is permitted by §8.2.1.
   {
@@ -344,23 +344,22 @@ TEST(Oascpp202012, rejects_invalid_id_fragment_and_anchor_syntax) {
     const auto compiled =
         js::Schema::compile(make_document(Json::object({{"$anchor", "bad anchor!"}, {"type", "string"}})));
     EXPECT_FALSE(compiled.has_value());
-    EXPECT_EQ(compiled.error().code, oascpp::ErrorCode::schema_invalid);
+    EXPECT_EQ(compiled.error().code, oascpp::schema::SchemaError::schema_invalid);
   }
   {
-    const auto compiled =
-        js::Schema::compile(make_document(Json::object({{"$anchor", "1bad"}, {"type", "string"}})));
+    const auto compiled = js::Schema::compile(make_document(Json::object({{"$anchor", "1bad"}, {"type", "string"}})));
     EXPECT_FALSE(compiled.has_value());
-    EXPECT_EQ(compiled.error().code, oascpp::ErrorCode::schema_invalid);
+    EXPECT_EQ(compiled.error().code, oascpp::schema::SchemaError::schema_invalid);
   }
   {
     const auto compiled =
         js::Schema::compile(make_document(Json::object({{"$dynamicAnchor", "1bad"}, {"type", "string"}})));
     EXPECT_FALSE(compiled.has_value());
-    EXPECT_EQ(compiled.error().code, oascpp::ErrorCode::schema_invalid);
+    EXPECT_EQ(compiled.error().code, oascpp::schema::SchemaError::schema_invalid);
   }
   {
-    const auto compiled = js::Schema::compile(
-        make_document(Json::object({{"$anchor", "_valid.anchor-1"}, {"$dynamicAnchor", "Valid_2"}, {"type", "string"}})));
+    const auto compiled = js::Schema::compile(make_document(
+        Json::object({{"$anchor", "_valid.anchor-1"}, {"$dynamicAnchor", "Valid_2"}, {"type", "string"}})));
     EXPECT_TRUE(compiled.has_value());
   }
 }

@@ -26,57 +26,60 @@ namespace oascpp::schema {
 namespace detail {
 namespace {
 
-std::string_view keyword_for_error(ErrorCode code) noexcept {
-  switch (code) {
-    case ErrorCode::type_mismatch:
+std::string_view keyword_for_error(std::error_code code) noexcept {
+  if (&code.category() != &schema_error_category()) {
+    return {};
+  }
+  switch (static_cast<SchemaError>(code.value())) {
+    case SchemaError::type_mismatch:
       return "type";
-    case ErrorCode::enum_mismatch:
+    case SchemaError::enum_mismatch:
       return "enum";
-    case ErrorCode::const_mismatch:
+    case SchemaError::const_mismatch:
       return "const";
-    case ErrorCode::numeric_minimum:
+    case SchemaError::numeric_minimum:
       return "minimum";
-    case ErrorCode::numeric_maximum:
+    case SchemaError::numeric_maximum:
       return "maximum";
-    case ErrorCode::numeric_exclusive_minimum:
+    case SchemaError::numeric_exclusive_minimum:
       return "exclusiveMinimum";
-    case ErrorCode::numeric_exclusive_maximum:
+    case SchemaError::numeric_exclusive_maximum:
       return "exclusiveMaximum";
-    case ErrorCode::numeric_multiple_of:
+    case SchemaError::numeric_multiple_of:
       return "multipleOf";
-    case ErrorCode::string_min_length:
+    case SchemaError::string_min_length:
       return "minLength";
-    case ErrorCode::string_max_length:
+    case SchemaError::string_max_length:
       return "maxLength";
-    case ErrorCode::string_pattern:
+    case SchemaError::string_pattern:
       return "pattern";
-    case ErrorCode::string_format:
+    case SchemaError::string_format:
       return "format";
-    case ErrorCode::array_min_items:
+    case SchemaError::array_min_items:
       return "minItems";
-    case ErrorCode::array_max_items:
+    case SchemaError::array_max_items:
       return "maxItems";
-    case ErrorCode::array_unique_items:
+    case SchemaError::array_unique_items:
       return "uniqueItems";
-    case ErrorCode::array_contains:
+    case SchemaError::array_contains:
       return "contains";
-    case ErrorCode::object_min_properties:
+    case SchemaError::object_min_properties:
       return "minProperties";
-    case ErrorCode::object_max_properties:
+    case SchemaError::object_max_properties:
       return "maxProperties";
-    case ErrorCode::object_required:
+    case SchemaError::object_required:
       return "required";
-    case ErrorCode::object_dependent_required:
+    case SchemaError::object_dependent_required:
       return "dependentRequired";
-    case ErrorCode::object_read_only_property:
+    case SchemaError::object_read_only_property:
       return "readOnly";
-    case ErrorCode::object_write_only_property:
+    case SchemaError::object_write_only_property:
       return "writeOnly";
-    case ErrorCode::composition_any_of:
+    case SchemaError::composition_any_of:
       return "anyOf";
-    case ErrorCode::composition_one_of:
+    case SchemaError::composition_one_of:
       return "oneOf";
-    case ErrorCode::composition_not:
+    case SchemaError::composition_not:
       return "not";
     default:
       return {};
@@ -186,7 +189,9 @@ bool ValidationRun::check_member(SchemaId id, ValueView value, std::string_view 
       if (!marker.is_boolean() || !marker.as_boolean()) {
         continue;
       }
-      add(record_errors, request ? ErrorCode::object_read_only_property : ErrorCode::object_write_only_property,
+      add(record_errors,
+          request ? oascpp::schema::SchemaError::object_read_only_property
+                  : oascpp::schema::SchemaError::object_write_only_property,
           request ? "read-only property is not allowed in a request"
                   : "write-only property is not allowed in a response");
       ok = false;
@@ -296,12 +301,12 @@ bool ValidationRun::check_element(SchemaId id, ValueView value, std::size_t inde
   return distance <= tolerance;
 }
 
-void ValidationRun::add(bool record_errors, ErrorCode code, const char* message, std::string expected,
+void ValidationRun::add(bool record_errors, std::error_code code, const char* message, std::string expected,
                         std::string actual) {
   if (!record_errors) {
     return;
   }
-  result_.mark_invalid();
+  oascpp::detail::ValidationResultAccess::mark_invalid(result_);
   // max_errors caps stored diagnostics, not validation status: skipping the
   // stored error here must not turn a failing instance into a pass.
   if (result_.error_count() >= options_.max_errors) {
@@ -330,7 +335,7 @@ void ValidationRun::add(bool record_errors, ErrorCode code, const char* message,
       error.schema_path.push_key(keyword);
     }
   }
-  result_.add_error(std::move(error));
+  oascpp::detail::ValidationResultAccess::add_error(result_, std::move(error));
 }
 
 }  // namespace detail

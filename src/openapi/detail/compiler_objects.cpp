@@ -73,7 +73,7 @@ Result<std::string> read_optional_string(ValueView obj, std::string_view field_n
     return std::string();
   }
   if (!val.is_string()) {
-    return Error{ErrorCode::invalid_type, std::string(field_name) + " must be a string"};
+    return Error{CoreError::invalid_type, std::string(field_name) + " must be a string"};
   }
   return std::string(val.as_string());
 }
@@ -84,7 +84,7 @@ Result<bool> read_optional_bool(ValueView obj, std::string_view field_name, bool
     return default_value;
   }
   if (!val.is_boolean()) {
-    return Error{ErrorCode::invalid_type, std::string(field_name) + " must be a boolean"};
+    return Error{CoreError::invalid_type, std::string(field_name) + " must be a boolean"};
   }
   return val.as_boolean();
 }
@@ -108,18 +108,18 @@ Result<Parameter> OpenApiCompiler::parse_parameter(std::uint32_t doc_index, Valu
 
   const ValueView name_val = param_view.find("name");
   if (!name_val.valid()) {
-    return Error{ErrorCode::missing_field, "parameter is missing required field: name"};
+    return Error{CoreError::missing_field, "parameter is missing required field: name"};
   }
   if (!name_val.is_string()) {
-    return Error{ErrorCode::invalid_type, "parameter.name must be a string"};
+    return Error{CoreError::invalid_type, "parameter.name must be a string"};
   }
 
   const ValueView in_val = param_view.find("in");
   if (!in_val.valid()) {
-    return Error{ErrorCode::missing_field, "parameter is missing required field: in"};
+    return Error{CoreError::missing_field, "parameter is missing required field: in"};
   }
   if (!in_val.is_string()) {
-    return Error{ErrorCode::invalid_type, "parameter.in must be a string"};
+    return Error{CoreError::invalid_type, "parameter.in must be a string"};
   }
 
   const Result<bool> required = read_optional_bool(param_view, "required", false);
@@ -135,7 +135,7 @@ Result<Parameter> OpenApiCompiler::parse_parameter(std::uint32_t doc_index, Valu
   param.name = std::string(name_val.as_string());
   param.location = std::string(in_val.as_string());
   if (param.location == "querystring" && !profile_.allows_querystring) {
-    return Error{ErrorCode::invalid_value, "in: querystring is not supported in this OpenAPI version"};
+    return Error{CoreError::invalid_value, "in: querystring is not supported in this OpenAPI version"};
   }
   param.required = required.value();
   param.deprecated = deprecated.value();
@@ -167,7 +167,7 @@ Result<Parameter> OpenApiCompiler::parse_parameter(std::uint32_t doc_index, Valu
 
 Result<std::vector<Parameter>> OpenApiCompiler::parse_parameters(std::uint32_t doc_index, ValueView params_val) {
   if (!params_val.is_array()) {
-    return Error{ErrorCode::invalid_type, "parameters must be an array"};
+    return Error{CoreError::invalid_type, "parameters must be an array"};
   }
   std::vector<Parameter> result;
   result.reserve(params_val.size());
@@ -192,7 +192,7 @@ Result<std::vector<Parameter>> OpenApiCompiler::parse_parameters(std::uint32_t d
  */
 Result<std::vector<MediaType>> OpenApiCompiler::parse_content(std::uint32_t doc_index, ValueView content_val) {
   if (!content_val.is_object()) {
-    return Error{ErrorCode::invalid_type, "content must be an object"};
+    return Error{CoreError::invalid_type, "content must be an object"};
   }
   std::vector<MediaType> media_types;
   media_types.reserve(content_val.size());
@@ -201,14 +201,14 @@ Result<std::vector<MediaType>> OpenApiCompiler::parse_content(std::uint32_t doc_
     ValueView mt_view = member;
     if (member.is_object() && member.find("$ref").valid()) {
       if (!profile_.allows_media_type_ref) {
-        return Error{ErrorCode::unexpected_field, "MediaType $ref is not supported in this OpenAPI version"};
+        return Error{CoreError::unexpected_field, "MediaType $ref is not supported in this OpenAPI version"};
       }
       const Result<void> resolved = resolve_ref_object(doc_index, member, mt_doc, mt_view);
       if (!resolved) {
         return resolved.error();
       }
     } else if (!member.is_object()) {
-      return Error{ErrorCode::invalid_type, "media type object must be an object"};
+      return Error{CoreError::invalid_type, "media type object must be an object"};
     }
 
     // The media type name is the key in the enclosing `content` object, even
@@ -227,7 +227,7 @@ Result<std::vector<MediaType>> OpenApiCompiler::parse_content(std::uint32_t doc_
     const ValueView item_schema_val = mt_view.find("itemSchema");
     if (item_schema_val.valid()) {
       if (!profile_.allows_item_schema) {
-        return Error{ErrorCode::unexpected_field, "itemSchema is not supported in this OpenAPI version"};
+        return Error{CoreError::unexpected_field, "itemSchema is not supported in this OpenAPI version"};
       }
       const Result<schema::SchemaId> id = add_schema_entry(schema::DocumentRef{mt_doc, item_schema_val.index()});
       if (!id) {
@@ -317,7 +317,7 @@ Result<Response> OpenApiCompiler::parse_response(std::uint32_t doc_index, std::s
 Result<void> OpenApiCompiler::compile_path_item(ValueView path_member) {
   const std::string_view path_template = path_member.key();
   if (path_template.empty() || path_template.front() != '/') {
-    return Error{ErrorCode::invalid_value, "path template must start with '/': " + std::string(path_template)};
+    return Error{CoreError::invalid_value, "path template must start with '/': " + std::string(path_template)};
   }
 
   std::uint32_t path_doc = 0;
@@ -354,7 +354,7 @@ Result<void> OpenApiCompiler::compile_path_item(ValueView path_member) {
 
   auto compile_operation = [&](std::string_view method, ValueView op_view) -> Result<void> {
     if (!op_view.is_object()) {
-      return Error{ErrorCode::invalid_type,
+      return Error{CoreError::invalid_type,
                    "operation " + std::string(method) + " on " + path_item.path_template + " must be an object"};
     }
 
@@ -366,16 +366,16 @@ Result<void> OpenApiCompiler::compile_path_item(ValueView path_member) {
     const ValueView op_id_val = op_view.find("operationId");
     if (op_id_val.valid()) {
       if (!op_id_val.is_string()) {
-        return Error{ErrorCode::invalid_type, "operationId must be a string"};
+        return Error{CoreError::invalid_type, "operationId must be a string"};
       }
       const std::string_view op_id = op_id_val.as_string();
       if (op_id.empty()) {
-        return Error{ErrorCode::invalid_value, "operationId must not be empty"};
+        return Error{CoreError::invalid_value, "operationId must not be empty"};
       }
       // operationId is the spec-level unique lookup key; duplicates would make
       // find_operation(id) ambiguous.
       if (doc_.operation_by_id_.find(op_id) != doc_.operation_by_id_.end()) {
-        return Error{ErrorCode::invalid_value, "duplicate operationId: " + std::string(op_id)};
+        return Error{CoreError::invalid_value, "duplicate operationId: " + std::string(op_id)};
       }
       op.operation_id = std::string(op_id);
     }
@@ -431,7 +431,7 @@ Result<void> OpenApiCompiler::compile_path_item(ValueView path_member) {
     // 3.2 defines `querystring` as a distinct location; mixing it with the
     // ordinary `query` location on one operation is ambiguous.
     if (has_query && has_querystring) {
-      return Error{ErrorCode::invalid_value,
+      return Error{CoreError::invalid_value,
                    "in: querystring cannot coexist with in: query parameters on the same operation"};
     }
 
@@ -449,7 +449,7 @@ Result<void> OpenApiCompiler::compile_path_item(ValueView path_member) {
     const ValueView responses_val = op_view.find("responses");
     if (responses_val.valid()) {
       if (!responses_val.is_object()) {
-        return Error{ErrorCode::invalid_type, "responses must be an object"};
+        return Error{CoreError::invalid_type, "responses must be an object"};
       }
       // Responses Object keys are status codes, "Nxx" ranges or "default";
       // the key is carried on Response::status even after a $ref resolution.
@@ -500,25 +500,25 @@ Result<void> OpenApiCompiler::compile_path_item(ValueView path_member) {
   const ValueView additional_ops = path_view.find("additionalOperations");
   if (additional_ops.valid()) {
     if (!profile_.allows_additional_operations) {
-      return Error{ErrorCode::unexpected_field, "additionalOperations is not supported in this OpenAPI version"};
+      return Error{CoreError::unexpected_field, "additionalOperations is not supported in this OpenAPI version"};
     }
     if (!additional_ops.is_object()) {
-      return Error{ErrorCode::invalid_type, "additionalOperations must be an object"};
+      return Error{CoreError::invalid_type, "additionalOperations must be an object"};
     }
     std::vector<std::string> seen_methods;
     seen_methods.reserve(additional_ops.size());
     for (const ValueView member : additional_ops) {
       const std::string_view raw_method = member.key();
       if (raw_method.empty()) {
-        return Error{ErrorCode::invalid_value, "additionalOperations method name must not be empty"};
+        return Error{CoreError::invalid_value, "additionalOperations method name must not be empty"};
       }
       std::string lower_method = ascii_lower_string(raw_method);
       if (is_standard_http_method(lower_method)) {
-        return Error{ErrorCode::invalid_value,
+        return Error{CoreError::invalid_value,
                      "additionalOperations must not redefine standard HTTP method: " + std::string(raw_method)};
       }
       if (std::find(seen_methods.begin(), seen_methods.end(), lower_method) != seen_methods.end()) {
-        return Error{ErrorCode::invalid_value, "duplicate method in additionalOperations: " + std::string(raw_method)};
+        return Error{CoreError::invalid_value, "duplicate method in additionalOperations: " + std::string(raw_method)};
       }
       seen_methods.push_back(std::move(lower_method));
       const Result<void> status = compile_operation(raw_method, member);

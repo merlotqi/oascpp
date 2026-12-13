@@ -41,7 +41,7 @@ bool ValidationRun::check_composition(const SchemaNode& node, ValueView instance
       }
     }
     if (!matched) {
-      add(record_errors, ErrorCode::composition_any_of, "no anyOf branch matched");
+      add(record_errors, oascpp::schema::SchemaError::composition_any_of, "no anyOf branch matched");
       ok = false;
     }
   }
@@ -58,7 +58,7 @@ bool ValidationRun::check_composition(const SchemaNode& node, ValueView instance
     }
     if (matched != 1) {
       annotations_.resize(one_of_checkpoint);
-      add(record_errors, ErrorCode::composition_one_of, "exactly one oneOf branch must match");
+      add(record_errors, oascpp::schema::SchemaError::composition_one_of, "exactly one oneOf branch must match");
       ok = false;
     }
   }
@@ -68,7 +68,7 @@ bool ValidationRun::check_composition(const SchemaNode& node, ValueView instance
     // `not` never contributes annotations, whichever way it resolves.
     annotations_.resize(not_checkpoint);
     if (inner) {
-      add(record_errors, ErrorCode::composition_not, "not branch matched");
+      add(record_errors, oascpp::schema::SchemaError::composition_not, "not branch matched");
       ok = false;
     }
   }
@@ -103,13 +103,13 @@ bool ValidationRun::check_values(const SchemaNode& node, ValueView instance, boo
       }
     }
     if (!found) {
-      add(record_errors, ErrorCode::enum_mismatch, "value is not one of the allowed values");
+      add(record_errors, oascpp::schema::SchemaError::enum_mismatch, "value is not one of the allowed values");
       ok = false;
     }
   }
   if (has_keyword(node.present, Keyword::const_value)) {
     if (!deep_equal(schema_.const_value(node), instance)) {
-      add(record_errors, ErrorCode::const_mismatch, "value does not match the constant");
+      add(record_errors, oascpp::schema::SchemaError::const_mismatch, "value does not match the constant");
       ok = false;
     }
   }

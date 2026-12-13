@@ -17,9 +17,9 @@
 
 namespace oascpp {
 
-/** @brief Single error payload with a stable code and informational message. */
+/** @brief Single error payload with a std::error_code and informational message. */
 struct Error {
-  ErrorCode code = ErrorCode::none;
+  std::error_code code;
   std::string message;
 };
 

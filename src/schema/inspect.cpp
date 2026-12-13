@@ -22,7 +22,39 @@
 #include <oascpp/schema/inspect.hpp>
 
 namespace oascpp::schema {
+
+namespace detail {
+
+struct GraphAccess {
+  static const SchemaNode& node(const CompiledSchema& s, SchemaId id) noexcept { return s.node(id); }
+  static const SchemaResource& resource(const CompiledSchema& s, ResourceId id) noexcept { return s.resource(id); }
+  static std::string_view schema_path(const CompiledSchema& s, const SchemaNode& n) noexcept {
+    return s.schema_path(n);
+  }
+  static std::string_view key(const CompiledSchema& s, const MemberEntry& e) noexcept { return s.key(e); }
+  static SchemaId subschema_at(const CompiledSchema& s, const SchemaRun& r, std::uint32_t i) noexcept {
+    return s.subschema_at(r, i);
+  }
+  static const MemberEntry& member_at(const CompiledSchema& s, const SchemaRun& r, std::uint32_t i) noexcept {
+    return s.member_at(r, i);
+  }
+  static ValueView value_at(const CompiledSchema& s, const SchemaRun& r, std::uint32_t i) noexcept {
+    return s.value_at(r, i);
+  }
+  static ValueView const_value(const CompiledSchema& s, const SchemaNode& n) noexcept { return s.const_value(n); }
+};
+
+}  // namespace detail
+
 namespace {
+
+using detail::GraphAccess;
+using detail::has_keyword;
+using detail::Keyword;
+using detail::MemberEntry;
+using detail::schema_flag_false;
+using detail::SchemaNode;
+using detail::SchemaRun;
 
 std::uint8_t intersect_types(std::uint8_t a, std::uint8_t b) noexcept {
   if (a == 0) {
@@ -120,7 +152,7 @@ class HintWalker {
       return make_hint(0, false);
     }
     visiting_.push_back(id);
-    const SchemaNode& node = schema_.node(id);
+    const SchemaNode& node = GraphAccess::node(schema_, id);
 
     TypeHint result = make_hint(node.types, false);
     if ((node.flags & schema_flag_false) != 0) {
@@ -135,7 +167,7 @@ class HintWalker {
         result = intersect_hints(result, hint_impl(node.dynamic_ref));
       }
       for (std::uint32_t index = 0; index < node.all_of.count; ++index) {
-        result = intersect_hints(result, hint_impl(schema_.subschema_at(node.all_of, index)));
+        result = intersect_hints(result, hint_impl(GraphAccess::subschema_at(schema_, node.all_of, index)));
       }
       result = intersect_hints(result, union_run(node.any_of));
       result = intersect_hints(result, union_run(node.one_of));
@@ -148,12 +180,13 @@ class HintWalker {
       if (has_keyword(node.present, Keyword::enum_values)) {
         TypeHint branches = make_hint(0, true);
         for (std::uint32_t index = 0; index < node.enum_values.count; ++index) {
-          branches = union_hints(branches, make_hint(type_mask(schema_.value_at(node.enum_values, index)), false));
+          branches = union_hints(branches,
+                                 make_hint(type_mask(GraphAccess::value_at(schema_, node.enum_values, index)), false));
         }
         result = intersect_hints(result, branches);
       }
       if (has_keyword(node.present, Keyword::const_value)) {
-        result = intersect_hints(result, make_hint(type_mask(schema_.const_value(node)), false));
+        result = intersect_hints(result, make_hint(type_mask(GraphAccess::const_value(schema_, node)), false));
       }
       // `not` is ignored: it can only narrow at runtime.
     }
@@ -168,7 +201,7 @@ class HintWalker {
     }
     TypeHint branches = make_hint(0, true);
     for (std::uint32_t index = 0; index < run.count; ++index) {
-      branches = union_hints(branches, hint_impl(schema_.subschema_at(run, index)));
+      branches = union_hints(branches, hint_impl(GraphAccess::subschema_at(schema_, run, index)));
     }
     return branches;
   }
@@ -201,7 +234,7 @@ class MemberWalker {
       return;
     }
     visited_.push_back(id);
-    const SchemaNode& node = schema_.node(id);
+    const SchemaNode& node = GraphAccess::node(schema_, id);
 
     if (node.ref != no_schema) {
       walk(node.ref);
@@ -210,18 +243,18 @@ class MemberWalker {
       walk(node.dynamic_ref);
     }
     for (std::uint32_t at = 0; at < node.all_of.count; ++at) {
-      walk(schema_.subschema_at(node.all_of, at));
+      walk(GraphAccess::subschema_at(schema_, node.all_of, at));
     }
     for (std::uint32_t at = 0; at < node.any_of.count; ++at) {
-      walk(schema_.subschema_at(node.any_of, at));
+      walk(GraphAccess::subschema_at(schema_, node.any_of, at));
     }
     for (std::uint32_t at = 0; at < node.one_of.count; ++at) {
-      walk(schema_.subschema_at(node.one_of, at));
+      walk(GraphAccess::subschema_at(schema_, node.one_of, at));
     }
 
     if (by_index_) {
       if (index_ < node.prefix_items.count) {
-        add(schema_.subschema_at(node.prefix_items, static_cast<std::uint32_t>(index_)));
+        add(GraphAccess::subschema_at(schema_, node.prefix_items, static_cast<std::uint32_t>(index_)));
       } else if (node.items != no_schema) {
         add(node.items);
       }
@@ -230,8 +263,8 @@ class MemberWalker {
 
     bool matched = false;
     for (std::uint32_t at = 0; at < node.properties.count; ++at) {
-      const MemberEntry& member = schema_.member_at(node.properties, at);
-      if (schema_.key(member) == name_) {
+      const MemberEntry& member = GraphAccess::member_at(schema_, node.properties, at);
+      if (GraphAccess::key(schema_, member) == name_) {
         add(member.schema);
         matched = true;
       }
@@ -240,7 +273,7 @@ class MemberWalker {
     // and any name not declared in `properties` might still miss every pattern
     // at runtime and fall through to `additionalProperties`.
     for (std::uint32_t at = 0; at < node.pattern_properties.count; ++at) {
-      add(schema_.member_at(node.pattern_properties, at).schema);
+      add(GraphAccess::member_at(schema_, node.pattern_properties, at).schema);
     }
     if (!matched && node.additional_properties != no_schema) {
       add(node.additional_properties);
@@ -309,7 +342,7 @@ bool try_direct_property_schema(const CompiledSchema& schema, SchemaId id, std::
       out = no_schema;
       return true;
     }
-    const SchemaNode& node = schema.node(id);
+    const SchemaNode& node = GraphAccess::node(schema, id);
     if (node.dynamic_ref != no_schema || node.all_of.count != 0 || node.any_of.count != 0 || node.one_of.count != 0 ||
         node.pattern_properties.count != 0) {
       return false;
@@ -324,8 +357,8 @@ bool try_direct_property_schema(const CompiledSchema& schema, SchemaId id, std::
     const SchemaRun& props = node.properties;
     if (props.count <= 8) {
       for (std::uint32_t at = 0; at < props.count; ++at) {
-        const MemberEntry& member = schema.member_at(props, at);
-        if (schema.key(member) == name) {
+        const MemberEntry& member = GraphAccess::member_at(schema, props, at);
+        if (GraphAccess::key(schema, member) == name) {
           out = member.schema;
           return true;
         }
@@ -335,8 +368,8 @@ bool try_direct_property_schema(const CompiledSchema& schema, SchemaId id, std::
       std::uint32_t high = props.count;
       while (low < high) {
         const std::uint32_t mid = low + (high - low) / 2;
-        const MemberEntry& member = schema.member_at(props, mid);
-        const std::string_view key = schema.key(member);
+        const MemberEntry& member = GraphAccess::member_at(schema, props, mid);
+        const std::string_view key = GraphAccess::key(schema, member);
         if (key == name) {
           out = member.schema;
           return true;
@@ -364,7 +397,7 @@ bool try_direct_item_schema(const CompiledSchema& schema, SchemaId id, std::size
       out = no_schema;
       return true;
     }
-    const SchemaNode& node = schema.node(id);
+    const SchemaNode& node = GraphAccess::node(schema, id);
     if (node.dynamic_ref != no_schema || node.all_of.count != 0 || node.any_of.count != 0 || node.one_of.count != 0) {
       return false;
     }
@@ -376,13 +409,114 @@ bool try_direct_item_schema(const CompiledSchema& schema, SchemaId id, std::size
       continue;
     }
     if (index < node.prefix_items.count) {
-      out = schema.subschema_at(node.prefix_items, static_cast<std::uint32_t>(index));
+      out = GraphAccess::subschema_at(schema, node.prefix_items, static_cast<std::uint32_t>(index));
     } else {
       out = node.items;
     }
     return true;
   }
   return false;
+}
+
+ValueView default_value(const CompiledSchema& schema, SchemaId id) noexcept {
+  constexpr int kMaxRefHops = 32;
+  for (int hop = 0; hop < kMaxRefHops && schema.contains(id); ++hop) {
+    const ValueView def = schema.keyword_value(id, "default");
+    if (def.valid()) {
+      return def;
+    }
+    const SchemaNode& node = GraphAccess::node(schema, id);
+    if (node.ref != no_schema) {
+      id = node.ref;
+    } else if (node.dynamic_ref != no_schema) {
+      id = node.dynamic_ref;
+    } else {
+      break;
+    }
+  }
+  return ValueView();
+}
+
+bool SchemaView::valid() const noexcept { return schema_ != nullptr && schema_->contains(id_); }
+
+Dialect SchemaView::dialect() const noexcept {
+  if (!valid()) {
+    return Dialect::draft2020_12;
+  }
+  const ResourceId res_id = GraphAccess::node(*schema_, id_).resource_id;
+  if (res_id < schema_->resource_count()) {
+    return GraphAccess::resource(*schema_, res_id).dialect;
+  }
+  return schema_->profile().dialect;
+}
+
+std::string_view SchemaView::schema_path() const noexcept {
+  if (!valid()) {
+    return {};
+  }
+  return GraphAccess::schema_path(*schema_, GraphAccess::node(*schema_, id_));
+}
+
+TypeHint SchemaView::types() const {
+  if (!valid()) {
+    return TypeHint{};
+  }
+  return type_hint(*schema_, id_);
+}
+
+SchemaView SchemaView::property(std::string_view name) const noexcept {
+  if (!valid()) {
+    return SchemaView();
+  }
+  SchemaId target = no_schema;
+  if (try_direct_property_schema(*schema_, id_, name, target)) {
+    return schema_->view(target);
+  }
+  const std::vector<SchemaId> candidates = property_schemas(*schema_, id_, name);
+  return candidates.empty() ? SchemaView() : schema_->view(candidates.front());
+}
+
+SchemaView SchemaView::item(std::size_t index) const noexcept {
+  if (!valid()) {
+    return SchemaView();
+  }
+  SchemaId target = no_schema;
+  if (try_direct_item_schema(*schema_, id_, index, target)) {
+    return schema_->view(target);
+  }
+  const std::vector<SchemaId> candidates = item_schemas(*schema_, id_, index);
+  return candidates.empty() ? SchemaView() : schema_->view(candidates.front());
+}
+
+ValueView SchemaView::default_value() const noexcept {
+  if (!valid()) {
+    return ValueView();
+  }
+  return schema::default_value(*schema_, id_);
+}
+
+std::string_view SchemaView::title() const noexcept {
+  const ValueView v = keyword("title");
+  return v.is_string() ? v.as_string() : std::string_view();
+}
+
+std::string_view SchemaView::description() const noexcept {
+  const ValueView v = keyword("description");
+  return v.is_string() ? v.as_string() : std::string_view();
+}
+
+ValueView SchemaView::keyword(std::string_view name) const noexcept {
+  if (!valid()) {
+    return ValueView();
+  }
+  return schema_->keyword_value(id_, name);
+}
+
+ValueView SchemaView::source() const noexcept {
+  if (!valid()) {
+    return ValueView();
+  }
+  return schema_->value_view(GraphAccess::node(*schema_, id_).source);
 }
 
 }  // namespace oascpp::schema

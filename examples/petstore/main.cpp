@@ -112,7 +112,7 @@ int main(int argc, char** argv) {
   options.base_uri = std::string(kBaseUri);
   options.default_dialect = js::Dialect::openapi31;
 
-  js::SchemaCompileSession session(root_document, options);
+  js::SchemaCompileSession session(std::make_shared<const oascpp::ParsedDocument>(std::move(root_document)), options);
   const auto registered = session.add_document(kLocationUri, location_document);
   if (!registered) return report("location schema: " + registered.error().message);
 
@@ -163,7 +163,7 @@ int main(int argc, char** argv) {
     if (result.ok() && result.complete()) {
       actual = "valid";
     } else if (result.first_error() != nullptr) {
-      actual = std::string(oascpp::to_string(result.first_error_code()));
+      actual = result.first_error_code().message();
     } else {
       actual = "incomplete";
     }

@@ -12,7 +12,7 @@ oascpp::Result<int> make_result(bool success) {
   if (success) {
     return 42;
   }
-  return oascpp::Error{oascpp::ErrorCode::invalid_value, "out of range"};
+  return oascpp::Error{oascpp::CoreError::invalid_value, "out of range"};
 }
 
 }  // namespace
@@ -30,7 +30,7 @@ TEST(Oascpp, result_holds_an_error) {
 
   EXPECT_TRUE(!result.has_value());
   EXPECT_TRUE(!static_cast<bool>(result));
-  EXPECT_TRUE(result.error().code == oascpp::ErrorCode::invalid_value);
+  EXPECT_TRUE(result.error().code == oascpp::CoreError::invalid_value);
   EXPECT_EQ(result.error().message, std::string("out of range"));
 }
 
@@ -46,10 +46,10 @@ TEST(Oascpp, result_void_tracks_success) {
   EXPECT_TRUE(success.has_value());
   EXPECT_TRUE(static_cast<bool>(success));
 
-  const oascpp::Result<void> failure = oascpp::Error{oascpp::ErrorCode::parse_error, "bad input"};
+  const oascpp::Result<void> failure = oascpp::Error{oascpp::CoreError::parse_error, "bad input"};
   EXPECT_TRUE(!failure.has_value());
   EXPECT_TRUE(!static_cast<bool>(failure));
-  EXPECT_TRUE(failure.error().code == oascpp::ErrorCode::parse_error);
+  EXPECT_TRUE(failure.error().code == oascpp::CoreError::parse_error);
 }
 
 TEST(Oascpp, result_pointer_and_deref_operators) {
@@ -99,7 +99,7 @@ TEST(Oascpp, result_value_or_and_map) {
   });
   EXPECT_FALSE(called);
   ASSERT_FALSE(mapped_err.has_value());
-  EXPECT_EQ(mapped_err.error().code, oascpp::ErrorCode::invalid_value);
+  EXPECT_EQ(mapped_err.error().code, oascpp::CoreError::invalid_value);
   EXPECT_EQ(mapped_err.error().message, std::string("out of range"));
 }
 
@@ -109,8 +109,7 @@ TEST(Oascpp, result_rvalue_value_or_and_map) {
   ASSERT_NE(extracted, nullptr);
   EXPECT_EQ(*extracted, 99);
 
-  oascpp::Result<std::unique_ptr<int>> err_ptr =
-      oascpp::Error{oascpp::ErrorCode::invalid_value, "missing"};
+  oascpp::Result<std::unique_ptr<int>> err_ptr = oascpp::Error{oascpp::CoreError::invalid_value, "missing"};
   auto fallback = std::move(err_ptr).value_or(std::make_unique<int>(12));
   ASSERT_NE(fallback, nullptr);
   EXPECT_EQ(*fallback, 12);
@@ -120,8 +119,7 @@ TEST(Oascpp, result_rvalue_value_or_and_map) {
   ASSERT_TRUE(doubled.has_value());
   EXPECT_EQ(*doubled, 42);
 
-  oascpp::Result<std::unique_ptr<int>> err_map =
-      oascpp::Error{oascpp::ErrorCode::parse_error, "bad"};
+  oascpp::Result<std::unique_ptr<int>> err_map = oascpp::Error{oascpp::CoreError::parse_error, "bad"};
   bool called = false;
   auto err_mapped = std::move(err_map).map([&](std::unique_ptr<int> p) {
     called = true;
@@ -129,7 +127,7 @@ TEST(Oascpp, result_rvalue_value_or_and_map) {
   });
   EXPECT_FALSE(called);
   ASSERT_FALSE(err_mapped.has_value());
-  EXPECT_EQ(err_mapped.error().code, oascpp::ErrorCode::parse_error);
+  EXPECT_EQ(err_mapped.error().code, oascpp::CoreError::parse_error);
   EXPECT_EQ(err_mapped.error().message, std::string("bad"));
 }
 
@@ -164,14 +162,14 @@ TEST(Oascpp, decode_result_ergonomics) {
 
   oascpp::ValidationResult diags;
   oascpp::ValidationError ve;
-  ve.code = oascpp::ErrorCode::type_mismatch;
+  ve.code = oascpp::schema::SchemaError::type_mismatch;
   ve.message = "expected string";
-  diags.add_error(std::move(ve));
+  oascpp::detail::ValidationResultAccess::add_error(diags, std::move(ve));
   const auto err = oascpp::DecodeResult<std::string>::from_diagnostics(std::move(diags));
   ASSERT_FALSE(err.has_value());
   EXPECT_EQ(&err.error(), &err.diagnostics());
   ASSERT_EQ(err.error().errors().size(), 1U);
-  EXPECT_EQ(err.error().errors()[0].code, oascpp::ErrorCode::type_mismatch);
+  EXPECT_EQ(err.error().errors()[0].code, oascpp::schema::SchemaError::type_mismatch);
   EXPECT_EQ(err.value_or("default"), std::string("default"));
 
   bool called = false;
@@ -193,9 +191,9 @@ TEST(Oascpp, decode_result_rvalue_value_or_and_map) {
 
   oascpp::ValidationResult diags;
   oascpp::ValidationError ve;
-  ve.code = oascpp::ErrorCode::missing_field;
+  ve.code = oascpp::CoreError::missing_field;
   ve.message = "missing";
-  diags.add_error(std::move(ve));
+  oascpp::detail::ValidationResultAccess::add_error(diags, std::move(ve));
   auto err_ptr = oascpp::DecodeResult<std::unique_ptr<int>>::from_diagnostics(diags);
   auto fallback = std::move(err_ptr).value_or(std::make_unique<int>(8));
   ASSERT_NE(fallback, nullptr);
@@ -215,5 +213,5 @@ TEST(Oascpp, decode_result_rvalue_value_or_and_map) {
   EXPECT_FALSE(called);
   ASSERT_FALSE(mapped_err.has_value());
   ASSERT_EQ(mapped_err.error().errors().size(), 1U);
-  EXPECT_EQ(mapped_err.error().errors()[0].code, oascpp::ErrorCode::missing_field);
+  EXPECT_EQ(mapped_err.error().errors()[0].code, oascpp::CoreError::missing_field);
 }

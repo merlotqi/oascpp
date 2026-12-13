@@ -15,10 +15,9 @@
  * once, with a hint about the search scope.
  */
 
-#include <oascpp/schema/compiler.hpp>
-
 #include "../../detail/json_pointer_nav.hpp"
 #include "../../detail/uri.hpp"
+#include "compiler_impl.hpp"
 
 namespace oascpp::schema {
 namespace {
@@ -32,7 +31,7 @@ constexpr const char* kDeferredScopeHint = "; anchors and $id resources are only
 [[nodiscard]] SchemaId SchemaCompiler::resolve_reference(std::string_view ref, ResourceId current_resource,
                                                          bool dynamic) {
   if (ref.empty()) {
-    fail(ErrorCode::unresolved_reference, "empty $ref");
+    fail(oascpp::schema::SchemaError::unresolved_reference, "empty $ref");
     return no_schema;
   }
 
@@ -69,14 +68,15 @@ constexpr const char* kDeferredScopeHint = "; anchors and $id resources are only
           pending_refs_.push_back({filling_node_, current_resource, std::string(ref), dynamic});
           return no_schema;
         }
-        fail(ErrorCode::unresolved_reference,
+        fail(oascpp::schema::SchemaError::unresolved_reference,
              "cannot resolve external reference: " + std::string(ref) + kDeferredScopeHint);
         return no_schema;
       }
     }
   }
   if (target_resource >= schema_.resources_.size()) {
-    fail(ErrorCode::unresolved_reference, "reference target resource is missing: " + std::string(ref));
+    fail(oascpp::schema::SchemaError::unresolved_reference,
+         "reference target resource is missing: " + std::string(ref));
     return no_schema;
   }
 
@@ -90,7 +90,7 @@ constexpr const char* kDeferredScopeHint = "; anchors and $id resources are only
   if (fragment.front() == '/') {
     const ValueView target = oascpp::detail::resolve_pointer_fragment(resource_root, fragment);
     if (!target.valid()) {
-      fail(ErrorCode::unresolved_reference, "cannot resolve reference: " + std::string(ref));
+      fail(oascpp::schema::SchemaError::unresolved_reference, "cannot resolve reference: " + std::string(ref));
       return no_schema;
     }
     return compile_schema_in(resource.doc_index, target);
@@ -102,7 +102,7 @@ constexpr const char* kDeferredScopeHint = "; anchors and $id resources are only
       pending_refs_.push_back({filling_node_, current_resource, std::string(ref), dynamic});
       return no_schema;
     }
-    fail(ErrorCode::unresolved_reference, "unknown anchor: " + std::string(ref) + kDeferredScopeHint);
+    fail(oascpp::schema::SchemaError::unresolved_reference, "unknown anchor: " + std::string(ref) + kDeferredScopeHint);
     return no_schema;
   }
   return compile_schema_in(anchor_target.doc_index, schema_.value_view(anchor_target));
@@ -118,13 +118,13 @@ constexpr const char* kDeferredScopeHint = "; anchors and $id resources are only
     const std::string canonical = oascpp::detail::canonical_uri(base_uri);
     const auto known = resource_by_uri_.find(canonical);
     if (known == resource_by_uri_.end()) {
-      fail(ErrorCode::unresolved_reference, "unknown base URI: " + std::string(base_uri));
+      fail(oascpp::schema::SchemaError::unresolved_reference, "unknown base URI: " + std::string(base_uri));
       return no_schema;
     }
     current = known->second;
   }
   if (current == no_resource) {
-    fail(ErrorCode::unresolved_reference, "session has no schema resource for the base URI");
+    fail(oascpp::schema::SchemaError::unresolved_reference, "session has no schema resource for the base URI");
     return no_schema;
   }
   return resolve_reference(ref, current);
@@ -135,7 +135,7 @@ constexpr const char* kDeferredScopeHint = "; anchors and $id resources are only
   out_dispatch = false;
   out_dynamic_anchor.clear();
   if (ref.empty()) {
-    fail(ErrorCode::unresolved_reference, "empty $dynamicRef");
+    fail(oascpp::schema::SchemaError::unresolved_reference, "empty $dynamicRef");
     return no_schema;
   }
 

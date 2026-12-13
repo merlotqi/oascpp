@@ -12,7 +12,6 @@
 namespace {
 
 namespace js = oascpp::schema;
-using oascpp::ErrorCode;
 using oascpp_test::Json;
 using oascpp_test::make_document;
 
@@ -43,7 +42,7 @@ TEST(Oascpp, schema_reports_missing_required_property) {
   const auto document = make_document(Json::object({{"age", 3}}));
   const oascpp::ValidationResult result = schema.validate(document.root());
   EXPECT_TRUE(!result.ok());
-  EXPECT_TRUE(result.first_error_code() == ErrorCode::object_required);
+  EXPECT_TRUE(result.first_error_code() == oascpp::schema::SchemaError::object_required);
   EXPECT_TRUE(result.first_error()->instance_path.to_string() == "/name");
 }
 
@@ -55,7 +54,7 @@ TEST(Oascpp, schema_reports_nested_type_mismatch) {
   const auto document = make_document(Json::object({{"age", "three"}}));
   const oascpp::ValidationResult result = schema.validate(document.root());
   EXPECT_TRUE(!result.ok());
-  EXPECT_TRUE(result.first_error_code() == ErrorCode::type_mismatch);
+  EXPECT_TRUE(result.first_error_code() == oascpp::schema::SchemaError::type_mismatch);
   EXPECT_TRUE(result.first_error()->instance_path.to_string() == "/age");
   EXPECT_TRUE(result.first_error()->schema_path.to_string() == "/properties/age/type");
 }
@@ -82,13 +81,15 @@ TEST(Oascpp, schema_checks_numeric_bounds) {
   EXPECT_TRUE(schema.validate(valid.root()).ok());
 
   const auto too_small = make_document(Json(-2));
-  EXPECT_TRUE(schema.validate(too_small.root()).first_error_code() == ErrorCode::numeric_minimum);
+  EXPECT_TRUE(schema.validate(too_small.root()).first_error_code() == oascpp::schema::SchemaError::numeric_minimum);
 
   const auto at_exclusive_maximum = make_document(Json(10));
-  EXPECT_TRUE(schema.validate(at_exclusive_maximum.root()).first_error_code() == ErrorCode::numeric_exclusive_maximum);
+  EXPECT_TRUE(schema.validate(at_exclusive_maximum.root()).first_error_code() ==
+              oascpp::schema::SchemaError::numeric_exclusive_maximum);
 
   const auto not_a_multiple = make_document(Json(7));
-  EXPECT_TRUE(schema.validate(not_a_multiple.root()).first_error_code() == ErrorCode::numeric_multiple_of);
+  EXPECT_TRUE(schema.validate(not_a_multiple.root()).first_error_code() ==
+              oascpp::schema::SchemaError::numeric_multiple_of);
 }
 
 TEST(Oascpp, schema_compares_large_integer_bounds_exactly) {
@@ -96,18 +97,20 @@ TEST(Oascpp, schema_compares_large_integer_bounds_exactly) {
   const auto below = make_document(Json(9007199254740992LL));
   const auto equal = make_document(Json(9007199254740993LL));
 
-  EXPECT_TRUE(schema.validate(below.root()).first_error_code() == ErrorCode::numeric_minimum);
+  EXPECT_TRUE(schema.validate(below.root()).first_error_code() == oascpp::schema::SchemaError::numeric_minimum);
   EXPECT_TRUE(schema.validate(equal.root()).ok());
 }
 
 TEST(Oascpp, schema_multiple_of_uses_exact_integer_arithmetic_and_tight_real_tolerance) {
   const js::Schema integer_schema = compile_or_fail(Json::object({{"multipleOf", 3}}));
   const auto large_non_multiple = make_document(Json(9007199254740994LL));
-  EXPECT_TRUE(integer_schema.validate(large_non_multiple.root()).first_error_code() == ErrorCode::numeric_multiple_of);
+  EXPECT_TRUE(integer_schema.validate(large_non_multiple.root()).first_error_code() ==
+              oascpp::schema::SchemaError::numeric_multiple_of);
 
   const js::Schema real_schema = compile_or_fail(Json::object({{"multipleOf", 1.0}}));
   const auto fractional = make_document(Json(1000000000.5));
-  EXPECT_TRUE(real_schema.validate(fractional.root()).first_error_code() == ErrorCode::numeric_multiple_of);
+  EXPECT_TRUE(real_schema.validate(fractional.root()).first_error_code() ==
+              oascpp::schema::SchemaError::numeric_multiple_of);
 
   const js::Schema decimal_schema = compile_or_fail(Json::object({{"multipleOf", 0.1}}));
   const auto decimal_multiple = make_document(Json(0.3));
@@ -174,7 +177,7 @@ TEST(Oascpp, schema_empty_enum_matches_nothing_and_invalid_compiled_schema) {
   const auto any_value = make_document(Json(1));
   const auto enum_result = empty_enum.validate(any_value.root());
   EXPECT_TRUE(!enum_result.ok());
-  EXPECT_TRUE(enum_result.first_error_code() == ErrorCode::enum_mismatch);
+  EXPECT_TRUE(enum_result.first_error_code() == oascpp::schema::SchemaError::enum_mismatch);
 
   const js::Schema invalid;
   EXPECT_TRUE(invalid.document().empty());
@@ -183,7 +186,7 @@ TEST(Oascpp, schema_empty_enum_matches_nothing_and_invalid_compiled_schema) {
   const auto instance = make_document(Json(1));
   const auto result = invalid.validate(instance.root());
   EXPECT_TRUE(!result.ok());
-  EXPECT_TRUE(result.first_error_code() == ErrorCode::schema_invalid);
+  EXPECT_TRUE(result.first_error_code() == oascpp::schema::SchemaError::schema_invalid);
 }
 
 TEST(Oascpp, schema_counts_utf8_code_points) {
@@ -198,7 +201,7 @@ TEST(Oascpp, schema_counts_utf8_code_points) {
   EXPECT_TRUE(schema.validate(valid.root()).ok());
 
   const auto too_long = make_document(Json("hello!"));
-  EXPECT_TRUE(schema.validate(too_long.root()).first_error_code() == ErrorCode::string_max_length);
+  EXPECT_TRUE(schema.validate(too_long.root()).first_error_code() == oascpp::schema::SchemaError::string_max_length);
 }
 
 TEST(Oascpp, schema_checks_array_prefix_and_items) {
@@ -218,7 +221,7 @@ TEST(Oascpp, schema_checks_array_prefix_and_items) {
   EXPECT_TRUE(prefix_result.first_error()->instance_path.to_string() == "/0");
 
   const auto too_short = make_document(Json::array({1}));
-  EXPECT_TRUE(schema.validate(too_short.root()).first_error_code() == ErrorCode::array_min_items);
+  EXPECT_TRUE(schema.validate(too_short.root()).first_error_code() == oascpp::schema::SchemaError::array_min_items);
 }
 
 TEST(Oascpp, schema_rejects_duplicate_items) {
@@ -228,7 +231,7 @@ TEST(Oascpp, schema_rejects_duplicate_items) {
   }));
 
   const auto duplicate = make_document(Json::array({1, 2, 1}));
-  EXPECT_TRUE(schema.validate(duplicate.root()).first_error_code() == ErrorCode::array_unique_items);
+  EXPECT_TRUE(schema.validate(duplicate.root()).first_error_code() == oascpp::schema::SchemaError::array_unique_items);
 
   // 1 and 1.0 are the same JSON number.
   const auto numeric_duplicate = make_document(Json::array({1, 1.0}));
@@ -247,10 +250,10 @@ TEST(Oascpp, schema_composition_keywords) {
   EXPECT_TRUE(schema.validate(valid.root()).ok());
 
   const auto no_branch = make_document(Json::object({{"c", 1}}));
-  EXPECT_TRUE(schema.validate(no_branch.root()).first_error_code() == ErrorCode::composition_any_of);
+  EXPECT_TRUE(schema.validate(no_branch.root()).first_error_code() == oascpp::schema::SchemaError::composition_any_of);
 
   const auto forbidden = make_document(Json::object({{"a", 1}, {"forbidden", true}}));
-  EXPECT_TRUE(schema.validate(forbidden.root()).first_error_code() == ErrorCode::composition_not);
+  EXPECT_TRUE(schema.validate(forbidden.root()).first_error_code() == oascpp::schema::SchemaError::composition_not);
 }
 
 TEST(Oascpp, schema_enum_and_const) {
@@ -262,11 +265,11 @@ TEST(Oascpp, schema_enum_and_const) {
   EXPECT_TRUE(schema.validate(valid.root()).ok());
 
   const auto invalid = make_document(Json("blue"));
-  EXPECT_TRUE(schema.validate(invalid.root()).first_error_code() == ErrorCode::enum_mismatch);
+  EXPECT_TRUE(schema.validate(invalid.root()).first_error_code() == oascpp::schema::SchemaError::enum_mismatch);
 
   const js::Schema const_schema = compile_or_fail(Json::object({{"const", "fixed"}}));
   const auto wrong = make_document(Json("other"));
-  EXPECT_TRUE(const_schema.validate(wrong.root()).first_error_code() == ErrorCode::const_mismatch);
+  EXPECT_TRUE(const_schema.validate(wrong.root()).first_error_code() == oascpp::schema::SchemaError::const_mismatch);
 }
 
 TEST(Oascpp, schema_resolves_recursive_refs) {
@@ -285,7 +288,7 @@ TEST(Oascpp, schema_resolves_recursive_refs) {
   const auto invalid = make_document(Json::object({{"next", Json(3)}}));
   const auto result = schema.validate(invalid.root());
   EXPECT_TRUE(!result.ok());
-  EXPECT_TRUE(result.first_error_code() == ErrorCode::type_mismatch);
+  EXPECT_TRUE(result.first_error_code() == oascpp::schema::SchemaError::type_mismatch);
   EXPECT_TRUE(result.first_error()->instance_path.to_string() == "/next");
 }
 
@@ -308,7 +311,7 @@ TEST(Oascpp, schema_pattern_needs_a_matcher) {
     return !candidate.empty() && candidate.front() == 'a' && candidate.find('b') == std::string_view::npos;
   };
   const auto with_matcher = without_matcher.validate(instance.root(), options);
-  EXPECT_TRUE(with_matcher.first_error_code() == ErrorCode::string_pattern);
+  EXPECT_TRUE(with_matcher.first_error_code() == oascpp::schema::SchemaError::string_pattern);
   EXPECT_TRUE(with_matcher.complete());
 }
 
@@ -352,17 +355,17 @@ TEST(Oascpp, schema_enforces_unevaluated_keywords) {
 TEST(Oascpp, schema_compile_rejects_bad_input) {
   const auto unknown_type = js::Schema::compile(make_document(Json::object({{"type", "nope"}})));
   EXPECT_TRUE(!unknown_type.has_value());
-  EXPECT_TRUE(unknown_type.error().code == ErrorCode::schema_invalid);
+  EXPECT_TRUE(unknown_type.error().code == oascpp::schema::SchemaError::schema_invalid);
 
   const auto bad_reference = js::Schema::compile(make_document(Json::object({{"$ref", "#/$defs/missing"}})));
   EXPECT_TRUE(!bad_reference.has_value());
-  EXPECT_TRUE(bad_reference.error().code == ErrorCode::unresolved_reference);
+  EXPECT_TRUE(bad_reference.error().code == oascpp::schema::SchemaError::unresolved_reference);
 
   js::CompileOptions options;
   options.dialect = js::Dialect::draft4;
   const auto unsupported = js::Schema::compile(make_document(Json::object({{"type", "string"}})), options);
   EXPECT_TRUE(!unsupported.has_value());
-  EXPECT_TRUE(unsupported.error().code == ErrorCode::unsupported_dialect);
+  EXPECT_TRUE(unsupported.error().code == oascpp::schema::SchemaError::unsupported_dialect);
 }
 
 TEST(Oascpp, schema_boolean_schemas) {
@@ -398,19 +401,19 @@ TEST(Oascpp, schema_binary_searches_large_property_maps) {
   const auto bad_first = make_document(Json::object({{"prop_00", "wrong"}}));
   const auto bad_first_result = schema.validate(bad_first.root());
   EXPECT_TRUE(!bad_first_result.ok());
-  EXPECT_TRUE(bad_first_result.first_error_code() == ErrorCode::type_mismatch);
+  EXPECT_TRUE(bad_first_result.first_error_code() == oascpp::schema::SchemaError::type_mismatch);
   EXPECT_TRUE(bad_first_result.first_error()->instance_path.to_string() == "/prop_00");
 
   const auto bad_middle = make_document(Json::object({{"prop_15", "wrong"}}));
   const auto bad_middle_result = schema.validate(bad_middle.root());
   EXPECT_TRUE(!bad_middle_result.ok());
-  EXPECT_TRUE(bad_middle_result.first_error_code() == ErrorCode::type_mismatch);
+  EXPECT_TRUE(bad_middle_result.first_error_code() == oascpp::schema::SchemaError::type_mismatch);
   EXPECT_TRUE(bad_middle_result.first_error()->instance_path.to_string() == "/prop_15");
 
   const auto bad_last = make_document(Json::object({{"prop_31", "wrong"}}));
   const auto bad_last_result = schema.validate(bad_last.root());
   EXPECT_TRUE(!bad_last_result.ok());
-  EXPECT_TRUE(bad_last_result.first_error_code() == ErrorCode::type_mismatch);
+  EXPECT_TRUE(bad_last_result.first_error_code() == oascpp::schema::SchemaError::type_mismatch);
   EXPECT_TRUE(bad_last_result.first_error()->instance_path.to_string() == "/prop_31");
 
   const auto unknown = make_document(Json::object({{"prop_99", 99}}));

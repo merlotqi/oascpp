@@ -50,7 +50,7 @@ bool ValidationRun::check_unevaluated_properties(const SchemaNode& node, ValueVi
   // Without a matcher we cannot tell which properties patternProperties covered,
   // so claiming they are unevaluated would be a false failure.
   if (has_keyword(node.present, Keyword::pattern_properties) && !options_.pattern_matcher) {
-    result_.mark_incomplete();
+    oascpp::detail::ValidationResultAccess::mark_incomplete(result_);
     return true;
   }
 

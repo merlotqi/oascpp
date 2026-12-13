@@ -88,7 +88,7 @@ ValidationResult make_error_result(const Error& error) {
   ValidationError validation_error;
   validation_error.code = error.code;
   validation_error.message = error.message;
-  result.add_error(std::move(validation_error));
+  oascpp::detail::ValidationResultAccess::add_error(result, std::move(validation_error));
   return result;
 }
 
@@ -218,11 +218,12 @@ const DecodeOptions& Document::default_decode_options() const noexcept { return 
 
 Result<Target> Document::schema_target(std::string_view schema_name) const {
   if (!valid()) {
-    return Error{ErrorCode::schema_invalid, "OpenAPI document is not valid"};
+    return Error{oascpp::schema::SchemaError::schema_invalid, "OpenAPI document is not valid"};
   }
   const schema::SchemaId id = find_schema(schema_name);
   if (id == schema::no_schema) {
-    return Error{ErrorCode::schema_invalid, "Component schema not found: " + std::string(schema_name)};
+    return Error{oascpp::schema::SchemaError::schema_invalid,
+                 "Component schema not found: " + std::string(schema_name)};
   }
   return Target(this, id, schema::AccessMode::none);
 }
@@ -230,7 +231,7 @@ Result<Target> Document::schema_target(std::string_view schema_name) const {
 Result<OperationView> Document::operation(std::string_view operation_id) const {
   const Operation* op = find_operation(operation_id);
   if (op == nullptr) {
-    return Error{ErrorCode::route_not_found, "Operation not found: " + std::string(operation_id)};
+    return Error{oascpp::openapi::OpenApiError::route_not_found, "Operation not found: " + std::string(operation_id)};
   }
   return OperationView(this, op);
 }
@@ -238,7 +239,7 @@ Result<OperationView> Document::operation(std::string_view operation_id) const {
 Result<OperationView> Document::operation(std::string_view method, std::string_view path_template) const {
   const Operation* op = find_operation(method, path_template);
   if (op == nullptr) {
-    return Error{ErrorCode::route_not_found,
+    return Error{oascpp::openapi::OpenApiError::route_not_found,
                  "Operation not found: " + std::string(method) + " " + std::string(path_template)};
   }
   return OperationView(this, op);
@@ -246,14 +247,14 @@ Result<OperationView> Document::operation(std::string_view method, std::string_v
 
 ValidationResult Target::validate(ValueView instance) const {
   if (!valid()) {
-    return make_error_result(Error{ErrorCode::schema_invalid, "OpenAPI target is not valid"});
+    return make_error_result(Error{oascpp::schema::SchemaError::schema_invalid, "OpenAPI target is not valid"});
   }
   return schema::validate(doc_->schemas(), schema_id_, instance, doc_->default_validation_options(default_access_));
 }
 
 ValidationResult Target::validate(ValueView instance, schema::ValidationOptions options) const {
   if (!valid()) {
-    return make_error_result(Error{ErrorCode::schema_invalid, "OpenAPI target is not valid"});
+    return make_error_result(Error{oascpp::schema::SchemaError::schema_invalid, "OpenAPI target is not valid"});
   }
   if (options.access_mode == schema::AccessMode::none) {
     options.access_mode = default_access_;
@@ -263,36 +264,38 @@ ValidationResult Target::validate(ValueView instance, schema::ValidationOptions 
 
 Result<Target> OperationView::request_body(std::string_view media_type) const {
   if (!valid()) {
-    return Error{ErrorCode::route_not_found, "Operation not found"};
+    return Error{oascpp::openapi::OpenApiError::route_not_found, "Operation not found"};
   }
   if (!op_->request_body.has_value()) {
-    return Error{ErrorCode::request_body_missing, "Operation has no request body"};
+    return Error{oascpp::openapi::OpenApiError::request_body_missing, "Operation has no request body"};
   }
   const MediaType* mt = op_->request_body->find_media_type(media_type);
   if (mt == nullptr) {
-    return Error{ErrorCode::media_type_unsupported, "Unsupported request media type: " + std::string(media_type)};
+    return Error{oascpp::openapi::OpenApiError::media_type_unsupported,
+                 "Unsupported request media type: " + std::string(media_type)};
   }
   if (mt->schema == schema::no_schema) {
-    return Error{ErrorCode::schema_invalid, "Request media type has no schema"};
+    return Error{oascpp::schema::SchemaError::schema_invalid, "Request media type has no schema"};
   }
   return Target(doc_, mt->schema, schema::AccessMode::request);
 }
 
 Result<Target> OperationView::response(int status_code, std::string_view media_type) const {
   if (!valid()) {
-    return Error{ErrorCode::route_not_found, "Operation not found"};
+    return Error{oascpp::openapi::OpenApiError::route_not_found, "Operation not found"};
   }
   const Response* resp = op_->find_response(status_code);
   if (resp == nullptr) {
-    return Error{ErrorCode::response_status_unmatched,
+    return Error{oascpp::openapi::OpenApiError::response_status_unmatched,
                  "No matching response for status code " + std::to_string(status_code)};
   }
   const MediaType* mt = resp->find_media_type(media_type);
   if (mt == nullptr) {
-    return Error{ErrorCode::media_type_unsupported, "Unsupported response media type: " + std::string(media_type)};
+    return Error{oascpp::openapi::OpenApiError::media_type_unsupported,
+                 "Unsupported response media type: " + std::string(media_type)};
   }
   if (mt->schema == schema::no_schema) {
-    return Error{ErrorCode::schema_invalid, "Response media type has no schema"};
+    return Error{oascpp::schema::SchemaError::schema_invalid, "Response media type has no schema"};
   }
   return Target(doc_, mt->schema, schema::AccessMode::response);
 }
@@ -301,36 +304,38 @@ Result<Target> OperationView::response(int status_code, std::string_view media_t
 // to the whole-body schema, which would validate the wrong unit of data.
 Result<Target> OperationView::request_item(std::string_view media_type) const {
   if (!valid()) {
-    return Error{ErrorCode::route_not_found, "Operation not found"};
+    return Error{oascpp::openapi::OpenApiError::route_not_found, "Operation not found"};
   }
   if (!op_->request_body.has_value()) {
-    return Error{ErrorCode::request_body_missing, "Operation has no request body"};
+    return Error{oascpp::openapi::OpenApiError::request_body_missing, "Operation has no request body"};
   }
   const MediaType* mt = op_->request_body->find_media_type(media_type);
   if (mt == nullptr) {
-    return Error{ErrorCode::media_type_unsupported, "Unsupported request media type: " + std::string(media_type)};
+    return Error{oascpp::openapi::OpenApiError::media_type_unsupported,
+                 "Unsupported request media type: " + std::string(media_type)};
   }
   if (mt->item_schema == schema::no_schema) {
-    return Error{ErrorCode::schema_invalid, "media type has no itemSchema"};
+    return Error{oascpp::schema::SchemaError::schema_invalid, "media type has no itemSchema"};
   }
   return Target(doc_, mt->item_schema, schema::AccessMode::request);
 }
 
 Result<Target> OperationView::response_item(int status_code, std::string_view media_type) const {
   if (!valid()) {
-    return Error{ErrorCode::route_not_found, "Operation not found"};
+    return Error{oascpp::openapi::OpenApiError::route_not_found, "Operation not found"};
   }
   const Response* resp = op_->find_response(status_code);
   if (resp == nullptr) {
-    return Error{ErrorCode::response_status_unmatched,
+    return Error{oascpp::openapi::OpenApiError::response_status_unmatched,
                  "No matching response for status code " + std::to_string(status_code)};
   }
   const MediaType* mt = resp->find_media_type(media_type);
   if (mt == nullptr) {
-    return Error{ErrorCode::media_type_unsupported, "Unsupported response media type: " + std::string(media_type)};
+    return Error{oascpp::openapi::OpenApiError::media_type_unsupported,
+                 "Unsupported response media type: " + std::string(media_type)};
   }
   if (mt->item_schema == schema::no_schema) {
-    return Error{ErrorCode::schema_invalid, "media type has no itemSchema"};
+    return Error{oascpp::schema::SchemaError::schema_invalid, "media type has no itemSchema"};
   }
   return Target(doc_, mt->item_schema, schema::AccessMode::response);
 }

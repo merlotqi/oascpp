@@ -19,15 +19,11 @@
 namespace oascpp::schema {
 
 Result<Schema> Schema::compile(ParsedDocument document, const CompileOptions& options) {
-  Schema schema;
-  // Keep the root document alive in the wrapper: CompiledSchema borrows its
-  // nodes by raw pointer and must not outlive them.
-  schema.documents_.push_back(std::make_shared<const ParsedDocument>(std::move(document)));
-  const ParsedDocument& root_document = *schema.documents_.front();
-  Result<CompiledSchema> compiled = SchemaCompiler::compile(root_document, root_document.root(), options);
+  Result<CompiledSchema> compiled = compile_schema(std::move(document), options);
   if (!compiled) {
     return compiled.error();
   }
+  Schema schema;
   schema.compiled_ = std::move(compiled.value());
   return schema;
 }
@@ -36,14 +32,9 @@ bool Schema::valid() const noexcept { return compiled_.valid(); }
 
 const CompiledSchema& Schema::compiled() const noexcept { return compiled_; }
 
-const ParsedDocument& Schema::document() const noexcept {
-  static const ParsedDocument empty_document;
-  return documents_.empty() || documents_.front() == nullptr ? empty_document : *documents_.front();
-}
+const ParsedDocument& Schema::document() const noexcept { return compiled_.document(); }
 
-ValueView Schema::root() const noexcept {
-  return documents_.empty() || documents_.front() == nullptr ? ValueView() : documents_.front()->root();
-}
+ValueView Schema::root() const noexcept { return compiled_.document().root(); }
 
 ValidationResult Schema::validate(ValueView instance, ValidationOptions options) const {
   return schema::validate(compiled_, instance, std::move(options));

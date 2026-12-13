@@ -9,6 +9,7 @@
 #include <functional>
 #include <oascpp/error.hpp>
 #include <oascpp/schema/compiled_schema.hpp>
+#include <oascpp/schema/error.hpp>
 #include <oascpp/schema/output.hpp>
 #include <oascpp/value.hpp>
 #include <string_view>
@@ -37,8 +38,8 @@ enum class AccessMode : std::uint8_t {
  *       caps stored diagnostics but never turns a failure into a pass.
  */
 struct ValidationOptions {
-  /** @brief Maximum schema/instance nesting depth; exceeding it reports schema_invalid. */
-  std::size_t max_depth = 512;
+  /** @brief Maximum schema/instance nesting depth; exceeding it reports max_depth_exceeded. */
+  std::size_t max_depth = 256;
   /** @brief Maximum number of stored diagnostics; validity is still tracked. */
   std::size_t max_errors = 100;
   PatternMatcher pattern_matcher;
@@ -64,7 +65,7 @@ class Validator {
   [[nodiscard]] ValidationResult validate(ValueView instance) const;
 
   // Validates against a named entry of the graph instead of its root. A handle
-  // outside the graph reports ErrorCode::schema_invalid.
+  // outside the graph reports oascpp::schema::SchemaError::schema_invalid.
   [[nodiscard]] ValidationResult validate(SchemaId entry, ValueView instance) const;
 
   // Same pass as validate(), plus the annotation log and optional output tree.

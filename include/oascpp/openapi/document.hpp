@@ -23,6 +23,7 @@
 #include <memory>
 #include <oascpp/binding.hpp>
 #include <oascpp/error.hpp>
+#include <oascpp/openapi/error.hpp>
 #include <oascpp/openapi/model.hpp>
 #include <oascpp/result.hpp>
 #include <oascpp/schema/compiled_schema.hpp>

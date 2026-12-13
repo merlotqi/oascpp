@@ -44,7 +44,7 @@ class Bindings {
     static_assert(!std::is_const_v<T> && !std::is_volatile_v<T> && !std::is_reference_v<T>,
                   "bound type must be an unqualified non-reference type");
     if (decoders_.find(typeid(T)) != decoders_.end() || custom_decoders_.find(typeid(T)) != custom_decoders_.end()) {
-      return Error{ErrorCode::invalid_value, "C++ type is already registered"};
+      return Error{CoreError::invalid_value, "C++ type is already registered"};
     }
     auto owned_fields = std::make_tuple(own_field(fields)...);
     const auto decode = [owned_fields = std::move(owned_fields)](const Bindings& bindings,
@@ -56,9 +56,8 @@ class Bindings {
       auto& output = *static_cast<T*>(destination);
       static_cast<void>(output);
       bool ok = true;
-      std::apply(
-          [&](const auto&... f) { ((ok = bindings.decode_member(context, input, output, f) && ok), ...); },
-          owned_fields);
+      std::apply([&](const auto&... f) { ((ok = bindings.decode_member(context, input, output, f) && ok), ...); },
+                 owned_fields);
       return ok;
     };
     const auto verify = [](const Bindings& bindings, std::vector<std::type_index>& visited) -> Result<void> {
@@ -83,7 +82,7 @@ class Bindings {
                   "bound type must be an unqualified non-reference type");
     static_assert(std::is_enum_v<E>, "bind_enum requires an enum type");
     if (decoders_.find(typeid(E)) != decoders_.end() || custom_decoders_.find(typeid(E)) != custom_decoders_.end()) {
-      return Error{ErrorCode::invalid_value, "C++ type is already registered"};
+      return Error{CoreError::invalid_value, "C++ type is already registered"};
     }
     std::vector<std::pair<std::string, E>> table;
     table.reserve(entries.size());
@@ -93,7 +92,8 @@ class Bindings {
     const auto decode = [table = std::move(table)](const Bindings&, detail::DecodeContext& context, ValueView input,
                                                    void* destination) {
       if (!input.is_string()) {
-        return context.report(ErrorCode::type_mismatch, "expected a string for enum", input, "string");
+        return context.report(oascpp::schema::SchemaError::type_mismatch, "expected a string for enum", input,
+                              "string");
       }
       const std::string_view text = input.as_string();
       for (const auto& entry : table) {
@@ -102,7 +102,7 @@ class Bindings {
           return true;
         }
       }
-      return context.report(ErrorCode::enum_mismatch, "unknown enum value", input);
+      return context.report(oascpp::schema::SchemaError::enum_mismatch, "unknown enum value", input);
     };
     decoders_.emplace(typeid(E), decode);
     return Result<void>{};
@@ -115,7 +115,7 @@ class Bindings {
                   "bound type must be an unqualified non-reference type");
     static_assert(!detail::is_bound_optional<T>, "bind_custom registers T directly, not std::optional<T>");
     if (custom_decoders_.find(typeid(T)) != custom_decoders_.end() || decoders_.find(typeid(T)) != decoders_.end()) {
-      return Error{ErrorCode::invalid_value, "C++ type is already registered"};
+      return Error{CoreError::invalid_value, "C++ type is already registered"};
     }
     auto fn = std::make_shared<std::decay_t<Fn>>(std::forward<Fn>(decoder));
     const auto decode = [fn = std::move(fn)](const Bindings&, detail::DecodeContext& context, ValueView input,
@@ -152,7 +152,7 @@ class Bindings {
                   "variant_case / variant_default type must be an alternative of Variant");
     if (decoders_.find(typeid(Variant)) != decoders_.end() ||
         custom_decoders_.find(typeid(Variant)) != custom_decoders_.end()) {
-      return Error{ErrorCode::invalid_value, "C++ type is already registered"};
+      return Error{CoreError::invalid_value, "C++ type is already registered"};
     }
     std::vector<std::string_view> seen_tags;
     seen_tags.reserve(sizeof...(Cases));
@@ -172,7 +172,7 @@ class Bindings {
     };
     (check_case(cases), ...);
     if (duplicate_tag) {
-      return Error{ErrorCode::invalid_value, "duplicate discriminator tag"};
+      return Error{CoreError::invalid_value, "duplicate discriminator tag"};
     }
     auto owned_cases = std::make_tuple(own_variant_case(cases)...);
     const auto decode = [prop = std::string(discriminator_property), owned_cases = std::move(owned_cases)](
@@ -180,7 +180,7 @@ class Bindings {
                             void* destination) {
       constexpr bool has_default = (detail::is_variant_default<Cases> || ...);
       if (!input.is_object()) {
-        return context.report(ErrorCode::type_mismatch, "expected an object", input, "object");
+        return context.report(oascpp::schema::SchemaError::type_mismatch, "expected an object", input, "object");
       }
       [[maybe_unused]] const auto try_default = [&]() -> bool {
         bool ok = false;
@@ -208,14 +208,15 @@ class Bindings {
           return try_default();
         } else {
           context.push_key(prop);
-          context.report(ErrorCode::missing_field, "discriminator property is missing", disc);
+          context.report(CoreError::missing_field, "discriminator property is missing", disc);
           context.pop_back();
           return false;
         }
       }
       if (!disc.is_string()) {
         context.push_key(prop);
-        context.report(ErrorCode::type_mismatch, "discriminator property must be a string", disc, "string");
+        context.report(oascpp::schema::SchemaError::type_mismatch, "discriminator property must be a string", disc,
+                       "string");
         context.pop_back();
         return false;
       }
@@ -250,7 +251,7 @@ class Bindings {
           return try_default();
         } else {
           context.push_key(prop);
-          context.report(ErrorCode::enum_mismatch, "unknown discriminator value", disc);
+          context.report(oascpp::schema::SchemaError::enum_mismatch, "unknown discriminator value", disc);
           context.pop_back();
           return false;
         }
@@ -269,7 +270,7 @@ class Bindings {
 
   /**
    * @brief Verifies at startup that T and every reachable nested type are registered.
-   * @return Empty Result on success, or ErrorCode::binding_not_registered on the first missing type.
+   * @return Empty Result on success, or BindingError::not_registered on the first missing type.
    */
   template <class T>
   [[nodiscard]] Result<void> verify() const {
@@ -389,7 +390,7 @@ class Bindings {
         return verify_type<typename T::mapped_type>(visited);
       } else if constexpr (std::is_enum_v<T>) {
         if (decoders_.find(typeid(T)) == decoders_.end()) {
-          return Error{ErrorCode::binding_not_registered, "C++ enum type has no registered binding"};
+          return Error{BindingError::not_registered, "C++ enum type has no registered binding"};
         }
         return Result<void>{};
       } else if constexpr (detail::is_bound_variant<T>) {
@@ -407,7 +408,7 @@ class Bindings {
         static_assert(std::is_class_v<T>, "Unsupported oascpp binding type");
         const std::type_index key(typeid(T));
         if (decoders_.find(key) == decoders_.end()) {
-          return Error{ErrorCode::binding_not_registered, "C++ type has no registered object binding"};
+          return Error{BindingError::not_registered, "C++ type has no registered object binding"};
         }
         if (contains_type(visited, key)) {
           return Result<void>{};
@@ -466,7 +467,7 @@ class Bindings {
     static_assert(!std::is_const_v<T> && !std::is_volatile_v<T> && !std::is_reference_v<T>,
                   "bound type must be an unqualified non-reference type");
     if (!input.valid() && !detail::is_bound_optional<T>) {
-      return context.report(ErrorCode::missing_field, "value needed by the C++ binding is missing", input);
+      return context.report(CoreError::missing_field, "value needed by the C++ binding is missing", input);
     }
     if constexpr (detail::is_bound_optional<T>) {
       if (!input.valid() || input.is_null()) {
@@ -481,40 +482,40 @@ class Bindings {
       }
       if constexpr (std::is_same_v<T, bool>) {
         if (!input.is_boolean()) {
-          return context.report(ErrorCode::type_mismatch, "expected a boolean", input, "boolean");
+          return context.report(oascpp::schema::SchemaError::type_mismatch, "expected a boolean", input, "boolean");
         }
         output = input.as_boolean();
         return true;
       } else if constexpr (std::is_integral_v<T>) {
         if (!input.is_number()) {
-          return context.report(ErrorCode::type_mismatch, "expected an integer", input, "integer");
+          return context.report(oascpp::schema::SchemaError::type_mismatch, "expected an integer", input, "integer");
         }
         if (!detail::assign_integer(input.as_number(), output)) {
-          return context.report(ErrorCode::invalid_value, "value cannot be represented as the C++ integer type", input,
+          return context.report(CoreError::invalid_value, "value cannot be represented as the C++ integer type", input,
                                 "integer in range");
         }
         return true;
       } else if constexpr (std::is_floating_point_v<T>) {
         if (!input.is_number()) {
-          return context.report(ErrorCode::type_mismatch, "expected a number", input, "number");
+          return context.report(oascpp::schema::SchemaError::type_mismatch, "expected a number", input, "number");
         }
         const double value = input.as_double();
         if (!std::isfinite(value) || value < std::numeric_limits<T>::lowest() ||
             value > std::numeric_limits<T>::max()) {
-          return context.report(ErrorCode::invalid_value, "value is outside the C++ floating-point range", input,
+          return context.report(CoreError::invalid_value, "value is outside the C++ floating-point range", input,
                                 "finite number in range");
         }
         output = static_cast<T>(value);
         return true;
       } else if constexpr (std::is_same_v<T, std::string>) {
         if (!input.is_string()) {
-          return context.report(ErrorCode::type_mismatch, "expected a string", input, "string");
+          return context.report(oascpp::schema::SchemaError::type_mismatch, "expected a string", input, "string");
         }
         output = input.as_string();
         return true;
       } else if constexpr (detail::is_bound_vector<T>) {
         if (!input.is_array()) {
-          return context.report(ErrorCode::type_mismatch, "expected an array", input, "array");
+          return context.report(oascpp::schema::SchemaError::type_mismatch, "expected an array", input, "array");
         }
         output.clear();
         output.reserve(input.size());
@@ -547,7 +548,7 @@ class Bindings {
         return ok;
       } else if constexpr (detail::is_bound_map<T>) {
         if (!input.is_object()) {
-          return context.report(ErrorCode::type_mismatch, "expected an object", input, "object");
+          return context.report(oascpp::schema::SchemaError::type_mismatch, "expected an object", input, "object");
         }
         output.clear();
         bool ok = true;
@@ -579,7 +580,7 @@ class Bindings {
       } else if constexpr (std::is_enum_v<T>) {
         const auto decoder = decoders_.find(typeid(T));
         if (decoder == decoders_.end()) {
-          return context.report(ErrorCode::binding_not_registered, "C++ enum type has no registered binding", input);
+          return context.report(BindingError::not_registered, "C++ enum type has no registered binding", input);
         }
         return decoder->second(*this, context, input, std::addressof(output));
       } else if constexpr (detail::is_bound_variant<T>) {
@@ -592,10 +593,10 @@ class Bindings {
         static_assert(std::is_class_v<T>, "Unsupported oascpp binding type");
         const auto decoder = decoders_.find(typeid(T));
         if (decoder == decoders_.end()) {
-          return context.report(ErrorCode::binding_not_registered, "C++ type has no registered object binding", input);
+          return context.report(BindingError::not_registered, "C++ type has no registered object binding", input);
         }
         if (!input.is_object()) {
-          return context.report(ErrorCode::type_mismatch, "expected an object", input, "object");
+          return context.report(oascpp::schema::SchemaError::type_mismatch, "expected an object", input, "object");
         }
         return decoder->second(*this, context, input, std::addressof(output));
       }
@@ -635,7 +636,7 @@ class Bindings {
       return true;
     }
     return context.report(
-        ErrorCode::composition_one_of,
+        oascpp::schema::SchemaError::composition_one_of,
         matches == 0 ? "value did not match any variant alternative" : "value matched multiple variant alternatives",
         input);
   }

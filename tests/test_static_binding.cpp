@@ -168,12 +168,12 @@ template <>
 struct oascpp::BindingTraits<static_binding_test::CustomTag> {
   static oascpp::Result<static_binding_test::CustomTag> decode(oascpp::ValueView input) {
     if (!input.is_string()) {
-      return oascpp::Error{oascpp::ErrorCode::type_mismatch, "expected prefix:value string"};
+      return oascpp::Error{oascpp::schema::SchemaError::type_mismatch, "expected prefix:value string"};
     }
     const std::string_view text = input.as_string();
     const std::size_t colon = text.find(':');
     if (colon == std::string_view::npos || colon == 0 || colon + 1 == text.size()) {
-      return oascpp::Error{oascpp::ErrorCode::invalid_value, "expected non-empty prefix and value separated by ':'"};
+      return oascpp::Error{oascpp::CoreError::invalid_value, "expected non-empty prefix and value separated by ':'"};
     }
     return static_binding_test::CustomTag{std::string(text.substr(0, colon)), std::string(text.substr(colon + 1))};
   }
@@ -295,11 +295,11 @@ TEST(StaticBinding, reports_nested_json_pointer_error_paths) {
   const auto& errors = result.diagnostics().errors();
   ASSERT_EQ(errors.size(), 3u);
   EXPECT_EQ(errors[0].instance_path.to_string(), "/home/postal-code");
-  EXPECT_EQ(errors[0].code, oascpp::ErrorCode::missing_field);
+  EXPECT_EQ(errors[0].code, oascpp::CoreError::missing_field);
   EXPECT_EQ(errors[1].instance_path.to_string(), "/addresses/1/postal-code");
-  EXPECT_EQ(errors[1].code, oascpp::ErrorCode::invalid_value);
+  EXPECT_EQ(errors[1].code, oascpp::CoreError::invalid_value);
   EXPECT_EQ(errors[2].instance_path.to_string(), "/scores/0/0");
-  EXPECT_EQ(errors[2].code, oascpp::ErrorCode::type_mismatch);
+  EXPECT_EQ(errors[2].code, oascpp::schema::SchemaError::type_mismatch);
 }
 
 TEST(StaticBinding, decodes_maps_and_reports_map_key_paths) {
@@ -323,7 +323,7 @@ TEST(StaticBinding, decodes_maps_and_reports_map_key_paths) {
   ASSERT_FALSE(bad.has_value());
   ASSERT_EQ(bad.diagnostics().errors().size(), 1u);
   EXPECT_EQ(bad.diagnostics().errors()[0].instance_path.to_string(), "/counts/bad");
-  EXPECT_EQ(bad.diagnostics().errors()[0].code, oascpp::ErrorCode::type_mismatch);
+  EXPECT_EQ(bad.diagnostics().errors()[0].code, oascpp::schema::SchemaError::type_mismatch);
 }
 
 TEST(StaticBinding, decodes_enums_and_rejects_invalid_values) {
@@ -338,14 +338,14 @@ TEST(StaticBinding, decodes_enums_and_rejects_invalid_values) {
   ASSERT_FALSE(unknown.has_value());
   ASSERT_EQ(unknown.diagnostics().errors().size(), 1u);
   EXPECT_EQ(unknown.diagnostics().errors()[0].instance_path.to_string(), "/status");
-  EXPECT_EQ(unknown.diagnostics().errors()[0].code, oascpp::ErrorCode::enum_mismatch);
+  EXPECT_EQ(unknown.diagnostics().errors()[0].code, oascpp::schema::SchemaError::enum_mismatch);
 
   const auto wrong_type_doc = make_document(Json::object({{"name", "Rex"}, {"status", 42}}));
   const auto wrong_type = oascpp::decode<Pet>(wrong_type_doc.root());
   ASSERT_FALSE(wrong_type.has_value());
   ASSERT_EQ(wrong_type.diagnostics().errors().size(), 1u);
   EXPECT_EQ(wrong_type.diagnostics().errors()[0].instance_path.to_string(), "/status");
-  EXPECT_EQ(wrong_type.diagnostics().errors()[0].code, oascpp::ErrorCode::type_mismatch);
+  EXPECT_EQ(wrong_type.diagnostics().errors()[0].code, oascpp::schema::SchemaError::type_mismatch);
 }
 
 TEST(StaticBinding, decodes_custom_traits_and_optional_custom) {
@@ -363,7 +363,7 @@ TEST(StaticBinding, decodes_custom_traits_and_optional_custom) {
   ASSERT_FALSE(bad.has_value());
   ASSERT_EQ(bad.diagnostics().errors().size(), 1u);
   EXPECT_EQ(bad.diagnostics().errors()[0].instance_path.to_string(), "/primary");
-  EXPECT_EQ(bad.diagnostics().errors()[0].code, oascpp::ErrorCode::invalid_value);
+  EXPECT_EQ(bad.diagnostics().errors()[0].code, oascpp::CoreError::invalid_value);
 }
 
 TEST(StaticBinding, decodes_discriminated_variant_without_default) {
@@ -385,19 +385,19 @@ TEST(StaticBinding, decodes_discriminated_variant_without_default) {
   const auto missing_res = oascpp::decode<PetVariant>(missing_disc.root());
   ASSERT_FALSE(missing_res.has_value());
   EXPECT_EQ(missing_res.diagnostics().errors()[0].instance_path.to_string(), "/kind");
-  EXPECT_EQ(missing_res.diagnostics().errors()[0].code, oascpp::ErrorCode::missing_field);
+  EXPECT_EQ(missing_res.diagnostics().errors()[0].code, oascpp::CoreError::missing_field);
 
   const auto bad_disc = make_document(Json::object({{"kind", 123}, {"name", "Mystery"}}));
   const auto bad_disc_res = oascpp::decode<PetVariant>(bad_disc.root());
   ASSERT_FALSE(bad_disc_res.has_value());
   EXPECT_EQ(bad_disc_res.diagnostics().errors()[0].instance_path.to_string(), "/kind");
-  EXPECT_EQ(bad_disc_res.diagnostics().errors()[0].code, oascpp::ErrorCode::type_mismatch);
+  EXPECT_EQ(bad_disc_res.diagnostics().errors()[0].code, oascpp::schema::SchemaError::type_mismatch);
 
   const auto unknown_disc = make_document(Json::object({{"kind", "lizard"}, {"name", "Liz"}}));
   const auto unknown_res = oascpp::decode<PetVariant>(unknown_disc.root());
   ASSERT_FALSE(unknown_res.has_value());
   EXPECT_EQ(unknown_res.diagnostics().errors()[0].instance_path.to_string(), "/kind");
-  EXPECT_EQ(unknown_res.diagnostics().errors()[0].code, oascpp::ErrorCode::enum_mismatch);
+  EXPECT_EQ(unknown_res.diagnostics().errors()[0].code, oascpp::schema::SchemaError::enum_mismatch);
 }
 
 TEST(StaticBinding, decodes_discriminated_variant_with_default) {
@@ -423,7 +423,7 @@ TEST(StaticBinding, decodes_discriminated_variant_with_default) {
   const auto bad_res = oascpp::decode<PetWithFallback>(bad_disc.root());
   ASSERT_FALSE(bad_res.has_value());
   EXPECT_EQ(bad_res.diagnostics().errors()[0].instance_path.to_string(), "/kind");
-  EXPECT_EQ(bad_res.diagnostics().errors()[0].code, oascpp::ErrorCode::type_mismatch);
+  EXPECT_EQ(bad_res.diagnostics().errors()[0].code, oascpp::schema::SchemaError::type_mismatch);
 }
 
 TEST(StaticBinding, decodes_generic_one_of_variant) {
@@ -443,13 +443,13 @@ TEST(StaticBinding, decodes_generic_one_of_variant) {
   const auto none_doc = make_document(Json::object({{"other", true}}));
   const auto none_res = oascpp::decode<DistinctVariant>(none_doc.root());
   ASSERT_FALSE(none_res.has_value());
-  EXPECT_EQ(none_res.diagnostics().first_error_code(), oascpp::ErrorCode::composition_one_of);
+  EXPECT_EQ(none_res.diagnostics().first_error_code(), oascpp::schema::SchemaError::composition_one_of);
 
   using AmbiguousVariant = std::variant<OneOfAmbiguousA, OneOfAmbiguousB>;
   const auto ambig_doc = make_document(Json::object({{"shared", "clash"}}));
   const auto ambig_res = oascpp::decode<AmbiguousVariant>(ambig_doc.root());
   ASSERT_FALSE(ambig_res.has_value());
-  EXPECT_EQ(ambig_res.diagnostics().first_error_code(), oascpp::ErrorCode::composition_one_of);
+  EXPECT_EQ(ambig_res.diagnostics().first_error_code(), oascpp::schema::SchemaError::composition_one_of);
 }
 
 TEST(StaticBinding, applies_schema_defaults_and_respects_apply_defaults_option) {
@@ -468,7 +468,7 @@ TEST(StaticBinding, applies_schema_defaults_and_respects_apply_defaults_option) 
                       })},
        })},
   }));
-  const auto compiled = oascpp::schema::compile_schema(schema_doc, schema_doc.root());
+  const auto compiled = oascpp::schema::compile_schema(schema_doc);
   ASSERT_TRUE(compiled.has_value());
 
   const auto empty_input = make_document(Json::object({}));
@@ -484,7 +484,7 @@ TEST(StaticBinding, applies_schema_defaults_and_respects_apply_defaults_option) 
   ASSERT_FALSE(without_defaults.has_value());
   ASSERT_EQ(without_defaults.diagnostics().errors().size(), 3u);
   EXPECT_EQ(without_defaults.diagnostics().errors()[0].instance_path.to_string(), "/host");
-  EXPECT_EQ(without_defaults.diagnostics().errors()[0].code, oascpp::ErrorCode::missing_field);
+  EXPECT_EQ(without_defaults.diagnostics().errors()[0].code, oascpp::CoreError::missing_field);
   EXPECT_EQ(without_defaults.diagnostics().errors()[1].instance_path.to_string(), "/port");
   EXPECT_EQ(without_defaults.diagnostics().errors()[2].instance_path.to_string(), "/nested");
 }
@@ -494,7 +494,7 @@ TEST(StaticBinding, schema_defaults_optional_null_and_containers) {
       {"type", "object"},
       {"properties", Json::object({{"timeout", Json::object({{"type", "integer"}, {"default", 30}})}})},
   }));
-  const auto opt_compiled = oascpp::schema::compile_schema(opt_schema_doc, opt_schema_doc.root());
+  const auto opt_compiled = oascpp::schema::compile_schema(opt_schema_doc);
   ASSERT_TRUE(opt_compiled.has_value());
 
   const auto missing_doc = make_document(Json::object({}));
@@ -533,7 +533,7 @@ TEST(StaticBinding, schema_defaults_optional_null_and_containers) {
             })},
        })},
   }));
-  const auto container_compiled = oascpp::schema::compile_schema(container_schema_doc, container_schema_doc.root());
+  const auto container_compiled = oascpp::schema::compile_schema(container_schema_doc);
   ASSERT_TRUE(container_compiled.has_value());
 
   const auto input_doc = make_document(Json::object({
@@ -683,7 +683,7 @@ TEST(StaticBinding, openapi_document_decodes_all_entry_points_without_bindings) 
 
   const auto missing_schema = api.schema_target("NoSuchSchema");
   ASSERT_FALSE(missing_schema.has_value());
-  EXPECT_EQ(missing_schema.error().code, oascpp::ErrorCode::schema_invalid);
+  EXPECT_EQ(missing_schema.error().code, oascpp::schema::SchemaError::schema_invalid);
 
   // 2. operation()->request_body()->decode<T> (both lookups, default fallback, and readOnly rejection)
   const auto create_op_id = api.operation("createItem");
@@ -712,11 +712,11 @@ TEST(StaticBinding, openapi_document_decodes_all_entry_points_without_bindings) 
   const auto req_readonly_doc = make_document(Json::object({{"id", 99}, {"name", "Gadget"}}));
   const auto req_ro_id = create_req_id->decode<ApiItem>(req_readonly_doc.root());
   ASSERT_FALSE(req_ro_id.has_value());
-  EXPECT_EQ(req_ro_id.diagnostics().first_error_code(), oascpp::ErrorCode::object_read_only_property);
+  EXPECT_EQ(req_ro_id.diagnostics().first_error_code(), oascpp::schema::SchemaError::object_read_only_property);
 
   const auto req_ro_route = create_req_route->decode<ApiItem>(req_readonly_doc.root());
   ASSERT_FALSE(req_ro_route.has_value());
-  EXPECT_EQ(req_ro_route.diagnostics().first_error_code(), oascpp::ErrorCode::object_read_only_property);
+  EXPECT_EQ(req_ro_route.diagnostics().first_error_code(), oascpp::schema::SchemaError::object_read_only_property);
 
   // 3. operation()->response()->decode<T> (both lookups and writeOnly rejection)
   const auto create_resp_id = create_op_id->response(201, "application/json");
@@ -739,11 +739,11 @@ TEST(StaticBinding, openapi_document_decodes_all_entry_points_without_bindings) 
   const auto resp_writeonly_doc = make_document(Json::object({{"id", 7}, {"name", "Gadget"}, {"secret", "leaked"}}));
   const auto resp_wo_id = create_resp_id->decode<ApiItem>(resp_writeonly_doc.root());
   ASSERT_FALSE(resp_wo_id.has_value());
-  EXPECT_EQ(resp_wo_id.diagnostics().first_error_code(), oascpp::ErrorCode::object_write_only_property);
+  EXPECT_EQ(resp_wo_id.diagnostics().first_error_code(), oascpp::schema::SchemaError::object_write_only_property);
 
   const auto resp_wo_route = create_resp_route->decode<ApiItem>(resp_writeonly_doc.root());
   ASSERT_FALSE(resp_wo_route.has_value());
-  EXPECT_EQ(resp_wo_route.diagnostics().first_error_code(), oascpp::ErrorCode::object_write_only_property);
+  EXPECT_EQ(resp_wo_route.diagnostics().first_error_code(), oascpp::schema::SchemaError::object_write_only_property);
 
   // 4. operation()->request_item()->decode<T> (both lookups, default fallback, and readOnly rejection)
   const auto ingest_op_id = api.operation("ingestLogs");
@@ -772,7 +772,7 @@ TEST(StaticBinding, openapi_document_decodes_all_entry_points_without_bindings) 
   const auto log_ro_doc = make_document(Json::object({{"id", 1}, {"message", "tampered"}}));
   const auto log_ro = ingest_item_id->decode<StreamLogItem>(log_ro_doc.root());
   ASSERT_FALSE(log_ro.has_value());
-  EXPECT_EQ(log_ro.diagnostics().first_error_code(), oascpp::ErrorCode::object_read_only_property);
+  EXPECT_EQ(log_ro.diagnostics().first_error_code(), oascpp::schema::SchemaError::object_read_only_property);
 
   // 5. operation()->response_item()->decode<T> (both lookups and writeOnly rejection)
   const auto stream_op_id = api.operation("streamEvents");
@@ -800,7 +800,7 @@ TEST(StaticBinding, openapi_document_decodes_all_entry_points_without_bindings) 
   const auto evt_wo_doc = make_document(Json::object({{"seq", 43}, {"type", "secret"}, {"internal_token", "tok_xyz"}}));
   const auto evt_wo = stream_item_id->decode<StreamEventItem>(evt_wo_doc.root());
   ASSERT_FALSE(evt_wo.has_value());
-  EXPECT_EQ(evt_wo.diagnostics().first_error_code(), oascpp::ErrorCode::object_write_only_property);
+  EXPECT_EQ(evt_wo.diagnostics().first_error_code(), oascpp::schema::SchemaError::object_write_only_property);
 }
 
 TEST(StaticBinding, unified_field_and_variant_case_work_with_static_macros) {

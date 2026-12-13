@@ -40,9 +40,6 @@ class Schema {
   [[nodiscard]] EvaluationResult evaluate(ValueView instance, ValidationOptions options = ValidationOptions()) const;
 
  private:
-  // Index 0 is the root document; the rest were loaded through the compiler's
-  // registry or DocumentLoader.
-  std::vector<std::shared_ptr<const ParsedDocument>> documents_;
   CompiledSchema compiled_;
 };
 

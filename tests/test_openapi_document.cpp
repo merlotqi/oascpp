@@ -11,7 +11,7 @@ namespace {
 
 namespace oa = oascpp::openapi;
 namespace js = oascpp::schema;
-using oascpp::ErrorCode;
+using oascpp::CoreError;
 using oascpp_test::Json;
 using oascpp_test::make_document;
 
@@ -28,52 +28,44 @@ oascpp::ParsedDocument make_petstore_doc() {
        Json::object({
            {"schemas",
             Json::object({
-                {"Pet",
-                 Json::object({
-                     {"type", "object"},
-                     {"properties",
-                      Json::object({
-                          {"id", Json::object({{"type", "integer"}, {"readOnly", true}})},
-                          {"name", Json::object({{"type", "string"}, {"minLength", 1}})},
-                          {"secret", Json::object({{"type", "string"}, {"writeOnly", true}})},
-                      })},
-                     {"required", Json::array({"name"})},
-                 })},
-                {"Error",
-                 Json::object({
-                     {"type", "object"},
-                     {"properties",
-                      Json::object({
-                          {"code", Json::object({{"type", "integer"}})},
-                          {"message", Json::object({{"type", "string"}})},
-                      })},
-                     {"required", Json::array({"code", "message"})},
-                 })},
+                {"Pet", Json::object({
+                            {"type", "object"},
+                            {"properties", Json::object({
+                                               {"id", Json::object({{"type", "integer"}, {"readOnly", true}})},
+                                               {"name", Json::object({{"type", "string"}, {"minLength", 1}})},
+                                               {"secret", Json::object({{"type", "string"}, {"writeOnly", true}})},
+                                           })},
+                            {"required", Json::array({"name"})},
+                        })},
+                {"Error", Json::object({
+                              {"type", "object"},
+                              {"properties", Json::object({
+                                                 {"code", Json::object({{"type", "integer"}})},
+                                                 {"message", Json::object({{"type", "string"}})},
+                                             })},
+                              {"required", Json::array({"code", "message"})},
+                          })},
             })},
-           {"parameters",
-            Json::object({
-                {"TraceHeader",
-                 Json::object({
-                     {"name", "X-Trace-Id"},
-                     {"in", "header"},
-                     {"required", false},
-                     {"schema", Json::object({{"type", "string"}})},
-                 })},
-            })},
+           {"parameters", Json::object({
+                              {"TraceHeader", Json::object({
+                                                  {"name", "X-Trace-Id"},
+                                                  {"in", "header"},
+                                                  {"required", false},
+                                                  {"schema", Json::object({{"type", "string"}})},
+                                              })},
+                          })},
            {"requestBodies",
             Json::object({
-                {"PetBody",
-                 Json::object({
-                     {"description", "Pet to create"},
-                     {"required", true},
-                     {"content",
-                      Json::object({
-                          {"application/json",
-                           Json::object({
-                               {"schema", Json::object({{"$ref", "#/components/schemas/Pet"}})},
-                           })},
-                      })},
-                 })},
+                {"PetBody", Json::object({
+                                {"description", "Pet to create"},
+                                {"required", true},
+                                {"content", Json::object({
+                                                {"application/json",
+                                                 Json::object({
+                                                     {"schema", Json::object({{"$ref", "#/components/schemas/Pet"}})},
+                                                 })},
+                                            })},
+                            })},
             })},
            {"responses",
             Json::object({
@@ -82,10 +74,9 @@ oascpp::ParsedDocument make_petstore_doc() {
                      {"description", "Client error"},
                      {"content",
                       Json::object({
-                          {"application/json",
-                           Json::object({
-                               {"schema", Json::object({{"$ref", "#/components/schemas/Error"}})},
-                           })},
+                          {"application/json", Json::object({
+                                                   {"schema", Json::object({{"$ref", "#/components/schemas/Error"}})},
+                                               })},
                       })},
                  })},
                 {"DefaultError",
@@ -93,10 +84,9 @@ oascpp::ParsedDocument make_petstore_doc() {
                      {"description", "Unexpected error"},
                      {"content",
                       Json::object({
-                          {"application/json",
-                           Json::object({
-                               {"schema", Json::object({{"$ref", "#/components/schemas/Error"}})},
-                           })},
+                          {"application/json", Json::object({
+                                                   {"schema", Json::object({{"$ref", "#/components/schemas/Error"}})},
+                                               })},
                       })},
                  })},
             })},
@@ -106,16 +96,15 @@ oascpp::ParsedDocument make_petstore_doc() {
            {"/pets",
             Json::object({
                 {"summary", "Pet collection"},
-                {"parameters",
-                 Json::array({
-                     Json::object({{"$ref", "#/components/parameters/TraceHeader"}}),
-                     Json::object({
-                         {"name", "limit"},
-                         {"in", "query"},
-                         {"required", false},
-                         {"schema", Json::object({{"type", "integer"}, {"minimum", 1}})},
-                     }),
-                 })},
+                {"parameters", Json::array({
+                                   Json::object({{"$ref", "#/components/parameters/TraceHeader"}}),
+                                   Json::object({
+                                       {"name", "limit"},
+                                       {"in", "query"},
+                                       {"required", false},
+                                       {"schema", Json::object({{"type", "integer"}, {"minimum", 1}})},
+                                   }),
+                               })},
                 {"get",
                  Json::object({
                      {"operationId", "listPets"},
@@ -138,11 +127,10 @@ oascpp::ParsedDocument make_petstore_doc() {
                                 Json::object({
                                     {"application/json",
                                      Json::object({
-                                         {"schema",
-                                          Json::object({
-                                              {"type", "array"},
-                                              {"items", Json::object({{"$ref", "#/components/schemas/Pet"}})},
-                                          })},
+                                         {"schema", Json::object({
+                                                        {"type", "array"},
+                                                        {"items", Json::object({{"$ref", "#/components/schemas/Pet"}})},
+                                                    })},
                                      })},
                                 })},
                            })},
@@ -157,13 +145,12 @@ oascpp::ParsedDocument make_petstore_doc() {
                           {"201",
                            Json::object({
                                {"description", "Created"},
-                               {"content",
-                                Json::object({
-                                    {"application/json",
-                                     Json::object({
-                                         {"schema", Json::object({{"$ref", "#/components/schemas/Pet"}})},
-                                     })},
-                                })},
+                               {"content", Json::object({
+                                               {"application/json",
+                                                Json::object({
+                                                    {"schema", Json::object({{"$ref", "#/components/schemas/Pet"}})},
+                                                })},
+                                           })},
                            })},
                           {"4XX", Json::object({{"$ref", "#/components/responses/ClientError"}})},
                           {"default", Json::object({{"$ref", "#/components/responses/DefaultError"}})},
@@ -228,7 +215,7 @@ TEST(OascppOpenApiDocument, compiles_petstore_and_validates_requests_and_respons
   const auto readonly_req = make_document(Json::object({{"id", 1}, {"name", "Fido"}}));
   const auto req_res = req_target_id->validate(readonly_req.root());
   EXPECT_FALSE(req_res.ok());
-  EXPECT_EQ(req_res.first_error_code(), ErrorCode::object_read_only_property);
+  EXPECT_EQ(req_res.first_error_code(), oascpp::schema::SchemaError::object_read_only_property);
 
   // Response body validation: accepts readOnly on exact status 201.
   const auto resp_201_id = create_op_id->response(201, "application/json");
@@ -246,7 +233,7 @@ TEST(OascppOpenApiDocument, compiles_petstore_and_validates_requests_and_respons
   const auto writeonly_resp = make_document(Json::object({{"id", 42}, {"name", "Fido"}, {"secret", "leak"}}));
   const auto resp_res = resp_201_id->validate(writeonly_resp.root());
   EXPECT_FALSE(resp_res.ok());
-  EXPECT_EQ(resp_res.first_error_code(), ErrorCode::object_write_only_property);
+  EXPECT_EQ(resp_res.first_error_code(), oascpp::schema::SchemaError::object_write_only_property);
 
   // Response status matching: 404 -> 4XX, 500 -> default.
   const auto resp_404 = create_op_id->response(404, "application/json");
@@ -264,21 +251,21 @@ TEST(OascppOpenApiDocument, compiles_petstore_and_validates_requests_and_respons
   // Lookup and routing error codes returned directly via Result.
   const auto missing_op = doc.operation("noSuchOp");
   ASSERT_FALSE(missing_op.has_value());
-  EXPECT_EQ(missing_op.error().code, ErrorCode::route_not_found);
+  EXPECT_EQ(missing_op.error().code, oascpp::openapi::OpenApiError::route_not_found);
 
   const auto list_op_view = doc.operation("listPets");
   ASSERT_TRUE(list_op_view.has_value());
   const auto no_body_op = list_op_view->request_body("application/json");
   ASSERT_FALSE(no_body_op.has_value());
-  EXPECT_EQ(no_body_op.error().code, ErrorCode::request_body_missing);
+  EXPECT_EQ(no_body_op.error().code, oascpp::openapi::OpenApiError::request_body_missing);
 
   const auto bad_mt = create_op_id->request_body("text/plain");
   ASSERT_FALSE(bad_mt.has_value());
-  EXPECT_EQ(bad_mt.error().code, ErrorCode::media_type_unsupported);
+  EXPECT_EQ(bad_mt.error().code, oascpp::openapi::OpenApiError::media_type_unsupported);
 
   const auto unmatched_status = list_op_view->response(404, "application/json");
   ASSERT_FALSE(unmatched_status.has_value());
-  EXPECT_EQ(unmatched_status.error().code, ErrorCode::response_status_unmatched);
+  EXPECT_EQ(unmatched_status.error().code, oascpp::openapi::OpenApiError::response_status_unmatched);
 }
 
 TEST(OascppOpenApiDocument, rejects_unsupported_openapi_version_2_0) {
@@ -290,7 +277,7 @@ TEST(OascppOpenApiDocument, rejects_unsupported_openapi_version_2_0) {
     }));
     const auto res = oa::Document::compile(std::move(doc));
     ASSERT_FALSE(res.has_value()) << unsupported_ver;
-    EXPECT_EQ(res.error().code, ErrorCode::unsupported_dialect) << unsupported_ver;
+    EXPECT_EQ(res.error().code, oascpp::schema::SchemaError::unsupported_dialect) << unsupported_ver;
   }
 }
 
@@ -302,7 +289,7 @@ TEST(OascppOpenApiDocument, rejects_missing_info_title) {
   }));
   const auto res = oa::Document::compile(std::move(doc));
   ASSERT_FALSE(res.has_value());
-  EXPECT_EQ(res.error().code, ErrorCode::missing_field);
+  EXPECT_EQ(res.error().code, CoreError::missing_field);
 }
 
 TEST(OascppOpenApiDocument, rejects_path_not_starting_with_slash) {
@@ -313,66 +300,60 @@ TEST(OascppOpenApiDocument, rejects_path_not_starting_with_slash) {
   }));
   const auto res = oa::Document::compile(std::move(doc));
   ASSERT_FALSE(res.has_value());
-  EXPECT_EQ(res.error().code, ErrorCode::invalid_value);
+  EXPECT_EQ(res.error().code, CoreError::invalid_value);
 }
 
 TEST(OascppOpenApiDocument, rejects_duplicate_operation_id) {
   auto doc = make_document(Json::object({
       {"openapi", "3.1.0"},
       {"info", Json::object({{"title", "DupOp"}, {"version", "1.0"}})},
-      {"paths",
-       Json::object({
-           {"/a", Json::object({{"get", Json::object({{"operationId", "sameOp"}})}})},
-           {"/b", Json::object({{"post", Json::object({{"operationId", "sameOp"}})}})},
-       })},
+      {"paths", Json::object({
+                    {"/a", Json::object({{"get", Json::object({{"operationId", "sameOp"}})}})},
+                    {"/b", Json::object({{"post", Json::object({{"operationId", "sameOp"}})}})},
+                })},
   }));
   const auto res = oa::Document::compile(std::move(doc));
   ASSERT_FALSE(res.has_value());
-  EXPECT_EQ(res.error().code, ErrorCode::invalid_value);
+  EXPECT_EQ(res.error().code, CoreError::invalid_value);
 }
 
 TEST(OascppOpenApiDocument, rejects_circular_openapi_ref) {
   auto doc = make_document(Json::object({
       {"openapi", "3.1.0"},
       {"info", Json::object({{"title", "Cycle"}, {"version", "1.0"}})},
-      {"components",
-       Json::object({
-           {"requestBodies",
-            Json::object({
-                {"A", Json::object({{"$ref", "#/components/requestBodies/B"}})},
-                {"B", Json::object({{"$ref", "#/components/requestBodies/A"}})},
-            })},
-       })},
+      {"components", Json::object({
+                         {"requestBodies", Json::object({
+                                               {"A", Json::object({{"$ref", "#/components/requestBodies/B"}})},
+                                               {"B", Json::object({{"$ref", "#/components/requestBodies/A"}})},
+                                           })},
+                     })},
       {"paths",
        Json::object({
-           {"/cycle",
-            Json::object({
-                {"post",
-                 Json::object({
-                     {"operationId", "cycleOp"},
-                     {"requestBody", Json::object({{"$ref", "#/components/requestBodies/A"}})},
-                 })},
-            })},
+           {"/cycle", Json::object({
+                          {"post", Json::object({
+                                       {"operationId", "cycleOp"},
+                                       {"requestBody", Json::object({{"$ref", "#/components/requestBodies/A"}})},
+                                   })},
+                      })},
        })},
   }));
   const auto res = oa::Document::compile(std::move(doc));
   ASSERT_FALSE(res.has_value());
-  EXPECT_EQ(res.error().code, ErrorCode::circular_reference);
+  EXPECT_EQ(res.error().code, CoreError::circular_reference);
 }
 
 TEST(OascppOpenApiDocument, resolves_external_ref_via_schema_registry) {
   auto external = std::make_shared<oascpp::ParsedDocument>(make_document(Json::object({
       {"components",
        Json::object({
-           {"schemas",
-            Json::object({
-                {"Widget",
-                 Json::object({
-                     {"type", "object"},
-                     {"properties", Json::object({{"sku", Json::object({{"type", "string"}, {"minLength", 3}})}})},
-                     {"required", Json::array({"sku"})},
-                 })},
-            })},
+           {"schemas", Json::object({
+                           {"Widget", Json::object({
+                                          {"type", "object"},
+                                          {"properties", Json::object({{"sku", Json::object({{"type", "string"},
+                                                                                             {"minLength", 3}})}})},
+                                          {"required", Json::array({"sku"})},
+                                      })},
+                       })},
            {"requestBodies",
             Json::object({
                 {"WidgetBody",
@@ -380,10 +361,9 @@ TEST(OascppOpenApiDocument, resolves_external_ref_via_schema_registry) {
                      {"required", true},
                      {"content",
                       Json::object({
-                          {"application/json",
-                           Json::object({
-                               {"schema", Json::object({{"$ref", "#/components/schemas/Widget"}})},
-                           })},
+                          {"application/json", Json::object({
+                                                   {"schema", Json::object({{"$ref", "#/components/schemas/Widget"}})},
+                                               })},
                       })},
                  })},
             })},
@@ -407,18 +387,17 @@ TEST(OascppOpenApiDocument, resolves_external_ref_via_schema_registry) {
                       Json::object({{"$ref", "https://example.com/common.json#/components/requestBodies/WidgetBody"}})},
                      {"responses",
                       Json::object({
-                          {"201",
-                           Json::object({
-                               {"description", "Created"},
-                               {"content",
-                                Json::object({
-                                    {"application/json",
-                                     Json::object({
-                                         {"schema",
-                                          Json::object({{"$ref", "https://example.com/common.json#/components/schemas/Widget"}})},
-                                     })},
-                                })},
-                           })},
+                          {"201", Json::object({
+                                      {"description", "Created"},
+                                      {"content", Json::object({
+                                                      {"application/json",
+                                                       Json::object({
+                                                           {"schema", Json::object({{"$ref",
+                                                                                     "https://example.com/common.json#/"
+                                                                                     "components/schemas/Widget"}})},
+                                                       })},
+                                                  })},
+                                  })},
                       })},
                  })},
             })},
@@ -456,11 +435,10 @@ TEST(OascppOpenApiDocument, compiles_valid_document_with_zero_schemas) {
        Json::object({
            {"/health",
             Json::object({
-                {"get",
-                 Json::object({
-                     {"operationId", "health"},
-                     {"responses", Json::object({{"204", Json::object({{"description", "No Content"}})}})},
-                 })},
+                {"get", Json::object({
+                            {"operationId", "health"},
+                            {"responses", Json::object({{"204", Json::object({{"description", "No Content"}})}})},
+                        })},
             })},
        })},
   }));
@@ -499,7 +477,7 @@ TEST(OascppOpenApiDocument, supports_and_validates_json_schema_dialect) {
   }));
   const auto res_unsupported = oa::Document::compile(std::move(doc_unsupported));
   ASSERT_FALSE(res_unsupported.has_value());
-  EXPECT_EQ(res_unsupported.error().code, ErrorCode::unsupported_dialect);
+  EXPECT_EQ(res_unsupported.error().code, oascpp::schema::SchemaError::unsupported_dialect);
 
   auto doc_non_string = make_document(Json::object({
       {"openapi", "3.1.0"},
@@ -509,7 +487,7 @@ TEST(OascppOpenApiDocument, supports_and_validates_json_schema_dialect) {
   }));
   const auto res_non_string = oa::Document::compile(std::move(doc_non_string));
   ASSERT_FALSE(res_non_string.has_value());
-  EXPECT_EQ(res_non_string.error().code, ErrorCode::invalid_type);
+  EXPECT_EQ(res_non_string.error().code, CoreError::invalid_type);
 }
 
 TEST(OascppOpenApiDocument, resolves_external_ref_via_document_loader) {
@@ -526,7 +504,8 @@ TEST(OascppOpenApiDocument, resolves_external_ref_via_document_loader) {
                           {"application/json",
                            Json::object({
                                {"schema", Json::object({{"type", "object"},
-                                                        {"properties", Json::object({{"ok", Json::object({{"type", "boolean"}})}})},
+                                                        {"properties",
+                                                         Json::object({{"ok", Json::object({{"type", "boolean"}})}})},
                                                         {"required", Json::array({"ok"})}})},
                            })},
                       })},
@@ -543,7 +522,7 @@ TEST(OascppOpenApiDocument, resolves_external_ref_via_document_loader) {
     if (uri == "https://example.com/shared.json") {
       return external;
     }
-    return oascpp::Error{ErrorCode::unresolved_reference, "not found"};
+    return oascpp::Error{oascpp::schema::SchemaError::unresolved_reference, "not found"};
   };
 
   auto root = make_document(Json::object({
@@ -551,17 +530,15 @@ TEST(OascppOpenApiDocument, resolves_external_ref_via_document_loader) {
       {"info", Json::object({{"title", "LoaderTest"}, {"version", "1.0.0"}})},
       {"paths",
        Json::object({
-           {"/ping",
-            Json::object({
-                {"get",
-                 Json::object({
-                     {"operationId", "ping"},
-                     {"responses",
-                      Json::object({
-                          {"200", Json::object({{"$ref", "shared.json#/components/responses/Pong"}})},
-                      })},
-                 })},
-            })},
+           {"/ping", Json::object({
+                         {"get", Json::object({
+                                     {"operationId", "ping"},
+                                     {"responses",
+                                      Json::object({
+                                          {"200", Json::object({{"$ref", "shared.json#/components/responses/Pong"}})},
+                                      })},
+                                 })},
+                     })},
        })},
   }));
 
@@ -600,7 +577,8 @@ TEST(OascppOpenApiDocument, resolves_ref_on_path_item) {
                                      Json::object({
                                          {"application/json",
                                           Json::object({
-                                              {"schema", Json::object({{"type", "array"}, {"items", Json::object({{"type", "string"}})}})},
+                                              {"schema", Json::object({{"type", "array"},
+                                                                       {"items", Json::object({{"type", "string"}})}})},
                                           })},
                                      })},
                                 })},
@@ -609,10 +587,9 @@ TEST(OascppOpenApiDocument, resolves_ref_on_path_item) {
                  })},
             })},
        })},
-      {"paths",
-       Json::object({
-           {"/items", Json::object({{"$ref", "#/components/pathItems/ItemsPath"}})},
-       })},
+      {"paths", Json::object({
+                    {"/items", Json::object({{"$ref", "#/components/pathItems/ItemsPath"}})},
+                })},
   }));
 
   const auto compiled = oa::Document::compile(std::move(doc));
@@ -636,7 +613,7 @@ TEST(OascppOpenApiDocument, rejects_malformed_openapi_version_and_missing_info_v
     }));
     const auto res = oa::Document::compile(std::move(doc));
     ASSERT_FALSE(res.has_value()) << bad_ver;
-    EXPECT_EQ(res.error().code, ErrorCode::invalid_value) << bad_ver;
+    EXPECT_EQ(res.error().code, CoreError::invalid_value) << bad_ver;
   }
 
   auto missing_ver = make_document(Json::object({
@@ -646,7 +623,7 @@ TEST(OascppOpenApiDocument, rejects_malformed_openapi_version_and_missing_info_v
   }));
   const auto res_missing_ver = oa::Document::compile(std::move(missing_ver));
   ASSERT_FALSE(res_missing_ver.has_value());
-  EXPECT_EQ(res_missing_ver.error().code, ErrorCode::missing_field);
+  EXPECT_EQ(res_missing_ver.error().code, CoreError::missing_field);
 
   auto bad_webhooks = make_document(Json::object({
       {"openapi", "3.1.0"},
@@ -655,7 +632,7 @@ TEST(OascppOpenApiDocument, rejects_malformed_openapi_version_and_missing_info_v
   }));
   const auto res_webhooks = oa::Document::compile(std::move(bad_webhooks));
   ASSERT_FALSE(res_webhooks.has_value());
-  EXPECT_EQ(res_webhooks.error().code, ErrorCode::invalid_type);
+  EXPECT_EQ(res_webhooks.error().code, CoreError::invalid_type);
 }
 
 TEST(OascppOpenApiDocument, source_view_works_for_zero_schema_external_ref) {
@@ -664,18 +641,16 @@ TEST(OascppOpenApiDocument, source_view_works_for_zero_schema_external_ref) {
        Json::object({
            {"pathItems",
             Json::object({
-                {"HealthPath",
-                 Json::object({
-                     {"get",
-                      Json::object({
-                          {"operationId", "extHealth"},
-                          {"x-owner", "platform"},
-                          {"responses",
-                           Json::object({
-                               {"204", Json::object({{"description", "No Content"}, {"x-tag", "ok"}})},
-                           })},
-                      })},
-                 })},
+                {"HealthPath", Json::object({
+                                   {"get", Json::object({
+                                               {"operationId", "extHealth"},
+                                               {"x-owner", "platform"},
+                                               {"responses", Json::object({
+                                                                 {"204", Json::object({{"description", "No Content"},
+                                                                                       {"x-tag", "ok"}})},
+                                                             })},
+                                           })},
+                               })},
             })},
        })},
   })));
@@ -737,18 +712,16 @@ oascpp::ParsedDocument make_petstore_with_defaults_doc() {
        Json::object({
            {"schemas",
             Json::object({
-                {"Pet",
-                 Json::object({
-                     {"type", "object"},
-                     {"properties",
-                      Json::object({
-                          {"id", Json::object({{"type", "integer"}, {"readOnly", true}})},
-                          {"name", Json::object({{"type", "string"}, {"minLength", 2}})},
-                          {"status", Json::object({{"type", "string"}, {"default", "available"}})},
-                          {"secret", Json::object({{"type", "string"}, {"writeOnly", true}})},
-                      })},
-                     {"required", Json::array({"name"})},
-                 })},
+                {"Pet", Json::object({
+                            {"type", "object"},
+                            {"properties", Json::object({
+                                               {"id", Json::object({{"type", "integer"}, {"readOnly", true}})},
+                                               {"name", Json::object({{"type", "string"}, {"minLength", 2}})},
+                                               {"status", Json::object({{"type", "string"}, {"default", "available"}})},
+                                               {"secret", Json::object({{"type", "string"}, {"writeOnly", true}})},
+                                           })},
+                            {"required", Json::array({"name"})},
+                        })},
             })},
        })},
       {"paths",
@@ -761,26 +734,24 @@ oascpp::ParsedDocument make_petstore_with_defaults_doc() {
                      {"requestBody",
                       Json::object({
                           {"required", true},
-                          {"content",
-                           Json::object({
-                               {"application/json",
-                                Json::object({
-                                    {"schema", Json::object({{"$ref", "#/components/schemas/Pet"}})},
-                                })},
-                           })},
+                          {"content", Json::object({
+                                          {"application/json",
+                                           Json::object({
+                                               {"schema", Json::object({{"$ref", "#/components/schemas/Pet"}})},
+                                           })},
+                                      })},
                       })},
                      {"responses",
                       Json::object({
                           {"201",
                            Json::object({
                                {"description", "Created"},
-                               {"content",
-                                Json::object({
-                                    {"application/json",
-                                     Json::object({
-                                         {"schema", Json::object({{"$ref", "#/components/schemas/Pet"}})},
-                                     })},
-                                })},
+                               {"content", Json::object({
+                                               {"application/json",
+                                                Json::object({
+                                                    {"schema", Json::object({{"$ref", "#/components/schemas/Pet"}})},
+                                                })},
+                                           })},
                            })},
                       })},
                  })},
@@ -842,7 +813,7 @@ TEST(OascppOpenApiDocument, decode_request_body_validates_and_decodes_with_defau
   ASSERT_FALSE(short_res.has_value());
   EXPECT_EQ(decoder_calls, 0);
   ASSERT_NE(short_res.diagnostics().first_error(), nullptr);
-  EXPECT_EQ(short_res.diagnostics().first_error_code(), ErrorCode::string_min_length);
+  EXPECT_EQ(short_res.diagnostics().first_error_code(), oascpp::schema::SchemaError::string_min_length);
   EXPECT_EQ(short_res.diagnostics().first_error()->instance_path.to_string(), "/name");
   EXPECT_EQ(short_res.diagnostics().first_error()->schema_path.to_string(),
             "/components/schemas/Pet/properties/name/minLength");
@@ -852,19 +823,19 @@ TEST(OascppOpenApiDocument, decode_request_body_validates_and_decodes_with_defau
   const auto ro_res = req_target_route->decode<PetDto>(readonly_req.root(), bindings);
   ASSERT_FALSE(ro_res.has_value());
   ASSERT_NE(ro_res.diagnostics().first_error(), nullptr);
-  EXPECT_EQ(ro_res.diagnostics().first_error_code(), ErrorCode::object_read_only_property);
+  EXPECT_EQ(ro_res.diagnostics().first_error_code(), oascpp::schema::SchemaError::object_read_only_property);
   EXPECT_EQ(ro_res.diagnostics().first_error()->instance_path.to_string(), "/id");
   EXPECT_EQ(ro_res.diagnostics().first_error()->schema_path.to_string(), "/components/schemas/Pet/readOnly");
 
   // Unknown operation -> route_not_found.
   const auto unknown_op = doc.operation("missingOp");
   ASSERT_FALSE(unknown_op.has_value());
-  EXPECT_EQ(unknown_op.error().code, ErrorCode::route_not_found);
+  EXPECT_EQ(unknown_op.error().code, oascpp::openapi::OpenApiError::route_not_found);
 
   // Unsupported media type -> media_type_unsupported.
   const auto bad_mt = create_op_id->request_body("text/plain");
   ASSERT_FALSE(bad_mt.has_value());
-  EXPECT_EQ(bad_mt.error().code, ErrorCode::media_type_unsupported);
+  EXPECT_EQ(bad_mt.error().code, oascpp::openapi::OpenApiError::media_type_unsupported);
 }
 
 TEST(OascppOpenApiDocument, decode_response_body_validates_and_decodes) {
@@ -903,7 +874,7 @@ TEST(OascppOpenApiDocument, decode_response_body_validates_and_decodes) {
   const auto wo_res = resp_target_id->decode<PetDto>(writeonly_resp.root(), bindings);
   ASSERT_FALSE(wo_res.has_value());
   ASSERT_NE(wo_res.diagnostics().first_error(), nullptr);
-  EXPECT_EQ(wo_res.diagnostics().first_error_code(), ErrorCode::object_write_only_property);
+  EXPECT_EQ(wo_res.diagnostics().first_error_code(), oascpp::schema::SchemaError::object_write_only_property);
   EXPECT_EQ(wo_res.diagnostics().first_error()->instance_path.to_string(), "/secret");
 }
 
@@ -930,7 +901,7 @@ TEST(OascppOpenApiDocument, decode_schema_decodes_named_component_and_reports_un
 
   const auto missing = doc.schema_target("NoSuchSchema");
   ASSERT_FALSE(missing.has_value());
-  EXPECT_EQ(missing.error().code, ErrorCode::schema_invalid);
+  EXPECT_EQ(missing.error().code, oascpp::schema::SchemaError::schema_invalid);
 }
 
 struct Pet30 {
@@ -972,26 +943,24 @@ TEST(OascppOpenApiDocument, compiles_openapi_3_0_document_and_validates_decodes_
                      {"requestBody",
                       Json::object({
                           {"required", true},
-                          {"content",
-                           Json::object({
-                               {"application/json",
-                                Json::object({
-                                    {"schema", Json::object({{"$ref", "#/components/schemas/Pet"}})},
-                                })},
-                           })},
+                          {"content", Json::object({
+                                          {"application/json",
+                                           Json::object({
+                                               {"schema", Json::object({{"$ref", "#/components/schemas/Pet"}})},
+                                           })},
+                                      })},
                       })},
                      {"responses",
                       Json::object({
                           {"201",
                            Json::object({
                                {"description", "Created"},
-                               {"content",
-                                Json::object({
-                                    {"application/json",
-                                     Json::object({
-                                         {"schema", Json::object({{"$ref", "#/components/schemas/Pet"}})},
-                                     })},
-                                })},
+                               {"content", Json::object({
+                                               {"application/json",
+                                                Json::object({
+                                                    {"schema", Json::object({{"$ref", "#/components/schemas/Pet"}})},
+                                                })},
+                                           })},
                            })},
                       })},
                  })},
@@ -1041,7 +1010,7 @@ TEST(OascppOpenApiDocument, compiles_openapi_3_0_document_and_validates_decodes_
   }));
   const auto req_zero = create_req->decode<Pet30>(zero_weight_req.root(), bindings);
   ASSERT_FALSE(req_zero.has_value());
-  EXPECT_EQ(req_zero.diagnostics().first_error_code(), ErrorCode::numeric_exclusive_minimum);
+  EXPECT_EQ(req_zero.diagnostics().first_error_code(), oascpp::schema::SchemaError::numeric_exclusive_minimum);
 
   // Invalid request: readOnly `id` sent in request body.
   const auto readonly_req = make_document(Json::object({
@@ -1051,7 +1020,7 @@ TEST(OascppOpenApiDocument, compiles_openapi_3_0_document_and_validates_decodes_
   }));
   const auto req_ro = create_req->decode<Pet30>(readonly_req.root(), bindings);
   ASSERT_FALSE(req_ro.has_value());
-  EXPECT_EQ(req_ro.diagnostics().first_error_code(), ErrorCode::object_read_only_property);
+  EXPECT_EQ(req_ro.diagnostics().first_error_code(), oascpp::schema::SchemaError::object_read_only_property);
 
   // Valid response: readOnly `id` present, nullable `nickname` is null, `weight` is 4.5.
   const auto valid_resp = make_document(Json::object({
@@ -1080,7 +1049,7 @@ TEST(OascppOpenApiDocument, strictly_rejects_invalid_openapi_3_0_documents) {
     }));
     const auto res = oa::Document::compile(std::move(doc));
     ASSERT_FALSE(res.has_value());
-    EXPECT_EQ(res.error().code, ErrorCode::missing_field);
+    EXPECT_EQ(res.error().code, CoreError::missing_field);
   }
 
   // Non-object `paths` -> invalid_type.
@@ -1092,7 +1061,7 @@ TEST(OascppOpenApiDocument, strictly_rejects_invalid_openapi_3_0_documents) {
     }));
     const auto res = oa::Document::compile(std::move(doc));
     ASSERT_FALSE(res.has_value());
-    EXPECT_EQ(res.error().code, ErrorCode::invalid_type);
+    EXPECT_EQ(res.error().code, CoreError::invalid_type);
   }
 
   // Root `webhooks` -> unexpected_field.
@@ -1105,7 +1074,7 @@ TEST(OascppOpenApiDocument, strictly_rejects_invalid_openapi_3_0_documents) {
     }));
     const auto res = oa::Document::compile(std::move(doc));
     ASSERT_FALSE(res.has_value());
-    EXPECT_EQ(res.error().code, ErrorCode::unexpected_field);
+    EXPECT_EQ(res.error().code, CoreError::unexpected_field);
   }
 
   // Root `jsonSchemaDialect` -> unexpected_field.
@@ -1118,7 +1087,7 @@ TEST(OascppOpenApiDocument, strictly_rejects_invalid_openapi_3_0_documents) {
     }));
     const auto res = oa::Document::compile(std::move(doc));
     ASSERT_FALSE(res.has_value());
-    EXPECT_EQ(res.error().code, ErrorCode::unexpected_field);
+    EXPECT_EQ(res.error().code, CoreError::unexpected_field);
   }
 
   // `components.pathItems` -> unexpected_field.
@@ -1131,7 +1100,7 @@ TEST(OascppOpenApiDocument, strictly_rejects_invalid_openapi_3_0_documents) {
     }));
     const auto res = oa::Document::compile(std::move(doc));
     ASSERT_FALSE(res.has_value());
-    EXPECT_EQ(res.error().code, ErrorCode::unexpected_field);
+    EXPECT_EQ(res.error().code, CoreError::unexpected_field);
   }
 
   // Malformed "3.0." and "3.0.abc" -> invalid_value.
@@ -1143,7 +1112,7 @@ TEST(OascppOpenApiDocument, strictly_rejects_invalid_openapi_3_0_documents) {
     }));
     const auto res = oa::Document::compile(std::move(doc));
     ASSERT_FALSE(res.has_value()) << bad_ver;
-    EXPECT_EQ(res.error().code, ErrorCode::invalid_value) << bad_ver;
+    EXPECT_EQ(res.error().code, CoreError::invalid_value) << bad_ver;
   }
 }
 
@@ -1158,27 +1127,23 @@ TEST(OascppOpenApiDocument, target_resolution_errors_are_returned_as_result_erro
                 {"post",
                  Json::object({
                      {"operationId", "postNoSchema"},
-                     {"requestBody",
-                      Json::object({
-                          {"content", Json::object({{"application/json", Json::object({})}})},
-                      })},
-                     {"responses",
-                      Json::object({
-                          {"200",
-                           Json::object({
-                               {"description", "Empty media type"},
-                               {"content", Json::object({{"application/json", Json::object({})}})},
-                           })},
-                      })},
+                     {"requestBody", Json::object({
+                                         {"content", Json::object({{"application/json", Json::object({})}})},
+                                     })},
+                     {"responses", Json::object({
+                                       {"200", Json::object({
+                                                   {"description", "Empty media type"},
+                                                   {"content", Json::object({{"application/json", Json::object({})}})},
+                                               })},
+                                   })},
                  })},
             })},
            {"/no-body",
             Json::object({
-                {"get",
-                 Json::object({
-                     {"operationId", "getOnly"},
-                     {"responses", Json::object({{"204", Json::object({{"description", "No content"}})}})},
-                 })},
+                {"get", Json::object({
+                            {"operationId", "getOnly"},
+                            {"responses", Json::object({{"204", Json::object({{"description", "No content"}})}})},
+                        })},
             })},
        })},
   }));
@@ -1190,55 +1155,55 @@ TEST(OascppOpenApiDocument, target_resolution_errors_are_returned_as_result_erro
   // route_not_found (both by operationId and by method+path)
   const auto missing_by_id = doc.operation("unknownOp");
   ASSERT_FALSE(missing_by_id.has_value());
-  EXPECT_EQ(missing_by_id.error().code, ErrorCode::route_not_found);
+  EXPECT_EQ(missing_by_id.error().code, oascpp::openapi::OpenApiError::route_not_found);
 
   const auto missing_by_route = doc.operation("DELETE", "/no-body");
   ASSERT_FALSE(missing_by_route.has_value());
-  EXPECT_EQ(missing_by_route.error().code, ErrorCode::route_not_found);
+  EXPECT_EQ(missing_by_route.error().code, oascpp::openapi::OpenApiError::route_not_found);
 
   // schema_invalid on missing component schema
   const auto missing_schema = doc.schema_target("MissingSchema");
   ASSERT_FALSE(missing_schema.has_value());
-  EXPECT_EQ(missing_schema.error().code, ErrorCode::schema_invalid);
+  EXPECT_EQ(missing_schema.error().code, oascpp::schema::SchemaError::schema_invalid);
 
   // request_body_missing
   const auto get_op = doc.operation("getOnly");
   ASSERT_TRUE(get_op.has_value());
   const auto missing_body = get_op->request_body();
   ASSERT_FALSE(missing_body.has_value());
-  EXPECT_EQ(missing_body.error().code, ErrorCode::request_body_missing);
+  EXPECT_EQ(missing_body.error().code, oascpp::openapi::OpenApiError::request_body_missing);
 
   // response_status_unmatched
   const auto unmatched_status = get_op->response(404);
   ASSERT_FALSE(unmatched_status.has_value());
-  EXPECT_EQ(unmatched_status.error().code, ErrorCode::response_status_unmatched);
+  EXPECT_EQ(unmatched_status.error().code, oascpp::openapi::OpenApiError::response_status_unmatched);
 
   // media_type_unsupported
   const auto post_op = doc.operation("postNoSchema");
   ASSERT_TRUE(post_op.has_value());
   const auto bad_req_mt = post_op->request_body("text/plain");
   ASSERT_FALSE(bad_req_mt.has_value());
-  EXPECT_EQ(bad_req_mt.error().code, ErrorCode::media_type_unsupported);
+  EXPECT_EQ(bad_req_mt.error().code, oascpp::openapi::OpenApiError::media_type_unsupported);
 
   const auto bad_resp_mt = post_op->response(200, "text/plain");
   ASSERT_FALSE(bad_resp_mt.has_value());
-  EXPECT_EQ(bad_resp_mt.error().code, ErrorCode::media_type_unsupported);
+  EXPECT_EQ(bad_resp_mt.error().code, oascpp::openapi::OpenApiError::media_type_unsupported);
 
   // schema_invalid when media type has no schema
   const auto no_req_schema = post_op->request_body("application/json");
   ASSERT_FALSE(no_req_schema.has_value());
-  EXPECT_EQ(no_req_schema.error().code, ErrorCode::schema_invalid);
+  EXPECT_EQ(no_req_schema.error().code, oascpp::schema::SchemaError::schema_invalid);
 
   const auto no_resp_schema = post_op->response(200, "application/json");
   ASSERT_FALSE(no_resp_schema.has_value());
-  EXPECT_EQ(no_resp_schema.error().code, ErrorCode::schema_invalid);
+  EXPECT_EQ(no_resp_schema.error().code, oascpp::schema::SchemaError::schema_invalid);
 
   // Default-constructed Target is invalid and reports schema_invalid cleanly.
   const oa::Target empty_target;
   EXPECT_FALSE(empty_target.valid());
   const auto empty_vr = empty_target.validate(make_document(Json::object({})).root());
   EXPECT_FALSE(empty_vr.ok());
-  EXPECT_EQ(empty_vr.first_error_code(), ErrorCode::schema_invalid);
+  EXPECT_EQ(empty_vr.first_error_code(), oascpp::schema::SchemaError::schema_invalid);
 }
 
 struct StrictUserDto {
@@ -1254,16 +1219,14 @@ TEST(OascppOpenApiDocument, document_default_validation_options_inherited_and_ov
        Json::object({
            {"schemas",
             Json::object({
-                {"User",
-                 Json::object({
-                     {"type", "object"},
-                     {"properties",
-                      Json::object({
-                          {"email", Json::object({{"type", "string"}, {"format", "email"}})},
-                          {"code", Json::object({{"type", "string"}, {"pattern", "^[A-Z]{3}$"}})},
-                      })},
-                     {"required", Json::array({"email", "code"})},
-                 })},
+                {"User", Json::object({
+                             {"type", "object"},
+                             {"properties", Json::object({
+                                                {"email", Json::object({{"type", "string"}, {"format", "email"}})},
+                                                {"code", Json::object({{"type", "string"}, {"pattern", "^[A-Z]{3}$"}})},
+                                            })},
+                             {"required", Json::array({"email", "code"})},
+                         })},
             })},
        })},
       {"paths",
@@ -1323,15 +1286,15 @@ TEST(OascppOpenApiDocument, document_default_validation_options_inherited_and_ov
   // Strict document defaults catch invalid email format and regex pattern.
   const auto vr_email = target->validate(bad_email.root());
   EXPECT_FALSE(vr_email.ok());
-  EXPECT_EQ(vr_email.first_error_code(), ErrorCode::string_format);
+  EXPECT_EQ(vr_email.first_error_code(), oascpp::schema::SchemaError::string_format);
 
   const auto dec_email = target->decode<StrictUserDto>(bad_email.root(), bindings);
   ASSERT_FALSE(dec_email.has_value());
-  EXPECT_EQ(dec_email.diagnostics().first_error_code(), ErrorCode::string_format);
+  EXPECT_EQ(dec_email.diagnostics().first_error_code(), oascpp::schema::SchemaError::string_format);
 
   const auto vr_pattern = target->validate(bad_pattern.root());
   EXPECT_FALSE(vr_pattern.ok());
-  EXPECT_EQ(vr_pattern.first_error_code(), ErrorCode::string_pattern);
+  EXPECT_EQ(vr_pattern.first_error_code(), oascpp::schema::SchemaError::string_pattern);
 
   // Per-call ValidationOptions overrides document defaults (e.g., disabling format_assertion).
   js::ValidationOptions relaxed = js::make_strict_validation_options();
@@ -1363,7 +1326,7 @@ TEST(OascppOpenApiDocument, document_default_decode_options_inherited_by_target_
   const auto omitted_status = make_document(Json::object({{"name", "Fido"}}));
   const auto res = target->decode<PetDto>(omitted_status.root(), bindings);
   ASSERT_FALSE(res.has_value());
-  EXPECT_EQ(res.diagnostics().first_error_code(), ErrorCode::missing_field);
+  EXPECT_EQ(res.diagnostics().first_error_code(), CoreError::missing_field);
 
   // Explicit per-call DecodeOptions{apply_defaults=true} overrides the document default.
   oascpp::DecodeOptions with_defaults;

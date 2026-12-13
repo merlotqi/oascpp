@@ -55,23 +55,23 @@ ValidationRun::ValidationRun(const CompiledSchema& schema, const ValidationOptio
 ValidationResult ValidationRun::execute(SchemaId entry, ValueView instance) {
   if (!schema_.valid()) {
     ValidationError error;
-    error.code = ErrorCode::schema_invalid;
+    error.code = oascpp::schema::SchemaError::schema_invalid;
     error.message = "compiled schema is invalid";
-    result_.add_error(std::move(error));
+    oascpp::detail::ValidationResultAccess::add_error(result_, std::move(error));
     return std::move(result_);
   }
   if (!schema_.contains(entry)) {
     ValidationError error;
-    error.code = ErrorCode::schema_invalid;
+    error.code = oascpp::schema::SchemaError::schema_invalid;
     error.message = "entry schema is not part of this compiled graph";
-    result_.add_error(std::move(error));
+    oascpp::detail::ValidationResultAccess::add_error(result_, std::move(error));
     return std::move(result_);
   }
   if (!instance.valid()) {
     ValidationError error;
-    error.code = ErrorCode::invalid_value;
+    error.code = CoreError::invalid_value;
     error.message = "instance is empty";
-    result_.add_error(std::move(error));
+    oascpp::detail::ValidationResultAccess::add_error(result_, std::move(error));
     return std::move(result_);
   }
   check(entry, instance, true);
@@ -168,7 +168,7 @@ bool ValidationRun::check(SchemaId id, ValueView instance, bool record_errors) {
     return true;
   }
   if (id >= schema_.size()) {
-    add(record_errors, ErrorCode::schema_invalid, "compiled schema reference is out of range");
+    add(record_errors, oascpp::schema::SchemaError::schema_invalid, "compiled schema reference is out of range");
     return false;
   }
   // Snapshot taken before this node emits anything, so a failure can drop every
@@ -184,7 +184,7 @@ bool ValidationRun::check(SchemaId id, ValueView instance, bool record_errors) {
     dynamic_scope_.push_back(node.resource_id);
   }
   if (depth_ >= options_.max_depth) {
-    add(record_errors, ErrorCode::schema_invalid, "validation nesting is too deep");
+    add(record_errors, CoreError::max_depth_exceeded, "validation nesting is too deep");
     if (entered_resource) {
       dynamic_scope_.pop_back();
     }
@@ -212,7 +212,7 @@ bool ValidationRun::check(SchemaId id, ValueView instance, bool record_errors) {
 
   bool ok = true;
   if ((node.flags & schema_flag_false) != 0) {
-    add(record_errors, ErrorCode::invalid_value, "schema is false");
+    add(record_errors, CoreError::invalid_value, "schema is false");
     ok = false;
   } else {
     ok = check_node(node, instance, record_errors);
@@ -307,7 +307,7 @@ bool ValidationRun::check_node(const SchemaNode& node, ValueView instance, bool 
 
   if (node.types != 0 && !type_matches(node.types, instance)) {
     if (record_errors) {
-      add(true, ErrorCode::type_mismatch, "type does not match", format_type_mask(node.types),
+      add(true, oascpp::schema::SchemaError::type_mismatch, "type does not match", format_type_mask(node.types),
           std::string(to_string(instance.type())));
     }
     return false;

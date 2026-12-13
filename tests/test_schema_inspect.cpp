@@ -35,45 +35,52 @@ TEST(OascppSchemaInspect, basic_types_and_boolean_schemas) {
 
 TEST(OascppSchemaInspect, composition_ref_enum_const_and_cycles) {
   const auto allof = js::Schema::compile(make_document(Json::object({
-      {"allOf", Json::array({
-          Json::object({{"type", Json::array({"number", "string"})}}),
-          Json::object({{"type", "integer"}}),
-      })},
-  }))).value();
+                                             {"allOf", Json::array({
+                                                           Json::object({{"type", Json::array({"number", "string"})}}),
+                                                           Json::object({{"type", "integer"}}),
+                                                       })},
+                                         })))
+                         .value();
   EXPECT_EQ(js::type_hint(allof.compiled(), allof.compiled().root()).possible_types, js::type_bit_integer);
 
   const auto anyof = js::Schema::compile(make_document(Json::object({
-      {"anyOf", Json::array({
-          Json::object({{"type", "integer"}}),
-          Json::object({{"type", "string"}}),
-      })},
-  }))).value();
+                                             {"anyOf", Json::array({
+                                                           Json::object({{"type", "integer"}}),
+                                                           Json::object({{"type", "string"}}),
+                                                       })},
+                                         })))
+                         .value();
   EXPECT_EQ(js::type_hint(anyof.compiled(), anyof.compiled().root()).possible_types,
             static_cast<std::uint8_t>(js::type_bit_integer | js::type_bit_string));
 
   const auto enum_s = js::Schema::compile(make_document(Json::object({
-      {"enum", Json::array({1, "a", nullptr})},
-  }))).value();
+                                              {"enum", Json::array({1, "a", nullptr})},
+                                          })))
+                          .value();
   const js::TypeHint enum_h = js::type_hint(enum_s.compiled(), enum_s.compiled().root());
   EXPECT_EQ(enum_h.possible_types,
             static_cast<std::uint8_t>(js::type_bit_integer | js::type_bit_string | js::type_bit_null));
   EXPECT_TRUE(enum_h.nullable);
 
-  const auto cycle_s = js::Schema::compile(make_document(Json::object({
-      {"$defs", Json::object({{"loop", Json::object({{"$ref", "#/$defs/loop"}})}})},
-      {"$ref", "#/$defs/loop"},
-  }))).value();
+  const auto cycle_s =
+      js::Schema::compile(make_document(Json::object({
+                              {"$defs", Json::object({{"loop", Json::object({{"$ref", "#/$defs/loop"}})}})},
+                              {"$ref", "#/$defs/loop"},
+                          })))
+          .value();
   const js::TypeHint cycle_h = js::type_hint(cycle_s.compiled(), cycle_s.compiled().root());
   EXPECT_EQ(cycle_h.possible_types, 0u);
   EXPECT_FALSE(cycle_h.never);
 }
 
 TEST(OascppSchemaInspect, collects_property_and_item_schemas) {
-  const auto obj_s = js::Schema::compile(make_document(Json::object({
-      {"type", "object"},
-      {"properties", Json::object({{"id", Json::object({{"type", "integer"}})}})},
-      {"additionalProperties", Json::object({{"type", "string"}})},
-  }))).value();
+  const auto obj_s =
+      js::Schema::compile(make_document(Json::object({
+                              {"type", "object"},
+                              {"properties", Json::object({{"id", Json::object({{"type", "integer"}})}})},
+                              {"additionalProperties", Json::object({{"type", "string"}})},
+                          })))
+          .value();
   const auto id_schemas = js::property_schemas(obj_s.compiled(), obj_s.compiled().root(), "id");
   ASSERT_EQ(id_schemas.size(), 1u);
   EXPECT_EQ(js::type_hint(obj_s.compiled(), id_schemas[0]).possible_types, js::type_bit_integer);
@@ -83,9 +90,10 @@ TEST(OascppSchemaInspect, collects_property_and_item_schemas) {
   EXPECT_EQ(js::type_hint(obj_s.compiled(), other_schemas[0]).possible_types, js::type_bit_string);
 
   const auto arr_s = js::Schema::compile(make_document(Json::object({
-      {"prefixItems", Json::array({Json::object({{"type", "boolean"}})})},
-      {"items", Json::object({{"type", "number"}})},
-  }))).value();
+                                             {"prefixItems", Json::array({Json::object({{"type", "boolean"}})})},
+                                             {"items", Json::object({{"type", "number"}})},
+                                         })))
+                         .value();
   const auto item0 = js::item_schemas(arr_s.compiled(), arr_s.compiled().root(), 0);
   ASSERT_EQ(item0.size(), 1u);
   EXPECT_EQ(js::type_hint(arr_s.compiled(), item0[0]).possible_types, js::type_bit_boolean);
@@ -96,12 +104,14 @@ TEST(OascppSchemaInspect, collects_property_and_item_schemas) {
 }
 
 TEST(OascppSchemaInspect, keeps_additional_properties_alongside_pattern_properties) {
-  const auto obj_s = js::Schema::compile(make_document(Json::object({
-      {"type", "object"},
-      {"properties", Json::object({{"known", Json::object({{"type", "boolean"}})}})},
-      {"patternProperties", Json::object({{"^x-", Json::object({{"type", "integer"}})}})},
-      {"additionalProperties", Json::object({{"type", "string"}})},
-  }))).value();
+  const auto obj_s =
+      js::Schema::compile(make_document(Json::object({
+                              {"type", "object"},
+                              {"properties", Json::object({{"known", Json::object({{"type", "boolean"}})}})},
+                              {"patternProperties", Json::object({{"^x-", Json::object({{"type", "integer"}})}})},
+                              {"additionalProperties", Json::object({{"type", "string"}})},
+                          })))
+          .value();
 
   // Unknown member may match ^x- OR fall through to additionalProperties.
   const auto unknown = js::property_schemas(obj_s.compiled(), obj_s.compiled().root(), "other");

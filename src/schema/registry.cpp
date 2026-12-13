@@ -20,11 +20,11 @@ namespace oascpp::schema {
 
 Result<void> SchemaRegistry::add(std::string_view uri, std::shared_ptr<const ParsedDocument> document) {
   if (document == nullptr) {
-    return Error{ErrorCode::invalid_value, "registry document is null"};
+    return Error{CoreError::invalid_value, "registry document is null"};
   }
   std::string canonical = oascpp::detail::canonical_uri(uri);
   if (canonical.empty()) {
-    return Error{ErrorCode::invalid_value, "registry URI is empty"};
+    return Error{CoreError::invalid_value, "registry URI is empty"};
   }
   documents_[std::move(canonical)] = std::move(document);
   return {};

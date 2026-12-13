@@ -8,7 +8,6 @@
 namespace {
 
 namespace js = oascpp::schema;
-using oascpp::ErrorCode;
 using oascpp_test::Json;
 using oascpp_test::make_document;
 
@@ -18,11 +17,11 @@ TEST(OascppSchemaResources, mixes_per_resource_dialects_and_vocabularies_in_one_
   auto assert_meta = std::make_shared<oascpp::ParsedDocument>(make_document(Json::object({
       {"$id", "https://example.com/meta-format-assert"},
       {"$vocabulary", Json::object({
-          {"https://json-schema.org/draft/2020-12/vocab/core", true},
-          {"https://json-schema.org/draft/2020-12/vocab/applicator", true},
-          {"https://json-schema.org/draft/2020-12/vocab/validation", true},
-          {"https://json-schema.org/draft/2020-12/vocab/format-assertion", true},
-      })},
+                          {"https://json-schema.org/draft/2020-12/vocab/core", true},
+                          {"https://json-schema.org/draft/2020-12/vocab/applicator", true},
+                          {"https://json-schema.org/draft/2020-12/vocab/validation", true},
+                          {"https://json-schema.org/draft/2020-12/vocab/format-assertion", true},
+                      })},
   })));
   ASSERT_TRUE(registry.add("https://example.com/meta-format-assert", assert_meta).has_value());
 
@@ -40,9 +39,9 @@ TEST(OascppSchemaResources, mixes_per_resource_dialects_and_vocabularies_in_one_
       {"$schema", "https://json-schema.org/draft/2020-12/schema"},
       {"type", "object"},
       {"properties", Json::object({
-          {"loose", Json::object({{"type", "string"}, {"format", "email"}})},
-          {"strict", Json::object({{"$ref", "https://example.com/strict-email.json"}})},
-      })},
+                         {"loose", Json::object({{"type", "string"}, {"format", "email"}})},
+                         {"strict", Json::object({{"$ref", "https://example.com/strict-email.json"}})},
+                     })},
   }));
 
   js::CompileOptions opts;
@@ -56,19 +55,22 @@ TEST(OascppSchemaResources, mixes_per_resource_dialects_and_vocabularies_in_one_
     return fmt == "email" && val.find('@') != std::string_view::npos;
   };
   // `loose` is in 2020-12 (annotation-only), so "not-email" passes; `strict` asserts format.
-  EXPECT_TRUE(compiled.value().validate(
-      make_document(Json::object({{"loose", "not-email"}, {"strict", "a@b.com"}})).root(), vopts).ok());
-  EXPECT_FALSE(compiled.value().validate(
-      make_document(Json::object({{"loose", "not-email"}, {"strict", "not-email"}})).root(), vopts).ok());
+  EXPECT_TRUE(compiled.value()
+                  .validate(make_document(Json::object({{"loose", "not-email"}, {"strict", "a@b.com"}})).root(), vopts)
+                  .ok());
+  EXPECT_FALSE(
+      compiled.value()
+          .validate(make_document(Json::object({{"loose", "not-email"}, {"strict", "not-email"}})).root(), vopts)
+          .ok());
 }
 
 TEST(OascppSchemaResources, default_dialect_applies_to_resources_without_dollar_schema) {
   const auto doc = make_document(Json::object({
       {"components", Json::object({
-          {"schemas", Json::object({
-              {"Item", Json::object({{"type", "string"}})},
-          })},
-      })},
+                         {"schemas", Json::object({
+                                         {"Item", Json::object({{"type", "string"}})},
+                                     })},
+                     })},
   }));
   js::CompileOptions opts;
   opts.default_dialect = js::Dialect::openapi31;
@@ -77,27 +79,26 @@ TEST(OascppSchemaResources, default_dialect_applies_to_resources_without_dollar_
   ASSERT_TRUE(entry.has_value()) << entry.error().message;
   const auto compiled = std::move(session).finish();
   ASSERT_TRUE(compiled.has_value()) << compiled.error().message;
-  const js::SchemaNode& node = compiled.value().node(entry.value());
-  EXPECT_EQ(compiled.value().resource(node.resource_id).dialect, js::Dialect::openapi31);
+  EXPECT_EQ(compiled->view(*entry).dialect(), js::Dialect::openapi31);
 }
 
 TEST(OascppSchemaResources, unsupported_dialect_in_subresource_reports_uri) {
   const auto doc = make_document(Json::object({
       {"$id", "https://example.com/root.json"},
       {"$defs", Json::object({
-          {"legacy", Json::object({
-              {"$id", "https://example.com/legacy.json"},
-              {"$schema", "http://json-schema.org/draft-07/schema#"},
-              {"type", "string"},
-          })},
-      })},
+                    {"legacy", Json::object({
+                                   {"$id", "https://example.com/legacy.json"},
+                                   {"$schema", "http://json-schema.org/draft-07/schema#"},
+                                   {"type", "string"},
+                               })},
+                })},
       {"$ref", "https://example.com/legacy.json"},
   }));
   js::CompileOptions opts;
   opts.dialect = js::Dialect::auto_detect;
   const auto compiled = js::Schema::compile(doc, opts);
   EXPECT_FALSE(compiled.has_value());
-  EXPECT_EQ(compiled.error().code, ErrorCode::unsupported_dialect);
+  EXPECT_EQ(compiled.error().code, oascpp::schema::SchemaError::unsupported_dialect);
   EXPECT_NE(compiled.error().message.find("https://example.com/legacy.json"), std::string::npos);
 }
 
@@ -106,27 +107,29 @@ TEST(OascppSchemaResources, discovers_id_and_anchor_inside_non_schema_document_r
   const auto doc = make_document(Json::object({
       {"openapi", "3.1.0"},
       {"info", Json::object({{"title", "Pets"}, {"version", "1.0"}})},
-      {"components", Json::object({
-          {"schemas", Json::object({
-              {"Pet", Json::object({
-                  {"type", "object"},
-                  {"properties", Json::object({
-                      {"tag", Json::object({{"$ref", "https://example.com/tag.json#tagAnchor"}})},
-                  })},
-                  {"required", Json::array({"tag"})},
-              })},
-              {"Tag", Json::object({
-                  {"$id", "https://example.com/tag.json"},
-                  {"$defs", Json::object({
-                      {"inner", Json::object({
-                          {"$anchor", "tagAnchor"},
-                          {"type", "string"},
-                          {"minLength", 3},
-                      })},
-                  })},
-              })},
-          })},
-      })},
+      {"components",
+       Json::object({
+           {"schemas", Json::object({
+                           {"Pet", Json::object({
+                                       {"type", "object"},
+                                       {"properties",
+                                        Json::object({
+                                            {"tag", Json::object({{"$ref", "https://example.com/tag.json#tagAnchor"}})},
+                                        })},
+                                       {"required", Json::array({"tag"})},
+                                   })},
+                           {"Tag", Json::object({
+                                       {"$id", "https://example.com/tag.json"},
+                                       {"$defs", Json::object({
+                                                     {"inner", Json::object({
+                                                                   {"$anchor", "tagAnchor"},
+                                                                   {"type", "string"},
+                                                                   {"minLength", 3},
+                                                               })},
+                                                 })},
+                                   })},
+                       })},
+       })},
   }));
 
   // Deliberately register Pet BEFORE Tag so Pet's $ref must be resolved at finish().
@@ -149,10 +152,10 @@ TEST(OascppSchemaResources, unresolved_anchor_error_explains_compiled_subtree_sc
   const auto doc = make_document(Json::object({
       {"openapi", "3.1.0"},
       {"components", Json::object({
-          {"schemas", Json::object({
-              {"A", Json::object({{"$ref", "#missingAnchor"}})},
-          })},
-      })},
+                         {"schemas", Json::object({
+                                         {"A", Json::object({{"$ref", "#missingAnchor"}})},
+                                     })},
+                     })},
   }));
   js::SchemaCompileSession session(doc);
   const auto a = session.add_entry_by_reference("#/components/schemas/A", "");
@@ -160,7 +163,7 @@ TEST(OascppSchemaResources, unresolved_anchor_error_explains_compiled_subtree_sc
   // Either fails during add_entry or at finish(); finish() must report unresolved_reference.
   const auto finished = std::move(session).finish();
   EXPECT_FALSE(finished.has_value());
-  EXPECT_EQ(finished.error().code, ErrorCode::unresolved_reference);
+  EXPECT_EQ(finished.error().code, oascpp::schema::SchemaError::unresolved_reference);
   EXPECT_NE(finished.error().message.find("compiled schema subtrees"), std::string::npos);
 }
 

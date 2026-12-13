@@ -17,6 +17,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <oascpp/result.hpp>
 #include <oascpp/value.hpp>
 #include <string_view>
 #include <vector>
@@ -57,6 +58,16 @@ class DocumentBuilder {
   [[nodiscard]] NodeId make_object();
 
   /**
+   * @brief Non-throwing variant of append(); returns an Error instead of throwing.
+   */
+  [[nodiscard]] Result<void> try_append(NodeId parent, NodeId child);
+
+  /**
+   * @brief Non-throwing variant of append_member(); returns an Error instead of throwing.
+   */
+  [[nodiscard]] Result<void> try_append_member(NodeId parent, std::string_view key, NodeId child);
+
+  /**
    * @brief Appends @p child to array @p parent, preserving creation order.
    * @param parent Handle of an array node.
    * @param child Handle of a node not yet attached anywhere.
@@ -85,6 +96,7 @@ class DocumentBuilder {
  private:
   [[nodiscard]] NodeId push(ValueType type);
   void store_text(detail::Node& node, std::string_view text);
+  [[nodiscard]] Result<void> check_link(NodeId parent, NodeId child, ValueType parent_type) const;
   void validate_link(NodeId parent, NodeId child, ValueType parent_type) const;
   void link(NodeId parent, NodeId child);
 

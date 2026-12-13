@@ -171,14 +171,14 @@ inline ParsedDocument parse(std::string_view input, std::size_t max_depth = 128)
   return builder.finish();
 }
 
-/** @brief Non-throwing variant of parse(); reports failures as ErrorCode::parse_error. */
+/** @brief Non-throwing variant of parse(); reports failures as CoreError::parse_error. */
 inline Result<ParsedDocument> try_parse(std::string_view input, std::size_t max_depth = 128) noexcept {
   try {
     return parse(input, max_depth);
   } catch (const std::exception& failure) {
-    return Error{ErrorCode::parse_error, failure.what()};
+    return Error{CoreError::parse_error, failure.what()};
   } catch (...) {
-    return Error{ErrorCode::parse_error, "unknown parse failure"};
+    return Error{CoreError::parse_error, "unknown parse failure"};
   }
 }
 
@@ -194,9 +194,9 @@ inline Result<ParsedDocument> try_parse(std::string_view input, std::size_t max_
 }
 
 /** @brief Parses YAML text and compiles it into an owning openapi::Document in one step. */
-[[nodiscard]] inline Result<openapi::Document> load_openapi(
-    std::string_view input, openapi::CompileOptions options = openapi::CompileOptions(),
-    std::size_t max_parse_depth = 128) {
+[[nodiscard]] inline Result<openapi::Document> load_openapi(std::string_view input,
+                                                            openapi::CompileOptions options = openapi::CompileOptions(),
+                                                            std::size_t max_parse_depth = 128) {
   Result<ParsedDocument> parsed = try_parse(input, max_parse_depth);
   if (!parsed) {
     return parsed.error();

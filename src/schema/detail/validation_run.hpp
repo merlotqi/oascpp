@@ -69,13 +69,16 @@ class ValidationRun {
   bool check_unevaluated_items(const SchemaNode& node, ValueView instance, bool record_errors, std::size_t checkpoint);
 
   [[nodiscard]] SchemaId find_property(const SchemaRun& run, std::string_view key) const;
+  [[nodiscard]] static std::uint32_t find_required_index(const CompiledSchema& schema, const SchemaRun& run,
+                                                         std::string_view key) noexcept;
   [[nodiscard]] bool property_has_access_flag(const SchemaNode& node, std::string_view prop_name,
                                               std::string_view access_keyword) const noexcept;
   bool check_member(SchemaId id, ValueView value, std::string_view name, bool record_errors);
   bool check_element(SchemaId id, ValueView value, std::size_t index, bool record_errors);
   [[nodiscard]] ValueView make_string_view(std::string_view text);
   [[nodiscard]] bool is_multiple_of(NumberView value, NumberView divisor) const;
-  void add(bool record_errors, ErrorCode code, const char* message, std::string expected = {}, std::string actual = {});
+  void add(bool record_errors, std::error_code code, const char* message, std::string expected = {},
+           std::string actual = {});
 
   // $dynamicRef dispatch: outermost resource first, then inward.
   [[nodiscard]] SchemaId resolve_dynamic_ref(const SchemaNode& node) const;

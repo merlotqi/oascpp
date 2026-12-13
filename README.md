@@ -214,6 +214,7 @@ include [`oascpp/binding.hpp`](include/oascpp/binding.hpp) or
 - Macros: `OASCPP_` prefix; file names: `snake_case`
 - Namespaces: `oascpp`; implementation details in `oascpp::detail`
 - Validation hot paths do not throw; failures accumulate in `ValidationResult`
+- `-fno-rtti` is supported for core + schema + static bindings (`static_binding.hpp`); for `-fno-exceptions` builds, use `DocumentBuilder::try_append()` / `try_append_member()` instead of the throwing `append()` / `append_member()` wrappers
 
 ## Roadmap
 

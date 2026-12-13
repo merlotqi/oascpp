@@ -12,7 +12,7 @@
  * understands. No other keyword is normalised this way.
  */
 
-#include <oascpp/schema/compiler.hpp>
+#include "compiler_impl.hpp"
 
 namespace oascpp::schema {
 
@@ -43,7 +43,7 @@ void SchemaCompiler::read_string_keywords(SchemaNode& node, ValueView view) {
     const ValueView pattern = view.find("pattern");
     if (pattern.valid()) {
       if (!pattern.is_string()) {
-        fail(ErrorCode::schema_invalid, "pattern must be a string");
+        fail(oascpp::schema::SchemaError::schema_invalid, "pattern must be a string");
         return;
       }
       append_text(node.pattern_off, node.pattern_len, pattern.as_string());
@@ -55,7 +55,7 @@ void SchemaCompiler::read_string_keywords(SchemaNode& node, ValueView view) {
     const ValueView format = view.find("format");
     if (format.valid()) {
       if (!format.is_string()) {
-        fail(ErrorCode::schema_invalid, "format must be a string");
+        fail(oascpp::schema::SchemaError::schema_invalid, "format must be a string");
         return;
       }
       append_text(node.format_off, node.format_len, format.as_string());
@@ -91,7 +91,7 @@ void SchemaCompiler::read_array_keywords(SchemaNode& node, ValueView view) {
     const ValueView unique_items = view.find("uniqueItems");
     if (unique_items.valid()) {
       if (!unique_items.is_boolean()) {
-        fail(ErrorCode::schema_invalid, "uniqueItems must be a boolean");
+        fail(oascpp::schema::SchemaError::schema_invalid, "uniqueItems must be a boolean");
         return;
       }
       if (unique_items.as_boolean()) {
@@ -104,7 +104,7 @@ void SchemaCompiler::read_array_keywords(SchemaNode& node, ValueView view) {
     const ValueView prefix_items = view.find("prefixItems");
     if (prefix_items.valid()) {
       if (!active_profile().has_prefix_items) {
-        fail(ErrorCode::schema_invalid, "prefixItems is not supported by this dialect");
+        fail(oascpp::schema::SchemaError::schema_invalid, "prefixItems is not supported by this dialect");
         return;
       }
       node.prefix_items = compile_schema_run(prefix_items, "prefixItems");
@@ -118,7 +118,7 @@ void SchemaCompiler::read_array_keywords(SchemaNode& node, ValueView view) {
     if (items.valid()) {
       if (items.is_array()) {
         if (active_profile().has_prefix_items || active_profile().allows_nullable) {
-          fail(ErrorCode::schema_invalid, "items must be a schema in this dialect");
+          fail(oascpp::schema::SchemaError::schema_invalid, "items must be a schema in this dialect");
           return;
         }
         // Legacy tuple form (draft4 through draft7): `items` holds one schema per
@@ -149,7 +149,7 @@ void SchemaCompiler::read_array_keywords(SchemaNode& node, ValueView view) {
     const ValueView contains = view.find("contains");
     if (contains.valid()) {
       if (!active_profile().has_contains) {
-        fail(ErrorCode::schema_invalid, "contains is not supported by this dialect");
+        fail(oascpp::schema::SchemaError::schema_invalid, "contains is not supported by this dialect");
         return;
       }
       node.contains = compile_schema(contains);
@@ -165,7 +165,7 @@ void SchemaCompiler::read_array_keywords(SchemaNode& node, ValueView view) {
     const ValueView min_contains = view.find("minContains");
     if (min_contains.valid()) {
       if (!active_profile().has_contains) {
-        fail(ErrorCode::schema_invalid, "minContains is not supported by this dialect");
+        fail(oascpp::schema::SchemaError::schema_invalid, "minContains is not supported by this dialect");
         return;
       }
       if (!read_unsigned(min_contains, "minContains", node.min_contains)) {
@@ -177,7 +177,7 @@ void SchemaCompiler::read_array_keywords(SchemaNode& node, ValueView view) {
     const ValueView max_contains = view.find("maxContains");
     if (max_contains.valid()) {
       if (!active_profile().has_contains) {
-        fail(ErrorCode::schema_invalid, "maxContains is not supported by this dialect");
+        fail(oascpp::schema::SchemaError::schema_invalid, "maxContains is not supported by this dialect");
         return;
       }
       if (!read_unsigned(max_contains, "maxContains", node.max_contains)) {
@@ -190,7 +190,7 @@ void SchemaCompiler::read_array_keywords(SchemaNode& node, ValueView view) {
   const ValueView unevaluated_items = view.find("unevaluatedItems");
   if (unevaluated_items.valid()) {
     if (!active_profile().has_unevaluated) {
-      fail(ErrorCode::schema_invalid, "unevaluatedItems is not supported by this dialect");
+      fail(oascpp::schema::SchemaError::schema_invalid, "unevaluatedItems is not supported by this dialect");
       return;
     }
     if (vocabulary_active(vocab_unevaluated)) {

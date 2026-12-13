@@ -98,7 +98,7 @@ class EvaluationResult {
   [[nodiscard]] const std::vector<ValidationError>& errors() const noexcept { return validation.errors(); }
   [[nodiscard]] std::size_t error_count() const noexcept { return validation.error_count(); }
   [[nodiscard]] const ValidationError* first_error() const noexcept { return validation.first_error(); }
-  [[nodiscard]] ErrorCode first_error_code() const noexcept { return validation.first_error_code(); }
+  [[nodiscard]] std::error_code first_error_code() const noexcept { return validation.first_error_code(); }
 
   ValidationResult validation;
   // Populated when output_format is basic or detailed.

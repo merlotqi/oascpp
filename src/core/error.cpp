@@ -1,24 +1,75 @@
 /**
  * @file error.cpp
- * @brief ErrorPath rendering and ValidationResult bookkeeping.
- *
- * ValidationResult tracks three states that callers must not conflate: invalid
- * (an error was recorded, or mark_invalid() was called without recording one),
- * incomplete (an applicable assertion could not be evaluated at all), and
- * ok() == valid && complete. `incomplete` exists so that a missing pattern
- * matcher or format checker degrades to "unknown" instead of a silent pass.
- *
- * ErrorPath is materialised only on failure paths: building the token vector
- * allocates, and a successful validation must not pay for it.
+ * @brief CoreError & ErrorCondition categories, ErrorPath rendering, and ValidationResult.
  */
 
 #include <oascpp/error.hpp>
 
 namespace oascpp {
+namespace {
+
+constexpr ErrorCondition classify_core_error(CoreError code) noexcept {
+  switch (code) {
+    case CoreError::none:
+      return ErrorCondition::none;
+    case CoreError::parse_error:
+      return ErrorCondition::parse_error;
+    case CoreError::circular_reference:
+    case CoreError::max_depth_exceeded:
+      return ErrorCondition::schema_error;
+    case CoreError::missing_field:
+    case CoreError::unexpected_field:
+    case CoreError::invalid_type:
+    case CoreError::invalid_value:
+      return ErrorCondition::validation_error;
+  }
+  return ErrorCondition::none;
+}
+
+class CoreErrorCategory final : public std::error_category {
+ public:
+  const char* name() const noexcept override { return "oascpp.core"; }
+
+  std::string message(int ev) const override { return std::string(oascpp::to_string(static_cast<CoreError>(ev))); }
+
+  std::error_condition default_error_condition(int ev) const noexcept override {
+    const ErrorCondition cond = classify_core_error(static_cast<CoreError>(ev));
+    if (cond == ErrorCondition::none && ev != 0) {
+      return std::error_condition(ev, *this);
+    }
+    return make_error_condition(cond);
+  }
+};
+
+class ErrorConditionCategory final : public std::error_category {
+ public:
+  const char* name() const noexcept override { return "oascpp.condition"; }
+
+  std::string message(int ev) const override { return std::string(oascpp::to_string(static_cast<ErrorCondition>(ev))); }
+};
+
+}  // namespace
+
+const std::error_category& core_error_category() noexcept {
+  static const CoreErrorCategory instance;
+  return instance;
+}
+
+const std::error_category& error_condition_category() noexcept {
+  static const ErrorConditionCategory instance;
+  return instance;
+}
+
+std::error_code make_error_code(CoreError code) noexcept {
+  return std::error_code(static_cast<int>(code), core_error_category());
+}
+
+std::error_condition make_error_condition(ErrorCondition condition) noexcept {
+  return std::error_condition(static_cast<int>(condition), error_condition_category());
+}
 
 ErrorPath& ErrorPath::push_key(std::string_view key) {
   Token token;
-  // An empty member name is still a token: to_string() must emit the '/'.
   if (!key.empty()) {
     token.key.assign(key.data(), key.size());
   }
@@ -70,8 +121,7 @@ std::string ValidationError::to_string() const {
   if (!message.empty()) {
     out.append(message);
   } else {
-    const std::string_view fallback = oascpp::to_string(code);
-    out.append(fallback.data(), fallback.size());
+    out.append(code.message());
   }
   if (!expected.empty() && !actual.empty()) {
     out.append(" (expected ");
@@ -91,8 +141,6 @@ std::string ValidationError::to_string() const {
   return out;
 }
 
-// A skipped assertion makes the result unusable as a pass, even when no error
-// was recorded (e.g. an applicable pattern without a matcher).
 bool ValidationResult::ok() const noexcept { return valid_ && complete_; }
 
 ValidationResult::operator bool() const noexcept { return ok(); }
@@ -121,17 +169,17 @@ std::string ValidationResult::summary(std::size_t max_errors) const {
   if (errors_.empty() || max_errors == 0) {
     return "invalid";
   }
+  const std::size_t limit = errors_.size() < max_errors ? errors_.size() : max_errors;
   std::string out;
-  const std::size_t count = errors_.size() < max_errors ? errors_.size() : max_errors;
-  for (std::size_t i = 0; i < count; ++i) {
+  for (std::size_t i = 0; i < limit; ++i) {
     if (i > 0) {
       out.push_back('\n');
     }
     out.append(errors_[i].to_string());
   }
-  if (errors_.size() > max_errors) {
+  if (errors_.size() > limit) {
     out.append("\n... and ");
-    out.append(std::to_string(errors_.size() - max_errors));
+    out.append(std::to_string(errors_.size() - limit));
     out.append(" more error(s)");
   }
   return out;
@@ -147,8 +195,8 @@ const ValidationError* ValidationResult::first_error() const noexcept {
   return errors_.empty() ? nullptr : &errors_.front();
 }
 
-ErrorCode ValidationResult::first_error_code() const noexcept {
-  return errors_.empty() ? ErrorCode::none : errors_.front().code;
+std::error_code ValidationResult::first_error_code() const noexcept {
+  return errors_.empty() ? std::error_code{} : errors_.front().code;
 }
 
 void ValidationResult::add_error(ValidationError error) {
@@ -162,9 +210,7 @@ void ValidationResult::mark_incomplete() noexcept { complete_ = false; }
 
 void ValidationResult::reserve(std::size_t count) { errors_.reserve(count); }
 
-// Code-only variant used by callers that have no message to add; the resulting
-// ValidationError has an empty message but still counts towards error_count().
-void ValidationResult::add(ErrorCode code) {
+void ValidationResult::add(std::error_code code) {
   ValidationError error;
   error.code = code;
   errors_.push_back(std::move(error));

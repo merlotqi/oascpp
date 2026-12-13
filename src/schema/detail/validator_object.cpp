@@ -22,14 +22,13 @@
 
 namespace oascpp::schema {
 namespace detail {
-namespace {
 
 // Binary-searches only when the run is long enough to pay off, and relies on the
 // compiler having sorted and de-duplicated `required` (see compile_name_run).
 // Returns run.count to mean "absent", so callers compare against that rather than
 // against a sentinel id.
-[[nodiscard]] std::uint32_t find_required_index(const CompiledSchema& schema, const SchemaRun& run,
-                                                std::string_view key) noexcept {
+std::uint32_t ValidationRun::find_required_index(const CompiledSchema& schema, const SchemaRun& run,
+                                                 std::string_view key) noexcept {
   if (run.count <= 8) {
     for (std::uint32_t index = 0; index < run.count; ++index) {
       if (schema.name(schema.name_at(run, index)) == key) {
@@ -54,8 +53,6 @@ namespace {
   }
   return run.count;
 }
-
-}  // namespace
 
 bool ValidationRun::property_has_access_flag(const SchemaNode& node, std::string_view prop_name,
                                              std::string_view access_keyword) const noexcept {
@@ -87,14 +84,14 @@ bool ValidationRun::check_object(const SchemaNode& node, ValueView instance, boo
   bool ok = true;
   if (has_keyword(node.present, Keyword::min_properties) && size < node.min_properties) {
     if (record_errors) {
-      add(true, ErrorCode::object_min_properties, "object has too few properties",
+      add(true, oascpp::schema::SchemaError::object_min_properties, "object has too few properties",
           "properties >= " + std::to_string(node.min_properties), std::to_string(size));
     }
     ok = false;
   }
   if (has_keyword(node.present, Keyword::max_properties) && size > node.max_properties) {
     if (record_errors) {
-      add(true, ErrorCode::object_max_properties, "object has too many properties",
+      add(true, oascpp::schema::SchemaError::object_max_properties, "object has too many properties",
           "properties <= " + std::to_string(node.max_properties), std::to_string(size));
     }
     ok = false;
@@ -118,7 +115,7 @@ bool ValidationRun::check_object(const SchemaNode& node, ValueView instance, boo
   if (patterns_unavailable) {
     // Without a matcher no property can be proven uncovered by
     // patternProperties, so additionalProperties must not be applied.
-    result_.mark_incomplete();
+    oascpp::detail::ValidationResultAccess::mark_incomplete(result_);
   }
 
   std::vector<std::string_view> declared_names;
@@ -183,7 +180,7 @@ bool ValidationRun::check_object(const SchemaNode& node, ValueView instance, boo
           LocationToken token;
           token.key = name;
           instance_tokens_.push_back(token);
-          add(true, ErrorCode::object_required, "required property is missing", "present", "missing");
+          add(true, oascpp::schema::SchemaError::object_required, "required property is missing", "present", "missing");
           instance_tokens_.pop_back();
         }
         ok = false;
@@ -203,7 +200,7 @@ bool ValidationRun::check_object(const SchemaNode& node, ValueView instance, boo
           LocationToken token;
           token.key = name;
           instance_tokens_.push_back(token);
-          add(true, ErrorCode::object_required, "required property is missing", "present", "missing");
+          add(true, oascpp::schema::SchemaError::object_required, "required property is missing", "present", "missing");
           instance_tokens_.pop_back();
         }
         ok = false;
@@ -246,7 +243,8 @@ bool ValidationRun::check_object(const SchemaNode& node, ValueView instance, boo
       for (std::uint32_t name_index = 0; name_index < entry.run.count; ++name_index) {
         const std::string_view name = schema_.name(schema_.name_at(entry.run, name_index));
         if (!instance.contains(name)) {
-          add(record_errors, ErrorCode::object_dependent_required, "property required by dependentRequired is missing");
+          add(record_errors, oascpp::schema::SchemaError::object_dependent_required,
+              "property required by dependentRequired is missing");
           ok = false;
         }
       }

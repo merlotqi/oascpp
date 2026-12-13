@@ -13,6 +13,7 @@
 #include <oascpp/detail/small_vector.hpp>
 #include <oascpp/error.hpp>
 #include <oascpp/schema/compiled_schema.hpp>
+#include <oascpp/schema/inspect.hpp>
 #include <oascpp/value.hpp>
 #include <string_view>
 #include <type_traits>
@@ -57,14 +58,14 @@ struct DecodeContext {
     return path;
   }
 
-  bool report(ErrorCode code, std::string_view message, ValueView input, std::string_view expected = {}) {
+  bool report(std::error_code code, std::string_view message, ValueView input, std::string_view expected = {}) {
     ValidationError error;
     error.code = code;
     error.instance_path = materialize_path();
     error.message = message;
     error.expected = expected;
     error.actual = input.valid() ? to_string(input.type()) : std::string_view("missing");
-    errors.add_error(std::move(error));
+    ValidationResultAccess::add_error(errors, std::move(error));
     return false;
   }
 };
@@ -102,22 +103,7 @@ bool assign_integer(NumberView number, T& output) {
 }
 
 inline ValueView lookup_schema_default(const schema::CompiledSchema& schema, schema::SchemaId id) noexcept {
-  constexpr int kMaxRefHops = 32;
-  for (int hop = 0; hop < kMaxRefHops && schema.contains(id); ++hop) {
-    const ValueView def = schema.keyword_value(id, "default");
-    if (def.valid()) {
-      return def;
-    }
-    const schema::SchemaNode& node = schema.node(id);
-    if (node.ref != schema::no_schema) {
-      id = node.ref;
-    } else if (node.dynamic_ref != schema::no_schema) {
-      id = node.dynamic_ref;
-    } else {
-      break;
-    }
-  }
-  return ValueView();
+  return schema::default_value(schema, id);
 }
 
 }  // namespace oascpp::detail

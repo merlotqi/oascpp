@@ -51,4 +51,8 @@ struct TypeHint {
 [[nodiscard]] bool try_direct_item_schema(const CompiledSchema& schema, SchemaId id, std::size_t index,
                                           SchemaId& out) noexcept;
 
+// Returns the `default` annotation value of @p id (following $ref / $dynamicRef
+// up to 32 hops), or an invalid ValueView when none is declared.
+[[nodiscard]] ValueView default_value(const CompiledSchema& schema, SchemaId id) noexcept;
+
 }  // namespace oascpp::schema

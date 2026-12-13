@@ -141,7 +141,7 @@ TEST(OascppYamlCpp, rejects_exceeded_max_depth) {
 
   const oascpp::Result<oascpp::ParsedDocument> res = oascpp::adapters::yaml_cpp::try_parse(k_nested, 2);
   EXPECT_FALSE(res.has_value());
-  EXPECT_EQ(res.error().code, oascpp::ErrorCode::parse_error);
+  EXPECT_EQ(res.error().code, oascpp::CoreError::parse_error);
   EXPECT_FALSE(res.error().message.empty());
 
   const oascpp::Result<oascpp::ParsedDocument> ok = oascpp::adapters::yaml_cpp::try_parse(k_nested, 4);
@@ -153,14 +153,14 @@ TEST(OascppYamlCpp, rejects_non_scalar_mapping_key) {
 
   const oascpp::Result<oascpp::ParsedDocument> res = oascpp::adapters::yaml_cpp::try_parse(k_complex_key);
   EXPECT_FALSE(res.has_value());
-  EXPECT_EQ(res.error().code, oascpp::ErrorCode::parse_error);
+  EXPECT_EQ(res.error().code, oascpp::CoreError::parse_error);
   EXPECT_FALSE(res.error().message.empty());
 }
 
 TEST(OascppYamlCpp, reports_invalid_yaml_syntax) {
   const oascpp::Result<oascpp::ParsedDocument> res = oascpp::adapters::yaml_cpp::try_parse("key: [unterminated");
   EXPECT_FALSE(res.has_value());
-  EXPECT_EQ(res.error().code, oascpp::ErrorCode::parse_error);
+  EXPECT_EQ(res.error().code, oascpp::CoreError::parse_error);
   EXPECT_FALSE(res.error().message.empty());
 }
 
@@ -181,7 +181,7 @@ minimum: 1
   const oascpp::Result<oascpp::schema::Schema> parse_failed =
       oascpp::adapters::yaml_cpp::load_schema("key: [unterminated");
   ASSERT_FALSE(parse_failed.has_value());
-  EXPECT_EQ(parse_failed.error().code, oascpp::ErrorCode::parse_error);
+  EXPECT_EQ(parse_failed.error().code, oascpp::CoreError::parse_error);
 }
 
 TEST(OascppYamlCpp, load_openapi_compiles_valid_and_reports_errors) {
@@ -200,7 +200,7 @@ paths: {}
   const oascpp::Result<oascpp::openapi::Document> parse_failed =
       oascpp::adapters::yaml_cpp::load_openapi("key: [unterminated");
   ASSERT_FALSE(parse_failed.has_value());
-  EXPECT_EQ(parse_failed.error().code, oascpp::ErrorCode::parse_error);
+  EXPECT_EQ(parse_failed.error().code, oascpp::CoreError::parse_error);
 
   const oascpp::Result<oascpp::openapi::Document> compile_failed = oascpp::adapters::yaml_cpp::load_openapi(R"(
 openapi: "2.0"
@@ -210,14 +210,12 @@ info:
 paths: {}
 )");
   ASSERT_FALSE(compile_failed.has_value());
-  EXPECT_NE(compile_failed.error().code, oascpp::ErrorCode::none);
-  EXPECT_NE(compile_failed.error().code, oascpp::ErrorCode::parse_error);
+  EXPECT_NE(compile_failed.error().code, oascpp::CoreError::none);
+  EXPECT_NE(compile_failed.error().code, oascpp::CoreError::parse_error);
 }
 
 #else
 
-TEST(OascppYamlCpp, header_compiles_cleanly_without_yaml_cpp) {
-  EXPECT_EQ(OASCPP_HAS_YAML_CPP, 0);
-}
+TEST(OascppYamlCpp, header_compiles_cleanly_without_yaml_cpp) { EXPECT_EQ(OASCPP_HAS_YAML_CPP, 0); }
 
 #endif  // OASCPP_HAS_YAML_CPP

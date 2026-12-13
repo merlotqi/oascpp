@@ -12,7 +12,7 @@
  * enables the readOnly/writeOnly scan that access mode needs.
  */
 
-#include <oascpp/schema/compiler.hpp>
+#include "compiler_impl.hpp"
 
 namespace oascpp::schema {
 
@@ -52,7 +52,7 @@ void SchemaCompiler::read_object_keywords(SchemaNode& node, ValueView view) {
     const ValueView dependent_required = view.find("dependentRequired");
     if (dependent_required.valid()) {
       if (!active_profile().has_dependent_keywords) {
-        fail(ErrorCode::schema_invalid, "dependentRequired is not supported by this dialect");
+        fail(oascpp::schema::SchemaError::schema_invalid, "dependentRequired is not supported by this dialect");
         return;
       }
       node.dependent_required = compile_dependent_names(dependent_required, "dependentRequired");
@@ -103,7 +103,7 @@ void SchemaCompiler::read_object_keywords(SchemaNode& node, ValueView view) {
     const ValueView dependent_schemas = view.find("dependentSchemas");
     if (dependent_schemas.valid()) {
       if (!active_profile().has_dependent_keywords) {
-        fail(ErrorCode::schema_invalid, "dependentSchemas is not supported by this dialect");
+        fail(oascpp::schema::SchemaError::schema_invalid, "dependentSchemas is not supported by this dialect");
         return;
       }
       node.dependent_schemas = compile_dependent_schemas(dependent_schemas, "dependentSchemas");
@@ -117,7 +117,7 @@ void SchemaCompiler::read_object_keywords(SchemaNode& node, ValueView view) {
   const ValueView unevaluated_properties = view.find("unevaluatedProperties");
   if (unevaluated_properties.valid()) {
     if (!active_profile().has_unevaluated) {
-      fail(ErrorCode::schema_invalid, "unevaluatedProperties is not supported by this dialect");
+      fail(oascpp::schema::SchemaError::schema_invalid, "unevaluatedProperties is not supported by this dialect");
       return;
     }
     if (vocabulary_active(vocab_unevaluated)) {
@@ -176,7 +176,7 @@ void SchemaCompiler::read_composition(SchemaNode& node, ValueView view) {
   const ValueView if_schema = view.find("if");
   if (if_schema.valid()) {
     if (!active_profile().has_if_then_else) {
-      fail(ErrorCode::schema_invalid, "if is not supported by this dialect");
+      fail(oascpp::schema::SchemaError::schema_invalid, "if is not supported by this dialect");
       return;
     }
     node.if_schema = compile_schema(if_schema);
@@ -189,7 +189,7 @@ void SchemaCompiler::read_composition(SchemaNode& node, ValueView view) {
   const ValueView then_schema = view.find("then");
   if (then_schema.valid()) {
     if (!active_profile().has_if_then_else) {
-      fail(ErrorCode::schema_invalid, "then is not supported by this dialect");
+      fail(oascpp::schema::SchemaError::schema_invalid, "then is not supported by this dialect");
       return;
     }
     node.then_schema = compile_schema(then_schema);
@@ -202,7 +202,7 @@ void SchemaCompiler::read_composition(SchemaNode& node, ValueView view) {
   const ValueView else_schema = view.find("else");
   if (else_schema.valid()) {
     if (!active_profile().has_if_then_else) {
-      fail(ErrorCode::schema_invalid, "else is not supported by this dialect");
+      fail(oascpp::schema::SchemaError::schema_invalid, "else is not supported by this dialect");
       return;
     }
     node.else_schema = compile_schema(else_schema);
@@ -220,7 +220,7 @@ void SchemaCompiler::read_value_keywords(SchemaNode& node, ValueView view) {
   const ValueView enum_values = view.find("enum");
   if (enum_values.valid()) {
     if (!enum_values.is_array()) {
-      fail(ErrorCode::schema_invalid, "enum must be an array");
+      fail(oascpp::schema::SchemaError::schema_invalid, "enum must be an array");
       return;
     }
     // An empty enum is a legal schema that no instance can satisfy.
@@ -238,7 +238,7 @@ void SchemaCompiler::read_value_keywords(SchemaNode& node, ValueView view) {
   const ValueView const_value = view.find("const");
   if (const_value.valid()) {
     if (!active_profile().has_const) {
-      fail(ErrorCode::schema_invalid, "const is not supported by this dialect");
+      fail(oascpp::schema::SchemaError::schema_invalid, "const is not supported by this dialect");
       return;
     }
     node.const_value = DocumentRef{active_doc_, const_value.index()};

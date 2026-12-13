@@ -15,7 +15,8 @@
 
 #include <algorithm>
 #include <cmath>
-#include <oascpp/schema/compiler.hpp>
+
+#include "compiler_impl.hpp"
 
 namespace oascpp::schema {
 
@@ -25,7 +26,7 @@ namespace oascpp::schema {
     return run;
   }
   if (!array.is_array()) {
-    fail(ErrorCode::schema_invalid, std::string(keyword) + " must be an array of schemas");
+    fail(oascpp::schema::SchemaError::schema_invalid, std::string(keyword) + " must be an array of schemas");
     return run;
   }
   std::vector<SchemaId> children;
@@ -51,14 +52,14 @@ namespace oascpp::schema {
     return run;
   }
   if (!array.is_array()) {
-    fail(ErrorCode::schema_invalid, std::string(keyword) + " must be an array of strings");
+    fail(oascpp::schema::SchemaError::schema_invalid, std::string(keyword) + " must be an array of strings");
     return run;
   }
   std::vector<NameEntry> entries;
   entries.reserve(array.size());
   for (const ValueView element : array) {
     if (!element.is_string()) {
-      fail(ErrorCode::schema_invalid, std::string(keyword) + " entries must be strings");
+      fail(oascpp::schema::SchemaError::schema_invalid, std::string(keyword) + " entries must be strings");
       return run;
     }
     NameEntry entry;
@@ -89,7 +90,7 @@ namespace oascpp::schema {
     return run;
   }
   if (!object.is_object()) {
-    fail(ErrorCode::schema_invalid, std::string(keyword) + " must be an object of schemas");
+    fail(oascpp::schema::SchemaError::schema_invalid, std::string(keyword) + " must be an object of schemas");
     return run;
   }
   std::vector<MemberEntry> entries;
@@ -123,7 +124,7 @@ namespace oascpp::schema {
     return run;
   }
   if (!object.is_object()) {
-    fail(ErrorCode::schema_invalid, std::string(keyword) + " must be an object");
+    fail(oascpp::schema::SchemaError::schema_invalid, std::string(keyword) + " must be an object");
     return run;
   }
   std::vector<DependentEntry> entries;
@@ -149,7 +150,7 @@ namespace oascpp::schema {
     return run;
   }
   if (!object.is_object()) {
-    fail(ErrorCode::schema_invalid, std::string(keyword) + " must be an object");
+    fail(oascpp::schema::SchemaError::schema_invalid, std::string(keyword) + " must be an object");
     return run;
   }
   std::vector<DependentEntry> entries;
@@ -182,7 +183,7 @@ void SchemaCompiler::append_text(std::uint32_t& off, std::uint32_t& len, std::st
 
 [[nodiscard]] bool SchemaCompiler::read_number(ValueView view, const char* keyword, NumberView& out_value) {
   if (!view.is_number()) {
-    fail(ErrorCode::schema_invalid, std::string(keyword) + " must be a number");
+    fail(oascpp::schema::SchemaError::schema_invalid, std::string(keyword) + " must be a number");
     return false;
   }
   out_value = view.as_number();
@@ -191,7 +192,7 @@ void SchemaCompiler::append_text(std::uint32_t& off, std::uint32_t& len, std::st
 
 [[nodiscard]] bool SchemaCompiler::read_unsigned(ValueView view, const char* keyword, std::uint64_t& out_value) {
   if (!view.is_number()) {
-    fail(ErrorCode::schema_invalid, std::string(keyword) + " must be a non-negative integer");
+    fail(oascpp::schema::SchemaError::schema_invalid, std::string(keyword) + " must be a non-negative integer");
     return false;
   }
   const NumberView number = view.as_number();
@@ -200,7 +201,7 @@ void SchemaCompiler::append_text(std::uint32_t& off, std::uint32_t& len, std::st
     return true;
   }
   if (number.is_integer && number.as_signed < 0) {
-    fail(ErrorCode::schema_invalid, std::string(keyword) + " must be a non-negative integer");
+    fail(oascpp::schema::SchemaError::schema_invalid, std::string(keyword) + " must be a non-negative integer");
     return false;
   }
   if (number.is_integer) {
@@ -212,7 +213,7 @@ void SchemaCompiler::append_text(std::uint32_t& off, std::uint32_t& len, std::st
   // uint64 is undefined behaviour, even though the value is integral.
   const double value = number.as_real;
   if (!std::isfinite(value) || value < 0.0 || std::floor(value) != value || value >= 0x1p64) {
-    fail(ErrorCode::schema_invalid, std::string(keyword) + " must be a non-negative integer");
+    fail(oascpp::schema::SchemaError::schema_invalid, std::string(keyword) + " must be a non-negative integer");
     return false;
   }
   out_value = static_cast<std::uint64_t>(value);
@@ -251,11 +252,11 @@ void SchemaCompiler::append_text(std::uint32_t& off, std::uint32_t& len, std::st
     out_bit = type_bit_integer;
     return true;
   }
-  fail(ErrorCode::schema_invalid, "unknown type name: " + std::string(name));
+  fail(oascpp::schema::SchemaError::schema_invalid, "unknown type name: " + std::string(name));
   return false;
 }
 
-void SchemaCompiler::fail(ErrorCode code, std::string message) {
+void SchemaCompiler::fail(std::error_code code, std::string message) {
   // Keep the first failure: later keyword readers bail out immediately, so a
   // second error would usually be a cascade of the original problem.
   if (failed_) {

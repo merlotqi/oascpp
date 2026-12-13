@@ -288,10 +288,10 @@ int main(int argc, char** argv) {
       continue;
     }
 
-    const std::string actual = decoded ? std::string("valid")
-                                       : (decoded.error().first_error() != nullptr
-                                              ? std::string(oascpp::to_string(decoded.error().first_error_code()))
-                                              : std::string(oascpp::to_string(decoded.error().status())));
+    const std::string actual =
+        decoded ? std::string("valid")
+                : (decoded.error().first_error() != nullptr ? decoded.error().first_error_code().message()
+                                                            : std::string(oascpp::to_string(decoded.error().status())));
     if (actual == expected) {
       std::cout << "PASS " << name << " (" << actual << ")\n";
       continue;

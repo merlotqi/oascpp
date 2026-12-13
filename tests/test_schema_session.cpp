@@ -1,8 +1,8 @@
 #include <gtest/gtest.h>
 
+#include <memory>
 #include <oascpp/document_builder.hpp>
 #include <oascpp/schema/schema.hpp>
-#include <memory>
 #include <string>
 #include <thread>
 #include <vector>
@@ -12,7 +12,6 @@
 namespace {
 
 namespace js = oascpp::schema;
-using oascpp::ErrorCode;
 using oascpp_test::Json;
 using oascpp_test::make_document;
 
@@ -20,11 +19,11 @@ TEST(OascppSchemaSession, validates_from_explicit_schema_id_and_rejects_foreign_
   const auto doc = make_document(Json::object({
       {"type", "object"},
       {"properties", Json::object({
-          {"name", Json::object({{"type", "string"}, {"minLength", 2}})},
-          {"age", Json::object({{"type", "integer"}, {"minimum", 0}})},
-      })},
+                         {"name", Json::object({{"type", "string"}, {"minLength", 2}})},
+                         {"age", Json::object({{"type", "integer"}, {"minimum", 0}})},
+                     })},
   }));
-  const auto compiled = js::compile_schema(doc, doc.root());
+  const auto compiled = js::compile_schema(doc);
   ASSERT_TRUE(compiled.has_value()) << compiled.error().message;
   const js::CompiledSchema& graph = compiled.value();
 
@@ -32,49 +31,38 @@ TEST(OascppSchemaSession, validates_from_explicit_schema_id_and_rejects_foreign_
   EXPECT_FALSE(graph.contains(js::no_schema));
   EXPECT_FALSE(graph.contains(static_cast<js::SchemaId>(graph.size())));
 
-  // Pick the compiled `name` property subschema directly by SchemaId.
-  const js::SchemaNode& root_node = graph.node(graph.root());
-  js::SchemaId name_id = js::no_schema;
-  for (std::uint32_t i = 0; i < root_node.properties.count; ++i) {
-    const js::MemberEntry& member = graph.member_at(root_node.properties, i);
-    if (graph.key(member) == "name") {
-      name_id = member.schema;
-    }
-  }
-  ASSERT_NE(name_id, js::no_schema);
+  // Pick the compiled `name` property subschema directly via SchemaView.
+  const js::SchemaView name_view = graph.root_view().property("name");
+  ASSERT_TRUE(name_view.valid());
+  const js::SchemaId name_id = name_view.id();
 
   const js::Validator validator(graph);
   EXPECT_TRUE(validator.validate(name_id, make_document(Json("alice")).root()).ok());
   EXPECT_FALSE(validator.validate(name_id, make_document(Json("a")).root()).ok());
 
-  const auto bad_entry = validator.validate(static_cast<js::SchemaId>(graph.size() + 5), make_document(Json("x")).root());
+  const auto bad_entry =
+      validator.validate(static_cast<js::SchemaId>(graph.size() + 5), make_document(Json("x")).root());
   EXPECT_FALSE(bad_entry.ok());
-  EXPECT_EQ(bad_entry.first_error_code(), ErrorCode::schema_invalid);
+  EXPECT_EQ(bad_entry.first_error_code(), oascpp::schema::SchemaError::schema_invalid);
   EXPECT_EQ(bad_entry.first_error()->message, "entry schema is not part of this compiled graph");
 
   const auto eval_bad = validator.evaluate(js::no_schema, make_document(Json("x")).root());
   EXPECT_FALSE(eval_bad.ok());
-  EXPECT_EQ(eval_bad.first_error_code(), ErrorCode::schema_invalid);
+  EXPECT_EQ(eval_bad.first_error_code(), oascpp::schema::SchemaError::schema_invalid);
 }
 
 TEST(OascppSchemaSession, validates_different_entries_concurrently_on_one_validator) {
   const auto doc = make_document(Json::object({
       {"properties", Json::object({
-          {"s", Json::object({{"type", "string"}})},
-          {"n", Json::object({{"type", "integer"}})},
-      })},
+                         {"s", Json::object({{"type", "string"}})},
+                         {"n", Json::object({{"type", "integer"}})},
+                     })},
   }));
-  const auto compiled = js::compile_schema(doc, doc.root());
+  const auto compiled = js::compile_schema(doc);
   ASSERT_TRUE(compiled.has_value());
   const js::CompiledSchema& graph = compiled.value();
-  const js::SchemaNode& root_node = graph.node(graph.root());
-  js::SchemaId s_id = js::no_schema;
-  js::SchemaId n_id = js::no_schema;
-  for (std::uint32_t i = 0; i < root_node.properties.count; ++i) {
-    const js::MemberEntry& m = graph.member_at(root_node.properties, i);
-    if (graph.key(m) == "s") s_id = m.schema;
-    if (graph.key(m) == "n") n_id = m.schema;
-  }
+  const js::SchemaId s_id = graph.root_view().property("s").id();
+  const js::SchemaId n_id = graph.root_view().property("n").id();
   ASSERT_NE(s_id, js::no_schema);
   ASSERT_NE(n_id, js::no_schema);
 
@@ -103,21 +91,24 @@ TEST(OascppSchemaSession, validates_different_entries_concurrently_on_one_valida
 
 TEST(OascppSchemaSession, shares_ref_memo_across_multiple_entries_in_one_session) {
   const auto doc = make_document(Json::object({
-      {"components", Json::object({
-          {"schemas", Json::object({
-              {"Id", Json::object({{"type", "integer"}, {"minimum", 1}})},
-              {"Pet", Json::object({
-                  {"type", "object"},
-                  {"properties", Json::object({{"id", Json::object({{"$ref", "#/components/schemas/Id"}})}})},
-                  {"required", Json::array({"id"})},
-              })},
-              {"Owner", Json::object({
-                  {"type", "object"},
-                  {"properties", Json::object({{"petId", Json::object({{"$ref", "#/components/schemas/Id"}})}})},
-                  {"required", Json::array({"petId"})},
-              })},
-          })},
-      })},
+      {"components",
+       Json::object({
+           {"schemas",
+            Json::object({
+                {"Id", Json::object({{"type", "integer"}, {"minimum", 1}})},
+                {"Pet", Json::object({
+                            {"type", "object"},
+                            {"properties", Json::object({{"id", Json::object({{"$ref", "#/components/schemas/Id"}})}})},
+                            {"required", Json::array({"id"})},
+                        })},
+                {"Owner",
+                 Json::object({
+                     {"type", "object"},
+                     {"properties", Json::object({{"petId", Json::object({{"$ref", "#/components/schemas/Id"}})}})},
+                     {"required", Json::array({"petId"})},
+                 })},
+            })},
+       })},
   }));
 
   js::SchemaCompileSession session(doc);
@@ -155,15 +146,15 @@ TEST(OascppSchemaSession, poisons_session_on_first_error) {
   js::SchemaCompileSession session(doc);
   const auto bad = session.add_entry(js::DocumentRef{0, doc.root().find("bad").index()});
   EXPECT_FALSE(bad.has_value());
-  EXPECT_EQ(bad.error().code, ErrorCode::schema_invalid);
+  EXPECT_EQ(bad.error().code, oascpp::schema::SchemaError::schema_invalid);
 
   const auto after = session.add_entry(js::DocumentRef{0, doc.root().find("good").index()});
   EXPECT_FALSE(after.has_value());
-  EXPECT_EQ(after.error().code, ErrorCode::schema_invalid);
+  EXPECT_EQ(after.error().code, oascpp::schema::SchemaError::schema_invalid);
 
   const auto finished = std::move(session).finish();
   EXPECT_FALSE(finished.has_value());
-  EXPECT_EQ(finished.error().code, ErrorCode::schema_invalid);
+  EXPECT_EQ(finished.error().code, oascpp::schema::SchemaError::schema_invalid);
 }
 
 TEST(OascppSchemaSession, add_document_allows_cross_document_entries) {
@@ -214,6 +205,52 @@ TEST(OascppSchemaSession, compiles_ten_thousand_distinct_entries) {
   EXPECT_EQ(compiled.value().entry_count(), 10000u);
   EXPECT_TRUE(js::validate(compiled.value(), last_id, make_document(Json(9999)).root()).ok());
   EXPECT_FALSE(js::validate(compiled.value(), last_id, make_document(Json(9998)).root()).ok());
+}
+
+TEST(OascppSchemaSession, compiled_schema_owns_document_after_source_destroyed) {
+  js::CompiledSchema surviving;
+  {
+    auto temporary_doc = make_document(Json::object({
+        {"title", "User"},
+        {"description", "A user record"},
+        {"type", "object"},
+        {"properties", Json::object({
+                           {"role", Json::object({{"type", "string"}, {"default", "guest"}})},
+                           {"tags", Json::object({{"type", "array"}, {"items", Json::object({{"type", "string"}})}})},
+                       })},
+        {"required", Json::array({"role"})},
+    }));
+    auto res = js::compile_schema(std::move(temporary_doc));
+    ASSERT_TRUE(res.has_value());
+    surviving = std::move(*res);
+  }
+  // Original ParsedDocument scope is gone; surviving CompiledSchema and SchemaView stay valid.
+  EXPECT_TRUE(surviving.valid());
+  EXPECT_EQ(surviving.entry(999), js::no_schema);
+  static_assert(noexcept(surviving.entry(0)));
+
+  const js::SchemaView root = surviving.root_view();
+  ASSERT_TRUE(root.valid());
+  EXPECT_EQ(root.dialect(), js::Dialect::draft2020_12);
+  EXPECT_EQ(root.title(), std::string_view("User"));
+  EXPECT_EQ(root.description(), std::string_view("A user record"));
+  EXPECT_EQ(root.types().possible_types, js::type_bit_object);
+  EXPECT_TRUE(root.source().is_object());
+
+  const js::SchemaView role = root.property("role");
+  ASSERT_TRUE(role.valid());
+  EXPECT_EQ(role.schema_path(), std::string_view("/properties/role"));
+  EXPECT_TRUE(role.default_value().is_string());
+  EXPECT_EQ(role.default_value().as_string(), std::string_view("guest"));
+
+  const js::SchemaView tag_item = root.property("tags").item(0);
+  ASSERT_TRUE(tag_item.valid());
+  EXPECT_EQ(tag_item.types().possible_types, js::type_bit_string);
+
+  EXPECT_FALSE(root.property("missing").valid());
+
+  EXPECT_TRUE(js::validate(surviving, make_document(Json::object({{"role", "admin"}})).root()).ok());
+  EXPECT_FALSE(js::validate(surviving, make_document(Json::object({})).root()).ok());
 }
 
 }  // namespace

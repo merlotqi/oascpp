@@ -70,6 +70,30 @@ DocumentBuilder::NodeId DocumentBuilder::make_array() { return push(ValueType::a
 
 DocumentBuilder::NodeId DocumentBuilder::make_object() { return push(ValueType::object); }
 
+Result<void> DocumentBuilder::try_append(NodeId parent, NodeId child) {
+  Result<void> ok = check_link(parent, child, ValueType::array);
+  if (!ok) {
+    return ok;
+  }
+  link(parent, child);
+  return {};
+}
+
+Result<void> DocumentBuilder::try_append_member(NodeId parent, std::string_view key, NodeId child) {
+  Result<void> ok = check_link(parent, child, ValueType::object);
+  if (!ok) {
+    return ok;
+  }
+  const std::uint32_t key_off = static_cast<std::uint32_t>(chars_.size());
+  const std::uint32_t key_len = static_cast<std::uint32_t>(key.size());
+  chars_.insert(chars_.end(), key.begin(), key.end());
+  detail::Node& target = nodes_[child];
+  target.key_off = key_off;
+  target.key_len = key_len;
+  link(parent, child);
+  return {};
+}
+
 void DocumentBuilder::append(NodeId parent, NodeId child) {
   // Order of children is creation order, which is why finish() can flatten the
   // sibling list without sorting: iteration order must match the source document
@@ -142,6 +166,24 @@ void DocumentBuilder::store_text(detail::Node& node, std::string_view text) {
   node.text_off = static_cast<std::uint32_t>(chars_.size());
   node.text_len = static_cast<std::uint32_t>(text.size());
   chars_.insert(chars_.end(), text.begin(), text.end());
+}
+
+Result<void> DocumentBuilder::check_link(NodeId parent, NodeId child, ValueType parent_type) const {
+  if (parent >= nodes_.size() || child >= nodes_.size()) {
+    return Error{CoreError::invalid_value, "DocumentBuilder node id is out of range"};
+  }
+  if (nodes_[parent].type != parent_type) {
+    return Error{CoreError::invalid_type, "DocumentBuilder parent has the wrong container type"};
+  }
+  if (parent == child || parent_[child] != invalid_node) {
+    return Error{CoreError::circular_reference, "DocumentBuilder nodes may be attached only once without cycles"};
+  }
+  for (NodeId ancestor = parent; ancestor != invalid_node; ancestor = parent_[ancestor]) {
+    if (ancestor == child) {
+      return Error{CoreError::circular_reference, "DocumentBuilder nodes may be attached only once without cycles"};
+    }
+  }
+  return {};
 }
 
 void DocumentBuilder::validate_link(NodeId parent, NodeId child, ValueType parent_type) const {

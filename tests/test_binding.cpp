@@ -71,11 +71,11 @@ TEST(Oascpp, binding_reports_nested_field_and_array_element_paths) {
     return;
   }
   EXPECT_EQ(errors[0].instance_path.to_string(), "/home/postal-code");
-  EXPECT_TRUE(errors[0].code == oascpp::ErrorCode::missing_field);
+  EXPECT_TRUE(errors[0].code == oascpp::CoreError::missing_field);
   EXPECT_EQ(errors[1].instance_path.to_string(), "/addresses/1/postal-code");
-  EXPECT_TRUE(errors[1].code == oascpp::ErrorCode::invalid_value);
+  EXPECT_TRUE(errors[1].code == oascpp::CoreError::invalid_value);
   EXPECT_EQ(errors[2].instance_path.to_string(), "/scores/0/0");
-  EXPECT_TRUE(errors[2].code == oascpp::ErrorCode::type_mismatch);
+  EXPECT_TRUE(errors[2].code == oascpp::schema::SchemaError::type_mismatch);
 }
 
 TEST(Oascpp, binding_checks_integer_limits_and_missing_registration) {
@@ -95,7 +95,7 @@ TEST(Oascpp, binding_checks_integer_limits_and_missing_registration) {
 
   const auto object = make_document(Json::object({}));
   const auto missing = bindings.decode<User>(object.root());
-  EXPECT_TRUE(!missing && missing.diagnostics().first_error_code() == oascpp::ErrorCode::binding_not_registered);
+  EXPECT_TRUE(!missing && missing.diagnostics().first_error_code() == oascpp::BindingError::not_registered);
 }
 
 namespace {
@@ -178,9 +178,9 @@ TEST(Oascpp, binding_decodes_maps_and_reports_member_error_paths) {
   const auto& errors = failed.diagnostics().errors();
   ASSERT_EQ(errors.size(), 2u);
   EXPECT_EQ(errors[0].instance_path.to_string(), "/counts/bad");
-  EXPECT_EQ(errors[0].code, oascpp::ErrorCode::type_mismatch);
+  EXPECT_EQ(errors[0].code, oascpp::schema::SchemaError::type_mismatch);
   EXPECT_EQ(errors[1].instance_path.to_string(), "/labels");
-  EXPECT_EQ(errors[1].code, oascpp::ErrorCode::type_mismatch);
+  EXPECT_EQ(errors[1].code, oascpp::schema::SchemaError::type_mismatch);
 }
 
 TEST(Oascpp, binding_decodes_enums_and_reports_errors) {
@@ -205,31 +205,31 @@ TEST(Oascpp, binding_decodes_enums_and_reports_errors) {
   ASSERT_FALSE(unknown.has_value());
   ASSERT_EQ(unknown.diagnostics().errors().size(), 1u);
   EXPECT_EQ(unknown.diagnostics().errors()[0].instance_path.to_string(), "/status");
-  EXPECT_EQ(unknown.diagnostics().errors()[0].code, oascpp::ErrorCode::enum_mismatch);
+  EXPECT_EQ(unknown.diagnostics().errors()[0].code, oascpp::schema::SchemaError::enum_mismatch);
 
   const auto non_string_doc = make_document(Json::object({{"name", "Fido"}, {"status", 42}}));
   const auto non_string = bindings.decode<Pet>(non_string_doc.root());
   ASSERT_FALSE(non_string.has_value());
   ASSERT_EQ(non_string.diagnostics().errors().size(), 1u);
   EXPECT_EQ(non_string.diagnostics().errors()[0].instance_path.to_string(), "/status");
-  EXPECT_EQ(non_string.diagnostics().errors()[0].code, oascpp::ErrorCode::type_mismatch);
+  EXPECT_EQ(non_string.diagnostics().errors()[0].code, oascpp::schema::SchemaError::type_mismatch);
 
   const auto unreg_doc = make_document(Json("first"));
   const auto unreg = bindings.decode<UnregisteredEnum>(unreg_doc.root());
   ASSERT_FALSE(unreg.has_value());
-  EXPECT_EQ(unreg.diagnostics().first_error_code(), oascpp::ErrorCode::binding_not_registered);
+  EXPECT_EQ(unreg.diagnostics().first_error_code(), oascpp::BindingError::not_registered);
 }
 
 TEST(Oascpp, binding_decodes_custom_types_including_optional) {
   oascpp::Bindings bindings;
   const auto custom_reg = bindings.bind_custom<CustomTag>([](oascpp::ValueView input) -> oascpp::Result<CustomTag> {
     if (!input.is_string()) {
-      return oascpp::Error{oascpp::ErrorCode::type_mismatch, "expected prefix:value string"};
+      return oascpp::Error{oascpp::schema::SchemaError::type_mismatch, "expected prefix:value string"};
     }
     const std::string_view text = input.as_string();
     const std::size_t colon = text.find(':');
     if (colon == std::string_view::npos) {
-      return oascpp::Error{oascpp::ErrorCode::invalid_value, "missing ':' separator"};
+      return oascpp::Error{oascpp::CoreError::invalid_value, "missing ':' separator"};
     }
     return CustomTag{std::string(text.substr(0, colon)), std::string(text.substr(colon + 1))};
   });
@@ -267,7 +267,7 @@ TEST(Oascpp, binding_decodes_custom_types_including_optional) {
   ASSERT_FALSE(bad_type.has_value());
   ASSERT_EQ(bad_type.diagnostics().errors().size(), 1u);
   EXPECT_EQ(bad_type.diagnostics().errors()[0].instance_path.to_string(), "/primary");
-  EXPECT_EQ(bad_type.diagnostics().errors()[0].code, oascpp::ErrorCode::type_mismatch);
+  EXPECT_EQ(bad_type.diagnostics().errors()[0].code, oascpp::schema::SchemaError::type_mismatch);
 }
 
 TEST(Oascpp, binding_returns_error_on_duplicate_registration) {
@@ -275,31 +275,29 @@ TEST(Oascpp, binding_returns_error_on_duplicate_registration) {
   EXPECT_TRUE(bindings.bind<Pet>(oascpp::field("name", &Pet::name)).has_value());
   const auto dup_struct = bindings.bind<Pet>(oascpp::field("name", &Pet::name));
   EXPECT_FALSE(dup_struct.has_value());
-  EXPECT_EQ(dup_struct.error().code, oascpp::ErrorCode::invalid_value);
+  EXPECT_EQ(dup_struct.error().code, oascpp::CoreError::invalid_value);
 
-  const auto dup_custom_over_struct = bindings.bind_custom<Pet>([](oascpp::ValueView) -> oascpp::Result<Pet> {
-    return Pet{};
-  });
+  const auto dup_custom_over_struct =
+      bindings.bind_custom<Pet>([](oascpp::ValueView) -> oascpp::Result<Pet> { return Pet{}; });
   EXPECT_FALSE(dup_custom_over_struct.has_value());
-  EXPECT_EQ(dup_custom_over_struct.error().code, oascpp::ErrorCode::invalid_value);
+  EXPECT_EQ(dup_custom_over_struct.error().code, oascpp::CoreError::invalid_value);
 
   EXPECT_TRUE(bindings.bind_enum<PetStatus>({{"available", PetStatus::available}}).has_value());
   const auto dup_enum = bindings.bind_enum<PetStatus>({{"sold", PetStatus::sold}});
   EXPECT_FALSE(dup_enum.has_value());
-  EXPECT_EQ(dup_enum.error().code, oascpp::ErrorCode::invalid_value);
+  EXPECT_EQ(dup_enum.error().code, oascpp::CoreError::invalid_value);
 
-  EXPECT_TRUE(bindings.bind_custom<CustomTag>([](oascpp::ValueView) -> oascpp::Result<CustomTag> {
-    return CustomTag{};
-  }).has_value());
-  const auto dup_custom = bindings.bind_custom<CustomTag>([](oascpp::ValueView) -> oascpp::Result<CustomTag> {
-    return CustomTag{};
-  });
+  EXPECT_TRUE(
+      bindings.bind_custom<CustomTag>([](oascpp::ValueView) -> oascpp::Result<CustomTag> { return CustomTag{}; })
+          .has_value());
+  const auto dup_custom =
+      bindings.bind_custom<CustomTag>([](oascpp::ValueView) -> oascpp::Result<CustomTag> { return CustomTag{}; });
   EXPECT_FALSE(dup_custom.has_value());
-  EXPECT_EQ(dup_custom.error().code, oascpp::ErrorCode::invalid_value);
+  EXPECT_EQ(dup_custom.error().code, oascpp::CoreError::invalid_value);
 
   const auto dup_struct_over_custom = bindings.bind<CustomTag>(oascpp::field("prefix", &CustomTag::prefix));
   EXPECT_FALSE(dup_struct_over_custom.has_value());
-  EXPECT_EQ(dup_struct_over_custom.error().code, oascpp::ErrorCode::invalid_value);
+  EXPECT_EQ(dup_struct_over_custom.error().code, oascpp::CoreError::invalid_value);
 }
 
 TEST(Oascpp, decode_result_static_factories) {
@@ -310,14 +308,14 @@ TEST(Oascpp, decode_result_static_factories) {
 
   oascpp::ValidationResult errors;
   oascpp::ValidationError err;
-  err.code = oascpp::ErrorCode::type_mismatch;
+  err.code = oascpp::schema::SchemaError::type_mismatch;
   err.message = "bad value";
-  errors.add_error(std::move(err));
+  oascpp::detail::ValidationResultAccess::add_error(errors, std::move(err));
 
   const auto fail = oascpp::DecodeResult<int>::from_diagnostics(std::move(errors));
   EXPECT_FALSE(fail.has_value());
   EXPECT_FALSE(static_cast<bool>(fail));
-  EXPECT_EQ(fail.diagnostics().first_error_code(), oascpp::ErrorCode::type_mismatch);
+  EXPECT_EQ(fail.diagnostics().first_error_code(), oascpp::schema::SchemaError::type_mismatch);
 }
 
 TEST(Oascpp, binding_decodes_discriminated_variant_and_reports_errors) {
@@ -330,17 +328,16 @@ TEST(Oascpp, binding_decodes_discriminated_variant_and_reports_errors) {
   const auto dup_tag = dup_tag_bindings.bind_variant<PetVariant>("petType", oascpp::variant_case<Cat>("pet"),
                                                                  oascpp::variant_case<Dog>("pet"));
   EXPECT_FALSE(dup_tag.has_value());
-  EXPECT_EQ(dup_tag.error().code, oascpp::ErrorCode::invalid_value);
+  EXPECT_EQ(dup_tag.error().code, oascpp::CoreError::invalid_value);
 
-  ASSERT_TRUE(bindings
-                  .bind_variant<PetVariant>("petType", oascpp::variant_case<Cat>("cat"),
-                                            oascpp::variant_case<Dog>("dog"))
-                  .has_value());
+  ASSERT_TRUE(
+      bindings.bind_variant<PetVariant>("petType", oascpp::variant_case<Cat>("cat"), oascpp::variant_case<Dog>("dog"))
+          .has_value());
 
   // Duplicate variant registration returns invalid_value
   const auto dup = bindings.bind_variant<PetVariant>("petType", oascpp::variant_case<Cat>("cat"));
   EXPECT_FALSE(dup.has_value());
-  EXPECT_EQ(dup.error().code, oascpp::ErrorCode::invalid_value);
+  EXPECT_EQ(dup.error().code, oascpp::CoreError::invalid_value);
 
   // Valid Cat
   const auto cat_doc = make_document(Json::object({{"petType", "cat"}, {"name", "Whiskers"}, {"lives", 9}}));
@@ -363,7 +360,7 @@ TEST(Oascpp, binding_decodes_discriminated_variant_and_reports_errors) {
   const auto non_obj_res = bindings.decode<PetVariant>(non_obj_doc.root());
   ASSERT_FALSE(non_obj_res.has_value());
   ASSERT_EQ(non_obj_res.diagnostics().errors().size(), 1u);
-  EXPECT_EQ(non_obj_res.diagnostics().errors()[0].code, oascpp::ErrorCode::type_mismatch);
+  EXPECT_EQ(non_obj_res.diagnostics().errors()[0].code, oascpp::schema::SchemaError::type_mismatch);
 
   // Missing discriminator
   const auto missing_disc_doc = make_document(Json::object({{"name", "Ghost"}}));
@@ -371,7 +368,7 @@ TEST(Oascpp, binding_decodes_discriminated_variant_and_reports_errors) {
   ASSERT_FALSE(missing_disc.has_value());
   ASSERT_EQ(missing_disc.diagnostics().errors().size(), 1u);
   EXPECT_EQ(missing_disc.diagnostics().errors()[0].instance_path.to_string(), "/petType");
-  EXPECT_EQ(missing_disc.diagnostics().errors()[0].code, oascpp::ErrorCode::missing_field);
+  EXPECT_EQ(missing_disc.diagnostics().errors()[0].code, oascpp::CoreError::missing_field);
 
   // Non-string discriminator
   const auto non_str_disc_doc = make_document(Json::object({{"petType", 42}, {"name", "Bot"}}));
@@ -379,7 +376,7 @@ TEST(Oascpp, binding_decodes_discriminated_variant_and_reports_errors) {
   ASSERT_FALSE(non_str_disc.has_value());
   ASSERT_EQ(non_str_disc.diagnostics().errors().size(), 1u);
   EXPECT_EQ(non_str_disc.diagnostics().errors()[0].instance_path.to_string(), "/petType");
-  EXPECT_EQ(non_str_disc.diagnostics().errors()[0].code, oascpp::ErrorCode::type_mismatch);
+  EXPECT_EQ(non_str_disc.diagnostics().errors()[0].code, oascpp::schema::SchemaError::type_mismatch);
 
   // Unknown discriminator value
   const auto unknown_disc_doc = make_document(Json::object({{"petType", "bird"}, {"name", "Tweety"}}));
@@ -387,7 +384,7 @@ TEST(Oascpp, binding_decodes_discriminated_variant_and_reports_errors) {
   ASSERT_FALSE(unknown_disc.has_value());
   ASSERT_EQ(unknown_disc.diagnostics().errors().size(), 1u);
   EXPECT_EQ(unknown_disc.diagnostics().errors()[0].instance_path.to_string(), "/petType");
-  EXPECT_EQ(unknown_disc.diagnostics().errors()[0].code, oascpp::ErrorCode::enum_mismatch);
+  EXPECT_EQ(unknown_disc.diagnostics().errors()[0].code, oascpp::schema::SchemaError::enum_mismatch);
 
   // Field error inside matched Cat branch
   const auto bad_cat_doc = make_document(Json::object({{"petType", "cat"}, {"name", "Mittens"}, {"lives", "nine"}}));
@@ -395,7 +392,7 @@ TEST(Oascpp, binding_decodes_discriminated_variant_and_reports_errors) {
   ASSERT_FALSE(bad_cat.has_value());
   ASSERT_EQ(bad_cat.diagnostics().errors().size(), 1u);
   EXPECT_EQ(bad_cat.diagnostics().errors()[0].instance_path.to_string(), "/lives");
-  EXPECT_EQ(bad_cat.diagnostics().errors()[0].code, oascpp::ErrorCode::type_mismatch);
+  EXPECT_EQ(bad_cat.diagnostics().errors()[0].code, oascpp::schema::SchemaError::type_mismatch);
 }
 
 TEST(Oascpp, binding_decodes_discriminated_variant_with_default_fallback) {
@@ -428,7 +425,7 @@ TEST(Oascpp, binding_decodes_discriminated_variant_with_default_fallback) {
     ASSERT_FALSE(non_str_res.has_value());
     ASSERT_EQ(non_str_res.diagnostics().errors().size(), 1u);
     EXPECT_EQ(non_str_res.diagnostics().errors()[0].instance_path.to_string(), "/petType");
-    EXPECT_EQ(non_str_res.diagnostics().errors()[0].code, oascpp::ErrorCode::type_mismatch);
+    EXPECT_EQ(non_str_res.diagnostics().errors()[0].code, oascpp::schema::SchemaError::type_mismatch);
   };
 
   // variant_default last
@@ -455,8 +452,7 @@ TEST(Oascpp, binding_decodes_discriminated_variant_with_default_fallback) {
     ASSERT_TRUE(bindings.bind<GenericPet>(oascpp::field("name", &GenericPet::name)).has_value());
     ASSERT_TRUE(bindings
                     .bind_variant<PetWithFallback>("petType", oascpp::variant_default<GenericPet>(),
-                                                   oascpp::variant_case<Cat>("cat"),
-                                                   oascpp::variant_case<Dog>("dog"))
+                                                   oascpp::variant_case<Cat>("cat"), oascpp::variant_case<Dog>("dog"))
                     .has_value());
     verify_fallback(bindings);
   }
@@ -482,7 +478,7 @@ TEST(Oascpp, binding_decodes_generic_one_of_variant) {
   const auto bool_res = bindings.decode<IntOrString>(bool_doc.root());
   ASSERT_FALSE(bool_res.has_value());
   ASSERT_EQ(bool_res.diagnostics().errors().size(), 1u);
-  EXPECT_EQ(bool_res.diagnostics().errors()[0].code, oascpp::ErrorCode::composition_one_of);
+  EXPECT_EQ(bool_res.diagnostics().errors()[0].code, oascpp::schema::SchemaError::composition_one_of);
 }
 
 TEST(Oascpp, binding_rejects_ambiguous_one_of_variant) {
@@ -493,7 +489,7 @@ TEST(Oascpp, binding_rejects_ambiguous_one_of_variant) {
   const auto res = bindings.decode<IntOrDouble>(int_doc.root());
   ASSERT_FALSE(res.has_value());
   ASSERT_EQ(res.diagnostics().errors().size(), 1u);
-  EXPECT_EQ(res.diagnostics().errors()[0].code, oascpp::ErrorCode::composition_one_of);
+  EXPECT_EQ(res.diagnostics().errors()[0].code, oascpp::schema::SchemaError::composition_one_of);
 }
 
 namespace {
@@ -526,18 +522,16 @@ TEST(Oascpp, binding_applies_top_level_and_nested_schema_defaults) {
        Json::object({
            {"host", Json::object({{"type", "string"}, {"default", "localhost"}})},
            {"port", Json::object({{"type", "integer"}, {"default", 8080}})},
-           {"nested",
-            Json::object({
-                {"type", "object"},
-                {"default", Json::object({})},
-                {"properties",
-                 Json::object({
-                     {"retries", Json::object({{"type", "integer"}, {"default", 3}})},
-                 })},
-            })},
+           {"nested", Json::object({
+                          {"type", "object"},
+                          {"default", Json::object({})},
+                          {"properties", Json::object({
+                                             {"retries", Json::object({{"type", "integer"}, {"default", 3}})},
+                                         })},
+                      })},
        })},
   }));
-  const auto compiled = oascpp::schema::compile_schema(schema_doc, schema_doc.root());
+  const auto compiled = oascpp::schema::compile_schema(schema_doc);
   ASSERT_TRUE(compiled.has_value());
 
   oascpp::Bindings bindings;
@@ -569,28 +563,24 @@ TEST(Oascpp, binding_applies_top_level_and_nested_schema_defaults) {
 
 TEST(Oascpp, binding_applies_schema_default_from_ref_target) {
   const auto schema_doc = make_document(Json::object({
-      {"$defs",
-       Json::object({
-           {"Port", Json::object({{"type", "integer"}, {"default", 8080}})},
-           {"Retry",
-            Json::object({
-                {"type", "object"},
-                {"default", Json::object({})},
-                {"properties",
-                 Json::object({
-                     {"retries", Json::object({{"type", "integer"}, {"default", 5}})},
-                 })},
-            })},
-       })},
+      {"$defs", Json::object({
+                    {"Port", Json::object({{"type", "integer"}, {"default", 8080}})},
+                    {"Retry", Json::object({
+                                  {"type", "object"},
+                                  {"default", Json::object({})},
+                                  {"properties", Json::object({
+                                                     {"retries", Json::object({{"type", "integer"}, {"default", 5}})},
+                                                 })},
+                              })},
+                })},
       {"type", "object"},
-      {"properties",
-       Json::object({
-           {"host", Json::object({{"type", "string"}, {"default", "127.0.0.1"}})},
-           {"port", Json::object({{"$ref", "#/$defs/Port"}})},
-           {"nested", Json::object({{"$ref", "#/$defs/Retry"}})},
-       })},
+      {"properties", Json::object({
+                         {"host", Json::object({{"type", "string"}, {"default", "127.0.0.1"}})},
+                         {"port", Json::object({{"$ref", "#/$defs/Port"}})},
+                         {"nested", Json::object({{"$ref", "#/$defs/Retry"}})},
+                     })},
   }));
-  const auto compiled = oascpp::schema::compile_schema(schema_doc, schema_doc.root());
+  const auto compiled = oascpp::schema::compile_schema(schema_doc);
   ASSERT_TRUE(compiled.has_value());
 
   oascpp::Bindings bindings;
@@ -612,12 +602,11 @@ TEST(Oascpp, binding_applies_schema_default_from_ref_target) {
 TEST(Oascpp, binding_applies_schema_default_to_optional_only_when_missing) {
   const auto schema_doc = make_document(Json::object({
       {"type", "object"},
-      {"properties",
-       Json::object({
-           {"timeout", Json::object({{"type", Json::array({"integer", "null"})}, {"default", 30}})},
-       })},
+      {"properties", Json::object({
+                         {"timeout", Json::object({{"type", Json::array({"integer", "null"})}, {"default", 30}})},
+                     })},
   }));
-  const auto compiled = oascpp::schema::compile_schema(schema_doc, schema_doc.root());
+  const auto compiled = oascpp::schema::compile_schema(schema_doc);
   ASSERT_TRUE(compiled.has_value());
 
   oascpp::Bindings bindings;
@@ -647,18 +636,16 @@ TEST(Oascpp, binding_respects_apply_defaults_false_option) {
        Json::object({
            {"host", Json::object({{"type", "string"}, {"default", "localhost"}})},
            {"port", Json::object({{"type", "integer"}, {"default", 8080}})},
-           {"nested",
-            Json::object({
-                {"type", "object"},
-                {"default", Json::object({})},
-                {"properties",
-                 Json::object({
-                     {"retries", Json::object({{"type", "integer"}, {"default", 3}})},
-                 })},
-            })},
+           {"nested", Json::object({
+                          {"type", "object"},
+                          {"default", Json::object({})},
+                          {"properties", Json::object({
+                                             {"retries", Json::object({{"type", "integer"}, {"default", 3}})},
+                                         })},
+                      })},
        })},
   }));
-  const auto compiled = oascpp::schema::compile_schema(schema_doc, schema_doc.root());
+  const auto compiled = oascpp::schema::compile_schema(schema_doc);
   ASSERT_TRUE(compiled.has_value());
 
   oascpp::Bindings bindings;
@@ -674,11 +661,11 @@ TEST(Oascpp, binding_respects_apply_defaults_false_option) {
                                                         oascpp::DecodeOptions{false});
   ASSERT_FALSE(disabled.has_value());
   ASSERT_EQ(disabled.diagnostics().errors().size(), 3u);
-  EXPECT_EQ(disabled.diagnostics().errors()[0].code, oascpp::ErrorCode::missing_field);
+  EXPECT_EQ(disabled.diagnostics().errors()[0].code, oascpp::CoreError::missing_field);
   EXPECT_EQ(disabled.diagnostics().errors()[0].instance_path.to_string(), "/host");
-  EXPECT_EQ(disabled.diagnostics().errors()[1].code, oascpp::ErrorCode::missing_field);
+  EXPECT_EQ(disabled.diagnostics().errors()[1].code, oascpp::CoreError::missing_field);
   EXPECT_EQ(disabled.diagnostics().errors()[1].instance_path.to_string(), "/port");
-  EXPECT_EQ(disabled.diagnostics().errors()[2].code, oascpp::ErrorCode::missing_field);
+  EXPECT_EQ(disabled.diagnostics().errors()[2].code, oascpp::CoreError::missing_field);
   EXPECT_EQ(disabled.diagnostics().errors()[2].instance_path.to_string(), "/nested");
 }
 
@@ -687,15 +674,14 @@ TEST(Oascpp, binding_propagates_schema_defaults_into_vectors_and_maps) {
       {"type", "object"},
       {"properties",
        Json::object({
-           {"items",
-            Json::object({
-                {"type", "array"},
-                {"items",
-                 Json::object({
-                     {"type", "object"},
-                     {"properties", Json::object({{"retries", Json::object({{"type", "integer"}, {"default", 4}})}})},
-                 })},
-            })},
+           {"items", Json::object({
+                         {"type", "array"},
+                         {"items", Json::object({
+                                       {"type", "object"},
+                                       {"properties", Json::object({{"retries", Json::object({{"type", "integer"},
+                                                                                              {"default", 4}})}})},
+                                   })},
+                     })},
            {"by_name",
             Json::object({
                 {"type", "object"},
@@ -707,7 +693,7 @@ TEST(Oascpp, binding_propagates_schema_defaults_into_vectors_and_maps) {
             })},
        })},
   }));
-  const auto compiled = oascpp::schema::compile_schema(schema_doc, schema_doc.root());
+  const auto compiled = oascpp::schema::compile_schema(schema_doc);
   ASSERT_TRUE(compiled.has_value());
 
   oascpp::Bindings bindings;
@@ -777,7 +763,7 @@ TEST(Oascpp, binding_verify_checks_registered_and_unregistered_graphs) {
     const oascpp::Bindings bindings;
     const auto res = bindings.verify<VerifyLeaf>();
     ASSERT_FALSE(res.has_value());
-    EXPECT_EQ(res.error().code, oascpp::ErrorCode::binding_not_registered);
+    EXPECT_EQ(res.error().code, oascpp::BindingError::not_registered);
   }
 
   // 2. Unregistered nested struct inside std::vector
@@ -786,7 +772,7 @@ TEST(Oascpp, binding_verify_checks_registered_and_unregistered_graphs) {
     ASSERT_TRUE(bindings.bind<VerifyVecHolder>(oascpp::field("leaves", &VerifyVecHolder::leaves)).has_value());
     const auto missing = bindings.verify<VerifyVecHolder>();
     ASSERT_FALSE(missing.has_value());
-    EXPECT_EQ(missing.error().code, oascpp::ErrorCode::binding_not_registered);
+    EXPECT_EQ(missing.error().code, oascpp::BindingError::not_registered);
 
     ASSERT_TRUE(bindings.bind<VerifyLeaf>(oascpp::field("id", &VerifyLeaf::id)).has_value());
     const auto ok = bindings.verify<VerifyVecHolder>();
@@ -799,7 +785,7 @@ TEST(Oascpp, binding_verify_checks_registered_and_unregistered_graphs) {
     ASSERT_TRUE(bindings.bind<VerifyOptEnumHolder>(oascpp::field("status", &VerifyOptEnumHolder::status)).has_value());
     const auto missing = bindings.verify<VerifyOptEnumHolder>();
     ASSERT_FALSE(missing.has_value());
-    EXPECT_EQ(missing.error().code, oascpp::ErrorCode::binding_not_registered);
+    EXPECT_EQ(missing.error().code, oascpp::BindingError::not_registered);
 
     ASSERT_TRUE(bindings.bind_enum<PetStatus>({{"available", PetStatus::available}}).has_value());
     const auto ok = bindings.verify<VerifyOptEnumHolder>();
@@ -810,13 +796,12 @@ TEST(Oascpp, binding_verify_checks_registered_and_unregistered_graphs) {
   {
     oascpp::Bindings bindings;
     ASSERT_TRUE(bindings.bind<Cat>(oascpp::field("name", &Cat::name), oascpp::field("lives", &Cat::lives)).has_value());
-    ASSERT_TRUE(bindings
-                    .bind_variant<PetVariant>("petType", oascpp::variant_case<Cat>("cat"),
-                                              oascpp::variant_case<Dog>("dog"))
-                    .has_value());
+    ASSERT_TRUE(
+        bindings.bind_variant<PetVariant>("petType", oascpp::variant_case<Cat>("cat"), oascpp::variant_case<Dog>("dog"))
+            .has_value());
     const auto missing = bindings.verify<PetVariant>();
     ASSERT_FALSE(missing.has_value());
-    EXPECT_EQ(missing.error().code, oascpp::ErrorCode::binding_not_registered);
+    EXPECT_EQ(missing.error().code, oascpp::BindingError::not_registered);
 
     ASSERT_TRUE(
         bindings.bind<Dog>(oascpp::field("name", &Dog::name), oascpp::field("good_boy", &Dog::good_boy)).has_value());
@@ -831,7 +816,7 @@ TEST(Oascpp, binding_verify_checks_registered_and_unregistered_graphs) {
     ASSERT_TRUE(bindings.bind<VerifyOneOfHolder>(oascpp::field("pet", &VerifyOneOfHolder::pet)).has_value());
     const auto missing = bindings.verify<VerifyOneOfHolder>();
     ASSERT_FALSE(missing.has_value());
-    EXPECT_EQ(missing.error().code, oascpp::ErrorCode::binding_not_registered);
+    EXPECT_EQ(missing.error().code, oascpp::BindingError::not_registered);
 
     ASSERT_TRUE(
         bindings.bind<Dog>(oascpp::field("name", &Dog::name), oascpp::field("good_boy", &Dog::good_boy)).has_value());
@@ -859,11 +844,11 @@ TEST(Oascpp, binding_verify_checks_registered_and_unregistered_graphs) {
                     .has_value());
     const auto missing = bindings.verify<TaggedItem>();
     ASSERT_FALSE(missing.has_value());
-    EXPECT_EQ(missing.error().code, oascpp::ErrorCode::binding_not_registered);
+    EXPECT_EQ(missing.error().code, oascpp::BindingError::not_registered);
 
-    ASSERT_TRUE(bindings
-                    .bind_custom<CustomTag>([](oascpp::ValueView) -> oascpp::Result<CustomTag> { return CustomTag{}; })
-                    .has_value());
+    ASSERT_TRUE(
+        bindings.bind_custom<CustomTag>([](oascpp::ValueView) -> oascpp::Result<CustomTag> { return CustomTag{}; })
+            .has_value());
     const auto ok = bindings.verify<TaggedItem>();
     EXPECT_TRUE(ok.has_value());
   }
@@ -909,7 +894,8 @@ TEST(Oascpp, binding_copies_temporary_field_and_variant_case_strings) {
   ASSERT_TRUE(struct_res.has_value());
   EXPECT_EQ(struct_res.value().value, "safe");
 
-  const auto var_a_doc = make_document(Json::object({{expected_disc_prop, expected_tag_a}, {std::string(64, 'x'), 42}}));
+  const auto var_a_doc =
+      make_document(Json::object({{expected_disc_prop, expected_tag_a}, {std::string(64, 'x'), 42}}));
   const auto var_a_res = bindings.decode<LifetimeVariant>(var_a_doc.root());
   ASSERT_TRUE(var_a_res.has_value());
   ASSERT_TRUE(std::holds_alternative<LifetimeAltA>(var_a_res.value()));

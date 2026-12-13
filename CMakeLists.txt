@@ -8,6 +8,7 @@ project(oascpp
 include(GNUInstallDirs)
 
 add_library(oascpp STATIC
+  src/binding/error.cpp
   src/core/document_builder.cpp
   src/core/error.cpp
   src/core/json_pointer.cpp
@@ -15,6 +16,7 @@ add_library(oascpp STATIC
   src/detail/json_pointer_nav.cpp
   src/detail/uri.cpp
   src/schema/compiler.cpp
+  src/schema/error.cpp
   src/schema/inspect.cpp
   src/schema/detail/compiler_dialect.cpp
   src/schema/detail/compiler_keyword_core.cpp
@@ -35,7 +37,8 @@ add_library(oascpp STATIC
   src/openapi/compiler.cpp
   src/openapi/detail/compiler_objects.cpp
   src/openapi/detail/compiler_references.cpp
-  src/openapi/document.cpp)
+  src/openapi/document.cpp
+  src/openapi/error.cpp)
 add_library(oascpp::oascpp ALIAS oascpp)
 
 target_compile_features(oascpp PUBLIC cxx_std_17)

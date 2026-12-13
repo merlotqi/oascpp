@@ -13,7 +13,7 @@
  * disabled vocabulary must not turn a document into an error.
  */
 
-#include <oascpp/schema/compiler.hpp>
+#include "compiler_impl.hpp"
 
 namespace oascpp::schema {
 
@@ -27,7 +27,7 @@ void SchemaCompiler::read_refs(SchemaNode& node, ValueView view) {
   const ValueView ref = view.find("$ref");
   if (ref.valid()) {
     if (!ref.is_string()) {
-      fail(ErrorCode::schema_invalid, "$ref must be a string");
+      fail(oascpp::schema::SchemaError::schema_invalid, "$ref must be a string");
       return;
     }
     node.ref = resolve_reference(ref.as_string(), node.resource_id);
@@ -40,11 +40,11 @@ void SchemaCompiler::read_refs(SchemaNode& node, ValueView view) {
   const ValueView dynamic_ref = view.find("$dynamicRef");
   if (dynamic_ref.valid()) {
     if (!active_profile().has_dynamic_ref) {
-      fail(ErrorCode::schema_invalid, "$dynamicRef is not supported by this dialect");
+      fail(oascpp::schema::SchemaError::schema_invalid, "$dynamicRef is not supported by this dialect");
       return;
     }
     if (!dynamic_ref.is_string()) {
-      fail(ErrorCode::schema_invalid, "$dynamicRef must be a string");
+      fail(oascpp::schema::SchemaError::schema_invalid, "$dynamicRef must be a string");
       return;
     }
     std::string dynamic_anchor;
@@ -70,7 +70,8 @@ void SchemaCompiler::read_type(SchemaNode& node, ValueView view) {
     std::uint8_t bits = 0;
     if (type.is_string()) {
       if (type.as_string() == "null" && !active_profile().allows_null_type) {
-        fail(ErrorCode::schema_invalid, "type 'null' is not supported by this dialect; use nullable: true");
+        fail(oascpp::schema::SchemaError::schema_invalid,
+             "type 'null' is not supported by this dialect; use nullable: true");
         return;
       }
       if (!type_bit(type.as_string(), bits)) {
@@ -78,16 +79,16 @@ void SchemaCompiler::read_type(SchemaNode& node, ValueView view) {
       }
     } else if (type.is_array()) {
       if (!active_profile().type_may_be_array) {
-        fail(ErrorCode::schema_invalid, "type arrays are not supported by this dialect");
+        fail(oascpp::schema::SchemaError::schema_invalid, "type arrays are not supported by this dialect");
         return;
       }
       if (type.empty()) {
-        fail(ErrorCode::schema_invalid, "type array must not be empty");
+        fail(oascpp::schema::SchemaError::schema_invalid, "type array must not be empty");
         return;
       }
       for (const ValueView element : type) {
         if (!element.is_string()) {
-          fail(ErrorCode::schema_invalid, "type entries must be strings");
+          fail(oascpp::schema::SchemaError::schema_invalid, "type entries must be strings");
           return;
         }
         std::uint8_t bit = 0;
@@ -97,7 +98,7 @@ void SchemaCompiler::read_type(SchemaNode& node, ValueView view) {
         bits |= bit;
       }
     } else {
-      fail(ErrorCode::schema_invalid, "type must be a string or an array of strings");
+      fail(oascpp::schema::SchemaError::schema_invalid, "type must be a string or an array of strings");
       return;
     }
     node.types = bits;
@@ -108,7 +109,7 @@ void SchemaCompiler::read_type(SchemaNode& node, ValueView view) {
   const ValueView nullable = view.find("nullable");
   if (nullable.valid() && active_profile().allows_nullable) {
     if (!nullable.is_boolean()) {
-      fail(ErrorCode::schema_invalid, "nullable must be a boolean");
+      fail(oascpp::schema::SchemaError::schema_invalid, "nullable must be a boolean");
       return;
     }
     // A schema with no `type` already admits null, so nullable only changes
@@ -130,7 +131,7 @@ void SchemaCompiler::read_numeric(SchemaNode& node, ValueView view) {
       return;
     }
     if (oascpp::detail::compare_numbers(value, NumberView{}) != oascpp::detail::NumberOrder::greater) {
-      fail(ErrorCode::schema_invalid, "multipleOf must be greater than zero");
+      fail(oascpp::schema::SchemaError::schema_invalid, "multipleOf must be greater than zero");
       return;
     }
     node.multiple_of = value;
@@ -151,14 +152,14 @@ void SchemaCompiler::read_numeric(SchemaNode& node, ValueView view) {
   if (exclusive_minimum.valid()) {
     if (exclusive_minimum.is_boolean()) {
       if (!active_profile().exclusive_is_boolean) {
-        fail(ErrorCode::schema_invalid, "exclusiveMinimum must be a number in this dialect");
+        fail(oascpp::schema::SchemaError::schema_invalid, "exclusiveMinimum must be a number in this dialect");
         return;
       }
       // draft4 / OpenAPI 3.0 spelling: a boolean modifier on `minimum`, folded
       // into an exclusive bound so the validator only ever sees the numeric form.
       if (exclusive_minimum.as_boolean()) {
         if (!has_keyword(node.present, Keyword::minimum)) {
-          fail(ErrorCode::schema_invalid, "exclusiveMinimum: true requires minimum");
+          fail(oascpp::schema::SchemaError::schema_invalid, "exclusiveMinimum: true requires minimum");
           return;
         }
         node.exclusive_minimum = node.minimum;
@@ -167,7 +168,7 @@ void SchemaCompiler::read_numeric(SchemaNode& node, ValueView view) {
       }
     } else {
       if (active_profile().exclusive_is_boolean) {
-        fail(ErrorCode::schema_invalid, "exclusiveMinimum must be a boolean in this dialect");
+        fail(oascpp::schema::SchemaError::schema_invalid, "exclusiveMinimum must be a boolean in this dialect");
         return;
       }
       NumberView value;
@@ -193,12 +194,12 @@ void SchemaCompiler::read_numeric(SchemaNode& node, ValueView view) {
   if (exclusive_maximum.valid()) {
     if (exclusive_maximum.is_boolean()) {
       if (!active_profile().exclusive_is_boolean) {
-        fail(ErrorCode::schema_invalid, "exclusiveMaximum must be a number in this dialect");
+        fail(oascpp::schema::SchemaError::schema_invalid, "exclusiveMaximum must be a number in this dialect");
         return;
       }
       if (exclusive_maximum.as_boolean()) {
         if (!has_keyword(node.present, Keyword::maximum)) {
-          fail(ErrorCode::schema_invalid, "exclusiveMaximum: true requires maximum");
+          fail(oascpp::schema::SchemaError::schema_invalid, "exclusiveMaximum: true requires maximum");
           return;
         }
         node.exclusive_maximum = node.maximum;
@@ -207,7 +208,7 @@ void SchemaCompiler::read_numeric(SchemaNode& node, ValueView view) {
       }
     } else {
       if (active_profile().exclusive_is_boolean) {
-        fail(ErrorCode::schema_invalid, "exclusiveMaximum must be a boolean in this dialect");
+        fail(oascpp::schema::SchemaError::schema_invalid, "exclusiveMaximum must be a boolean in this dialect");
         return;
       }
       NumberView value;

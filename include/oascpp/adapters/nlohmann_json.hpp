@@ -8,7 +8,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <exception>
-#include <string>
 #include <string_view>
 #include <utility>
 
@@ -91,14 +90,14 @@ inline ParsedDocument parse(std::string_view input) {
   return builder.finish();
 }
 
-/** @brief Non-throwing variant of parse(); reports backend failures as ErrorCode::parse_error. */
+/** @brief Non-throwing variant of parse(); reports backend failures as CoreError::parse_error. */
 inline Result<ParsedDocument> try_parse(std::string_view input) noexcept {
   try {
     return parse(input);
   } catch (const std::exception& failure) {
-    return Error{ErrorCode::parse_error, failure.what()};
+    return Error{CoreError::parse_error, failure.what()};
   } catch (...) {
-    return Error{ErrorCode::parse_error, "unknown parse failure"};
+    return Error{CoreError::parse_error, "unknown parse failure"};
   }
 }
 

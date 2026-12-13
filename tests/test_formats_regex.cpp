@@ -11,7 +11,6 @@
 namespace {
 
 namespace js = oascpp::schema;
-using oascpp::ErrorCode;
 using oascpp::ValidationStatus;
 using oascpp_test::Json;
 using oascpp_test::make_document;
@@ -62,11 +61,10 @@ TEST(OascppFormatsRegex, default_format_checker_validates_standard_formats) {
 TEST(OascppFormatsRegex, strict_validation_options_enforces_format_and_pattern) {
   const js::Schema schema = compile_or_fail(Json::object({
       {"type", "object"},
-      {"properties",
-       Json::object({
-           {"email", Json::object({{"type", "string"}, {"format", "email"}})},
-           {"code", Json::object({{"type", "string"}, {"pattern", "^[A-Z]{3}-[0-9]{2}$"}})},
-       })},
+      {"properties", Json::object({
+                         {"email", Json::object({{"type", "string"}, {"format", "email"}})},
+                         {"code", Json::object({{"type", "string"}, {"pattern", "^[A-Z]{3}-[0-9]{2}$"}})},
+                     })},
       {"required", Json::array({"email", "code"})},
   }));
 
@@ -81,23 +79,22 @@ TEST(OascppFormatsRegex, strict_validation_options_enforces_format_and_pattern) 
   const auto bad_email_res = schema.validate(bad_email_doc.root(), opts);
   EXPECT_FALSE(bad_email_res.ok());
   EXPECT_EQ(bad_email_res.status(), ValidationStatus::invalid);
-  EXPECT_EQ(bad_email_res.first_error_code(), ErrorCode::string_format);
+  EXPECT_EQ(bad_email_res.first_error_code(), oascpp::schema::SchemaError::string_format);
 
   const auto bad_pattern_doc = make_document(Json::object({{"email", "user@example.com"}, {"code", "abc-42"}}));
   const auto bad_pattern_res = schema.validate(bad_pattern_doc.root(), opts);
   EXPECT_FALSE(bad_pattern_res.ok());
   EXPECT_EQ(bad_pattern_res.status(), ValidationStatus::invalid);
-  EXPECT_EQ(bad_pattern_res.first_error_code(), ErrorCode::string_pattern);
+  EXPECT_EQ(bad_pattern_res.first_error_code(), oascpp::schema::SchemaError::string_pattern);
 }
 
 TEST(OascppFormatsRegex, format_validation_options_enforces_format_and_marks_pattern_incomplete) {
   const js::Schema schema = compile_or_fail(Json::object({
       {"type", "object"},
-      {"properties",
-       Json::object({
-           {"email", Json::object({{"type", "string"}, {"format", "email"}})},
-           {"code", Json::object({{"type", "string"}, {"pattern", "^[A-Z]{3}-[0-9]{2}$"}})},
-       })},
+      {"properties", Json::object({
+                         {"email", Json::object({{"type", "string"}, {"format", "email"}})},
+                         {"code", Json::object({{"type", "string"}, {"pattern", "^[A-Z]{3}-[0-9]{2}$"}})},
+                     })},
       {"required", Json::array({"email", "code"})},
   }));
 
@@ -107,7 +104,7 @@ TEST(OascppFormatsRegex, format_validation_options_enforces_format_and_marks_pat
   const auto bad_email_res = schema.validate(bad_email_doc.root(), opts);
   EXPECT_FALSE(bad_email_res.ok());
   EXPECT_EQ(bad_email_res.status(), ValidationStatus::invalid);
-  EXPECT_EQ(bad_email_res.first_error_code(), ErrorCode::string_format);
+  EXPECT_EQ(bad_email_res.first_error_code(), oascpp::schema::SchemaError::string_format);
 
   const auto valid_email_doc = make_document(Json::object({{"email", "user@example.com"}, {"code", "ABC-42"}}));
   const auto incomplete_res = schema.validate(valid_email_doc.root(), opts);

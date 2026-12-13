@@ -173,7 +173,7 @@ bool static_decode_variant_discriminated(DecodeContext& context, ValueView input
 
   constexpr bool has_default = (is_variant_default<Cases> || ...);
   if (!input.is_object()) {
-    return context.report(ErrorCode::type_mismatch, "expected an object", input, "object");
+    return context.report(oascpp::schema::SchemaError::type_mismatch, "expected an object", input, "object");
   }
 
   [[maybe_unused]] const auto try_default = [&]() -> bool {
@@ -203,14 +203,15 @@ bool static_decode_variant_discriminated(DecodeContext& context, ValueView input
       return try_default();
     } else {
       context.push_key(prop);
-      context.report(ErrorCode::missing_field, "discriminator property is missing", disc);
+      context.report(CoreError::missing_field, "discriminator property is missing", disc);
       context.pop_back();
       return false;
     }
   }
   if (!disc.is_string()) {
     context.push_key(prop);
-    context.report(ErrorCode::type_mismatch, "discriminator property must be a string", disc, "string");
+    context.report(oascpp::schema::SchemaError::type_mismatch, "discriminator property must be a string", disc,
+                   "string");
     context.pop_back();
     return false;
   }
@@ -247,7 +248,7 @@ bool static_decode_variant_discriminated(DecodeContext& context, ValueView input
       return try_default();
     } else {
       context.push_key(prop);
-      context.report(ErrorCode::enum_mismatch, "unknown discriminator value", disc);
+      context.report(oascpp::schema::SchemaError::enum_mismatch, "unknown discriminator value", disc);
       context.pop_back();
       return false;
     }
@@ -290,7 +291,7 @@ bool static_decode_variant_one_of(DecodeContext& context, ValueView input, Varia
     return true;
   }
   return context.report(
-      ErrorCode::composition_one_of,
+      oascpp::schema::SchemaError::composition_one_of,
       matches == 0 ? "value did not match any variant alternative" : "value matched multiple variant alternatives",
       input);
 }
@@ -300,7 +301,7 @@ bool static_decode_value(DecodeContext& context, ValueView input, T& output) {
   static_assert(!std::is_const_v<T> && !std::is_volatile_v<T> && !std::is_reference_v<T>,
                 "bound type must be an unqualified non-reference type");
   if (!input.valid() && !is_bound_optional<T>) {
-    return context.report(ErrorCode::missing_field, "value needed by the C++ binding is missing", input);
+    return context.report(CoreError::missing_field, "value needed by the C++ binding is missing", input);
   }
   if constexpr (is_bound_optional<T>) {
     if (!input.valid() || input.is_null()) {
@@ -317,39 +318,39 @@ bool static_decode_value(DecodeContext& context, ValueView input, T& output) {
     return true;
   } else if constexpr (std::is_same_v<T, bool>) {
     if (!input.is_boolean()) {
-      return context.report(ErrorCode::type_mismatch, "expected a boolean", input, "boolean");
+      return context.report(oascpp::schema::SchemaError::type_mismatch, "expected a boolean", input, "boolean");
     }
     output = input.as_boolean();
     return true;
   } else if constexpr (std::is_integral_v<T>) {
     if (!input.is_number()) {
-      return context.report(ErrorCode::type_mismatch, "expected an integer", input, "integer");
+      return context.report(oascpp::schema::SchemaError::type_mismatch, "expected an integer", input, "integer");
     }
     if (!assign_integer(input.as_number(), output)) {
-      return context.report(ErrorCode::invalid_value, "value cannot be represented as the C++ integer type", input,
+      return context.report(CoreError::invalid_value, "value cannot be represented as the C++ integer type", input,
                             "integer in range");
     }
     return true;
   } else if constexpr (std::is_floating_point_v<T>) {
     if (!input.is_number()) {
-      return context.report(ErrorCode::type_mismatch, "expected a number", input, "number");
+      return context.report(oascpp::schema::SchemaError::type_mismatch, "expected a number", input, "number");
     }
     const double value = input.as_double();
     if (!std::isfinite(value) || value < std::numeric_limits<T>::lowest() || value > std::numeric_limits<T>::max()) {
-      return context.report(ErrorCode::invalid_value, "value is outside the C++ floating-point range", input,
+      return context.report(CoreError::invalid_value, "value is outside the C++ floating-point range", input,
                             "finite number in range");
     }
     output = static_cast<T>(value);
     return true;
   } else if constexpr (std::is_same_v<T, std::string>) {
     if (!input.is_string()) {
-      return context.report(ErrorCode::type_mismatch, "expected a string", input, "string");
+      return context.report(oascpp::schema::SchemaError::type_mismatch, "expected a string", input, "string");
     }
     output = input.as_string();
     return true;
   } else if constexpr (is_bound_vector<T>) {
     if (!input.is_array()) {
-      return context.report(ErrorCode::type_mismatch, "expected an array", input, "array");
+      return context.report(oascpp::schema::SchemaError::type_mismatch, "expected an array", input, "array");
     }
     output.clear();
     output.reserve(input.size());
@@ -381,7 +382,7 @@ bool static_decode_value(DecodeContext& context, ValueView input, T& output) {
     return ok;
   } else if constexpr (is_bound_map<T>) {
     if (!input.is_object()) {
-      return context.report(ErrorCode::type_mismatch, "expected an object", input, "object");
+      return context.report(oascpp::schema::SchemaError::type_mismatch, "expected an object", input, "object");
     }
     output.clear();
     bool ok = true;
@@ -413,7 +414,7 @@ bool static_decode_value(DecodeContext& context, ValueView input, T& output) {
   } else if constexpr (std::is_enum_v<T>) {
     static_assert(has_static_enum_entries<T>, "enum type requires BindingTraits<E>::entries() specialization");
     if (!input.is_string()) {
-      return context.report(ErrorCode::type_mismatch, "expected a string for enum", input, "string");
+      return context.report(oascpp::schema::SchemaError::type_mismatch, "expected a string for enum", input, "string");
     }
     const std::string_view text = input.as_string();
     constexpr auto entries = BindingTraits<T>::entries();
@@ -423,7 +424,7 @@ bool static_decode_value(DecodeContext& context, ValueView input, T& output) {
         return true;
       }
     }
-    return context.report(ErrorCode::enum_mismatch, "unknown enum value", input);
+    return context.report(oascpp::schema::SchemaError::enum_mismatch, "unknown enum value", input);
   } else if constexpr (is_bound_variant<T>) {
     if constexpr (has_static_variant<T>) {
       constexpr std::string_view prop = BindingTraits<T>::discriminator;
@@ -439,7 +440,7 @@ bool static_decode_value(DecodeContext& context, ValueView input, T& output) {
     static_assert(has_static_fields<T>,
                   "struct type requires BindingTraits<T>::fields() specialization (use OASCPP_STATIC_BIND)");
     if (!input.is_object()) {
-      return context.report(ErrorCode::type_mismatch, "expected an object", input, "object");
+      return context.report(oascpp::schema::SchemaError::type_mismatch, "expected an object", input, "object");
     }
     constexpr auto fields = BindingTraits<T>::fields();
     bool ok = true;

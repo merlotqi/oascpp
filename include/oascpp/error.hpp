@@ -1,9 +1,10 @@
 /**
  * @file error.hpp
- * @brief Stable error codes and accumulating validation diagnostics.
+ * @brief Core error codes, std::error_category integration, and ValidationResult.
  *
- * Code plus pointer paths are the stable machine surface; free-form messages
- * are informational and may change between releases.
+ * Error identity across oascpp uses standard std::error_code so each layer
+ * (core, schema, openapi, binding) and user callbacks (e.g. bind_custom) can
+ * define independent std::error_category domains without coupling.
  */
 
 #pragma once
@@ -13,186 +14,92 @@
 #include <oascpp/json_pointer.hpp>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <vector>
 
 namespace oascpp {
 
 /**
- * @brief Machine-readable failure categories shared by validation, binding and runtime layers.
- * @note Messages are informational; callers should branch on the code and instance/schema paths.
+ * @brief Coarse semantic error categories for std::error_condition matching.
+ * @note Allows callers to branch on error domain (e.g. `ec == ErrorCondition::validation_error`)
+ *       without enumerating every fine-grained domain error code.
  */
-enum class ErrorCode : std::uint16_t {
+enum class ErrorCondition : std::uint8_t {
   none = 0,
+  parse_error = 1,
+  schema_error = 2,
+  validation_error = 3,
+  openapi_error = 4,
+  binding_error = 5,
+};
 
-  // Structural problems: the input is not a well-formed document of the
-  // expected shape, before any schema is applied.
+[[nodiscard]] constexpr std::string_view to_string(ErrorCondition condition) noexcept {
+  switch (condition) {
+    case ErrorCondition::none:
+      return "none";
+    case ErrorCondition::parse_error:
+      return "parse_error";
+    case ErrorCondition::schema_error:
+      return "schema_error";
+    case ErrorCondition::validation_error:
+      return "validation_error";
+    case ErrorCondition::openapi_error:
+      return "openapi_error";
+    case ErrorCondition::binding_error:
+      return "binding_error";
+  }
+  return "unknown";
+}
+
+/**
+ * @brief Structural and value-layer error codes owned by the core library.
+ * @note Domain-specific errors live in <oascpp/schema/error.hpp>,
+ *       <oascpp/openapi/error.hpp>, and <oascpp/binding/error.hpp>.
+ */
+enum class CoreError : std::uint16_t {
+  none = 0,
   parse_error,
   missing_field,
   unexpected_field,
   invalid_type,
   invalid_value,
-  unresolved_reference,
   circular_reference,
-  schema_invalid,
-  unsupported_dialect,
-
-  // Schema keyword failures.
-  type_mismatch,
-  enum_mismatch,
-  const_mismatch,
-  numeric_minimum,
-  numeric_maximum,
-  numeric_exclusive_minimum,
-  numeric_exclusive_maximum,
-  numeric_multiple_of,
-  string_min_length,
-  string_max_length,
-  string_pattern,
-  string_format,
-  array_min_items,
-  array_max_items,
-  array_unique_items,
-  array_contains,
-  array_unevaluated_item,
-  object_min_properties,
-  object_max_properties,
-  object_required,
-  object_additional_property,
-  object_property_names,
-  object_dependent_required,
-  object_unevaluated_property,
-  object_read_only_property,
-  object_write_only_property,
-  composition_all_of,
-  composition_any_of,
-  composition_one_of,
-  composition_not,
-  composition_if_then_else,
-
-  // Runtime problems: routing, parameters, bodies, responses, security.
-  route_not_found,
-  method_not_allowed,
-  parameter_missing,
-  parameter_invalid,
-  request_body_missing,
-  request_body_invalid,
-  media_type_unsupported,
-  response_status_unmatched,
-  response_body_invalid,
-  security_unsatisfied,
-
-  binding_not_registered,
+  max_depth_exceeded,
 };
 
-[[nodiscard]] constexpr std::string_view to_string(ErrorCode code) noexcept {
+[[nodiscard]] constexpr std::string_view to_string(CoreError code) noexcept {
   switch (code) {
-    case ErrorCode::none:
+    case CoreError::none:
       return "none";
-    case ErrorCode::parse_error:
+    case CoreError::parse_error:
       return "parse_error";
-    case ErrorCode::missing_field:
+    case CoreError::missing_field:
       return "missing_field";
-    case ErrorCode::unexpected_field:
+    case CoreError::unexpected_field:
       return "unexpected_field";
-    case ErrorCode::invalid_type:
+    case CoreError::invalid_type:
       return "invalid_type";
-    case ErrorCode::invalid_value:
+    case CoreError::invalid_value:
       return "invalid_value";
-    case ErrorCode::unresolved_reference:
-      return "unresolved_reference";
-    case ErrorCode::circular_reference:
+    case CoreError::circular_reference:
       return "circular_reference";
-    case ErrorCode::schema_invalid:
-      return "schema_invalid";
-    case ErrorCode::unsupported_dialect:
-      return "unsupported_dialect";
-    case ErrorCode::type_mismatch:
-      return "type_mismatch";
-    case ErrorCode::enum_mismatch:
-      return "enum_mismatch";
-    case ErrorCode::const_mismatch:
-      return "const_mismatch";
-    case ErrorCode::numeric_minimum:
-      return "numeric_minimum";
-    case ErrorCode::numeric_maximum:
-      return "numeric_maximum";
-    case ErrorCode::numeric_exclusive_minimum:
-      return "numeric_exclusive_minimum";
-    case ErrorCode::numeric_exclusive_maximum:
-      return "numeric_exclusive_maximum";
-    case ErrorCode::numeric_multiple_of:
-      return "numeric_multiple_of";
-    case ErrorCode::string_min_length:
-      return "string_min_length";
-    case ErrorCode::string_max_length:
-      return "string_max_length";
-    case ErrorCode::string_pattern:
-      return "string_pattern";
-    case ErrorCode::string_format:
-      return "string_format";
-    case ErrorCode::array_min_items:
-      return "array_min_items";
-    case ErrorCode::array_max_items:
-      return "array_max_items";
-    case ErrorCode::array_unique_items:
-      return "array_unique_items";
-    case ErrorCode::array_contains:
-      return "array_contains";
-    case ErrorCode::array_unevaluated_item:
-      return "array_unevaluated_item";
-    case ErrorCode::object_min_properties:
-      return "object_min_properties";
-    case ErrorCode::object_max_properties:
-      return "object_max_properties";
-    case ErrorCode::object_required:
-      return "object_required";
-    case ErrorCode::object_additional_property:
-      return "object_additional_property";
-    case ErrorCode::object_property_names:
-      return "object_property_names";
-    case ErrorCode::object_dependent_required:
-      return "object_dependent_required";
-    case ErrorCode::object_unevaluated_property:
-      return "object_unevaluated_property";
-    case ErrorCode::object_read_only_property:
-      return "object_read_only_property";
-    case ErrorCode::object_write_only_property:
-      return "object_write_only_property";
-    case ErrorCode::composition_all_of:
-      return "composition_all_of";
-    case ErrorCode::composition_any_of:
-      return "composition_any_of";
-    case ErrorCode::composition_one_of:
-      return "composition_one_of";
-    case ErrorCode::composition_not:
-      return "composition_not";
-    case ErrorCode::composition_if_then_else:
-      return "composition_if_then_else";
-    case ErrorCode::route_not_found:
-      return "route_not_found";
-    case ErrorCode::method_not_allowed:
-      return "method_not_allowed";
-    case ErrorCode::parameter_missing:
-      return "parameter_missing";
-    case ErrorCode::parameter_invalid:
-      return "parameter_invalid";
-    case ErrorCode::request_body_missing:
-      return "request_body_missing";
-    case ErrorCode::request_body_invalid:
-      return "request_body_invalid";
-    case ErrorCode::media_type_unsupported:
-      return "media_type_unsupported";
-    case ErrorCode::response_status_unmatched:
-      return "response_status_unmatched";
-    case ErrorCode::response_body_invalid:
-      return "response_body_invalid";
-    case ErrorCode::security_unsatisfied:
-      return "security_unsatisfied";
-    case ErrorCode::binding_not_registered:
-      return "binding_not_registered";
+    case CoreError::max_depth_exceeded:
+      return "max_depth_exceeded";
   }
   return "unknown";
 }
+
+/** @brief std::error_category singleton for oascpp::CoreError. */
+[[nodiscard]] const std::error_category& core_error_category() noexcept;
+
+/** @brief std::error_category singleton for oascpp::ErrorCondition. */
+[[nodiscard]] const std::error_category& error_condition_category() noexcept;
+
+/** @brief ADL hook enabling implicit conversion from CoreError to std::error_code. */
+[[nodiscard]] std::error_code make_error_code(CoreError code) noexcept;
+
+/** @brief ADL hook enabling implicit conversion from ErrorCondition to std::error_condition. */
+[[nodiscard]] std::error_condition make_error_condition(ErrorCondition condition) noexcept;
 
 /**
  * @brief Owned JSON Pointer built incrementally while walking a document.
@@ -224,7 +131,7 @@ class ErrorPath {
   std::vector<Token> tokens_;
 };
 
-/** @brief Three-state verdict for a validation pass. */
+/** @brief Three-state validation verdict distinguishing invalid from incomplete. */
 enum class ValidationStatus : std::uint8_t {
   valid = 0,
   invalid = 1,
@@ -243,9 +150,9 @@ enum class ValidationStatus : std::uint8_t {
   return "unknown";
 }
 
-/** @brief One diagnostic: stable code, instance/schema pointers and informational text. */
+/** @brief One diagnostic: std::error_code, instance/schema pointers and informational text. */
 struct ValidationError {
-  ErrorCode code = ErrorCode::none;
+  std::error_code code;
   ErrorPath instance_path;
   ErrorPath schema_path;
   std::string keyword;
@@ -256,11 +163,17 @@ struct ValidationError {
   [[nodiscard]] std::string to_string() const;
 };
 
+namespace detail {
+struct ValidationResultAccess;
+}  // namespace detail
+
 /**
  * @brief Accumulates diagnostics instead of aborting on the first failure.
  * @note A result is ok only when no failure was found and every applicable
  *       assertion was evaluated. Missing callbacks make it incomplete;
  *       max_errors may omit diagnostics without changing validation status.
+ *       Read-only to public callers; internal validators populate it via
+ *       detail::ValidationResultAccess.
  */
 class ValidationResult {
  public:
@@ -281,20 +194,46 @@ class ValidationResult {
 
   [[nodiscard]] const std::vector<ValidationError>& errors() const noexcept;
   [[nodiscard]] const ValidationError* first_error() const noexcept;
-  [[nodiscard]] ErrorCode first_error_code() const noexcept;
+  /** @brief First error's std::error_code, or empty std::error_code{} when none. */
+  [[nodiscard]] std::error_code first_error_code() const noexcept;
+
+ private:
+  friend struct detail::ValidationResultAccess;
+
   void add_error(ValidationError error);
   void mark_invalid() noexcept;
   void mark_incomplete() noexcept;
-
-  /** @brief Pre-allocates space for diagnostics; keeps the valid case allocation free. */
   void reserve(std::size_t count);
-  void add(ErrorCode code);
+  void add(std::error_code code);
   void clear() noexcept;
 
- private:
   bool valid_ = true;
   bool complete_ = true;
   std::vector<ValidationError> errors_;
 };
 
+namespace detail {
+
+/** @brief Internal mutation seam for validator, binding, and OpenAPI layers. */
+struct ValidationResultAccess {
+  static void add_error(ValidationResult& result, ValidationError error) { result.add_error(std::move(error)); }
+  static void mark_invalid(ValidationResult& result) noexcept { result.mark_invalid(); }
+  static void mark_incomplete(ValidationResult& result) noexcept { result.mark_incomplete(); }
+  static void reserve(ValidationResult& result, std::size_t count) { result.reserve(count); }
+  static void add(ValidationResult& result, std::error_code code) { result.add(code); }
+  static void clear(ValidationResult& result) noexcept { result.clear(); }
+};
+
+}  // namespace detail
+
 }  // namespace oascpp
+
+namespace std {
+
+template <>
+struct is_error_code_enum<oascpp::CoreError> : true_type {};
+
+template <>
+struct is_error_condition_enum<oascpp::ErrorCondition> : true_type {};
+
+}  // namespace std

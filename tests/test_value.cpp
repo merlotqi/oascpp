@@ -244,3 +244,27 @@ TEST(Oascpp, deep_equal_handles_very_deep_nesting_without_stack_overflow) {
   EXPECT_TRUE(oascpp::deep_equal(a.root(), b.root()));
   EXPECT_FALSE(oascpp::deep_equal(a.root(), c.root()));
 }
+
+TEST(Oascpp, document_builder_try_append_returns_errors_without_throwing) {
+  DocumentBuilder builder;
+  const auto arr = builder.make_array();
+  const auto obj = builder.make_object();
+  const auto nested = builder.make_array();
+
+  EXPECT_FALSE(builder.try_append_member(arr, "bad", obj).has_value());
+  EXPECT_EQ(builder.try_append_member(arr, "bad", obj).error().code, oascpp::CoreError::invalid_type);
+  EXPECT_FALSE(builder.try_append(arr, 9999).has_value());
+  EXPECT_EQ(builder.try_append(arr, 9999).error().code, oascpp::CoreError::invalid_value);
+
+  ASSERT_TRUE(builder.try_append(arr, obj).has_value());
+  EXPECT_FALSE(builder.try_append(arr, obj).has_value());
+  EXPECT_EQ(builder.try_append(arr, obj).error().code, oascpp::CoreError::circular_reference);
+
+  ASSERT_TRUE(builder.try_append_member(obj, "nested", nested).has_value());
+  EXPECT_FALSE(builder.try_append(nested, arr).has_value());
+  EXPECT_EQ(builder.try_append(nested, arr).error().code, oascpp::CoreError::circular_reference);
+
+  const ParsedDocument doc = builder.finish();
+  EXPECT_TRUE(doc.root().is_array());
+  EXPECT_TRUE(doc.root().at(0).find("nested").is_array());
+}

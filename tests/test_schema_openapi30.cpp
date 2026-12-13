@@ -8,7 +8,6 @@
 namespace {
 
 namespace js = oascpp::schema;
-using oascpp::ErrorCode;
 using oascpp_test::Json;
 using oascpp_test::make_document;
 
@@ -27,7 +26,7 @@ TEST(OascppSchemaOpenApi30, supports_nullable_true_false_and_rejects_non_boolean
   EXPECT_TRUE(nullable_true.value().validate(make_document(Json("hello")).root()).ok());
   EXPECT_TRUE(nullable_true.value().validate(make_document(Json(nullptr)).root()).ok());
   EXPECT_EQ(nullable_true.value().validate(make_document(Json(42)).root()).first_error_code(),
-            ErrorCode::type_mismatch);
+            oascpp::schema::SchemaError::type_mismatch);
 
   const auto nullable_false = compile_oas30(Json::object({
       {"type", "string"},
@@ -36,14 +35,14 @@ TEST(OascppSchemaOpenApi30, supports_nullable_true_false_and_rejects_non_boolean
   ASSERT_TRUE(nullable_false.has_value()) << nullable_false.error().message;
   EXPECT_TRUE(nullable_false.value().validate(make_document(Json("hello")).root()).ok());
   EXPECT_EQ(nullable_false.value().validate(make_document(Json(nullptr)).root()).first_error_code(),
-            ErrorCode::type_mismatch);
+            oascpp::schema::SchemaError::type_mismatch);
 
   const auto nullable_invalid = compile_oas30(Json::object({
       {"type", "string"},
       {"nullable", "yes"},
   }));
   ASSERT_FALSE(nullable_invalid.has_value());
-  EXPECT_EQ(nullable_invalid.error().code, ErrorCode::schema_invalid);
+  EXPECT_EQ(nullable_invalid.error().code, oascpp::schema::SchemaError::schema_invalid);
 }
 
 TEST(OascppSchemaOpenApi30, supports_boolean_exclusive_bounds_and_rejects_numeric_or_missing_bound) {
@@ -57,9 +56,9 @@ TEST(OascppSchemaOpenApi30, supports_boolean_exclusive_bounds_and_rejects_numeri
   ASSERT_TRUE(exclusive_true.has_value()) << exclusive_true.error().message;
   EXPECT_TRUE(exclusive_true.value().validate(make_document(Json(5)).root()).ok());
   EXPECT_EQ(exclusive_true.value().validate(make_document(Json(0)).root()).first_error_code(),
-            ErrorCode::numeric_exclusive_minimum);
+            oascpp::schema::SchemaError::numeric_exclusive_minimum);
   EXPECT_EQ(exclusive_true.value().validate(make_document(Json(10)).root()).first_error_code(),
-            ErrorCode::numeric_exclusive_maximum);
+            oascpp::schema::SchemaError::numeric_exclusive_maximum);
 
   const auto exclusive_false = compile_oas30(Json::object({
       {"type", "number"},
@@ -77,28 +76,28 @@ TEST(OascppSchemaOpenApi30, supports_boolean_exclusive_bounds_and_rejects_numeri
       {"exclusiveMinimum", true},
   }));
   ASSERT_FALSE(missing_min.has_value());
-  EXPECT_EQ(missing_min.error().code, ErrorCode::schema_invalid);
+  EXPECT_EQ(missing_min.error().code, oascpp::schema::SchemaError::schema_invalid);
 
   const auto missing_max = compile_oas30(Json::object({
       {"type", "number"},
       {"exclusiveMaximum", true},
   }));
   ASSERT_FALSE(missing_max.has_value());
-  EXPECT_EQ(missing_max.error().code, ErrorCode::schema_invalid);
+  EXPECT_EQ(missing_max.error().code, oascpp::schema::SchemaError::schema_invalid);
 
   const auto numeric_min = compile_oas30(Json::object({
       {"type", "number"},
       {"exclusiveMinimum", 5},
   }));
   ASSERT_FALSE(numeric_min.has_value());
-  EXPECT_EQ(numeric_min.error().code, ErrorCode::schema_invalid);
+  EXPECT_EQ(numeric_min.error().code, oascpp::schema::SchemaError::schema_invalid);
 
   const auto numeric_max = compile_oas30(Json::object({
       {"type", "number"},
       {"exclusiveMaximum", 10},
   }));
   ASSERT_FALSE(numeric_max.has_value());
-  EXPECT_EQ(numeric_max.error().code, ErrorCode::schema_invalid);
+  EXPECT_EQ(numeric_max.error().code, oascpp::schema::SchemaError::schema_invalid);
 }
 
 TEST(OascppSchemaOpenApi30, ref_suppresses_sibling_keywords) {
@@ -117,7 +116,7 @@ TEST(OascppSchemaOpenApi30, ref_suppresses_sibling_keywords) {
 
   // Sibling `nullable: true` is ignored, so null is rejected by Name's `type: "string"`.
   EXPECT_EQ(compiled.value().validate(make_document(Json(nullptr)).root()).first_error_code(),
-            ErrorCode::type_mismatch);
+            oascpp::schema::SchemaError::type_mismatch);
 }
 
 TEST(OascppSchemaOpenApi30, rejects_unsupported_2020_12_keywords) {
@@ -148,7 +147,8 @@ TEST(OascppSchemaOpenApi30, rejects_unsupported_2020_12_keywords) {
     const auto compiled = compile_oas30(c.schema);
     EXPECT_FALSE(compiled.has_value()) << "Expected rejection for " << c.name;
     if (!compiled.has_value()) {
-      EXPECT_EQ(compiled.error().code, ErrorCode::schema_invalid) << "Wrong error code for " << c.name;
+      EXPECT_EQ(compiled.error().code, oascpp::schema::SchemaError::schema_invalid)
+          << "Wrong error code for " << c.name;
     }
   }
 }
@@ -206,31 +206,31 @@ TEST(OascppSchemaOpenApi30, required_relaxes_read_only_on_request_and_write_only
     EXPECT_TRUE(
         schema.validate(make_document(Json::object({{"name", "alice"}, {"secret", "s3cr3t"}})).root(), req_opts).ok());
     EXPECT_EQ(schema.validate(make_document(Json::object({{"secret", "s3cr3t"}})).root(), req_opts).first_error_code(),
-              ErrorCode::object_required);
+              oascpp::schema::SchemaError::object_required);
     EXPECT_EQ(schema
                   .validate(make_document(Json::object({{"id", "1"}, {"name", "alice"}, {"secret", "s3cr3t"}})).root(),
                             req_opts)
                   .first_error_code(),
-              ErrorCode::object_read_only_property);
+              oascpp::schema::SchemaError::object_read_only_property);
 
     // Response mode: writeOnly `secret` is relaxed from `required`, `name` stays required, sending `secret` fails.
     js::ValidationOptions resp_opts;
     resp_opts.access_mode = js::AccessMode::response;
     EXPECT_TRUE(schema.validate(make_document(Json::object({{"id", "1"}, {"name", "alice"}})).root(), resp_opts).ok());
     EXPECT_EQ(schema.validate(make_document(Json::object({{"id", "1"}})).root(), resp_opts).first_error_code(),
-              ErrorCode::object_required);
+              oascpp::schema::SchemaError::object_required);
     EXPECT_EQ(schema
                   .validate(make_document(Json::object({{"id", "1"}, {"name", "alice"}, {"secret", "s3cr3t"}})).root(),
                             resp_opts)
                   .first_error_code(),
-              ErrorCode::object_write_only_property);
+              oascpp::schema::SchemaError::object_write_only_property);
 
     // None mode: no relaxation, omitting `id` fails `object_required`.
     js::ValidationOptions none_opts;
     none_opts.access_mode = js::AccessMode::none;
     EXPECT_EQ(schema.validate(make_document(Json::object({{"name", "alice"}, {"secret", "s3cr3t"}})).root(), none_opts)
                   .first_error_code(),
-              ErrorCode::object_required);
+              oascpp::schema::SchemaError::object_required);
   }
 }
 

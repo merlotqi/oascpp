@@ -20,22 +20,22 @@
  * been compiled (pass 5). See finish() for the exact contract.
  */
 
-#include <oascpp/schema/compiler.hpp>
 #include <string>
 #include <utility>
 
 #include "../detail/uri.hpp"
+#include "detail/compiler_impl.hpp"
 
 namespace oascpp::schema {
 
 // One-shot path: a session is still used internally so the single-document case
 // and the incremental case share exactly one code path.
-Result<CompiledSchema> SchemaCompiler::compile(const ParsedDocument& document, ValueView root,
+Result<CompiledSchema> SchemaCompiler::compile(std::shared_ptr<const ParsedDocument> document, ValueView root,
                                                const CompileOptions& options) {
-  if (!root.valid()) {
-    return Error{ErrorCode::schema_invalid, "schema document is empty"};
+  if (document == nullptr || !root.valid()) {
+    return Error{oascpp::schema::SchemaError::schema_invalid, "schema document is empty"};
   }
-  SchemaCompileSession session(document, options);
+  SchemaCompileSession session(std::move(document), options);
   session.start(root);
   const auto entry = session.add_entry(DocumentRef{0, root.index()});
   if (!entry) {
@@ -44,14 +44,14 @@ Result<CompiledSchema> SchemaCompiler::compile(const ParsedDocument& document, V
   return std::move(session).finish();
 }
 
-SchemaCompiler::SchemaCompiler(const ParsedDocument& document, const CompileOptions& options)
-    : root_document_(&document), options_(options) {
-  schema_.documents_.push_back(&document);
+SchemaCompiler::SchemaCompiler(std::shared_ptr<const ParsedDocument> document, const CompileOptions& options)
+    : root_document_(std::move(document)), options_(options) {
+  schema_.documents_.push_back(root_document_);
   schema_.profile_ = profile_for(options_.dialect);
   // auto_detect has no profile of its own; the dialect is fixed once the root
   // `$schema` has been read.
   if (options_.dialect != Dialect::auto_detect && !schema_.profile_.supported) {
-    fail(ErrorCode::unsupported_dialect, "this dialect is not supported yet");
+    fail(oascpp::schema::SchemaError::unsupported_dialect, "this dialect is not supported yet");
   }
   schema_.vocabularies_ = default_vocabularies(options_.dialect);
 
@@ -170,7 +170,7 @@ SchemaId SchemaCompiler::compile_schema(ValueView view) {
     return no_schema;
   }
   if (!view.valid()) {
-    fail(ErrorCode::schema_invalid, "schema is missing");
+    fail(oascpp::schema::SchemaError::schema_invalid, "schema is missing");
     return no_schema;
   }
 
@@ -183,11 +183,12 @@ SchemaId SchemaCompiler::compile_schema(ValueView view) {
     return existing->second;
   }
   if (depth_ >= options_.max_depth) {
-    fail(ErrorCode::schema_invalid, "max_depth (" + std::to_string(options_.max_depth) + ") exceeded");
+    fail(CoreError::max_depth_exceeded, "max_depth (" + std::to_string(options_.max_depth) + ") exceeded");
     return no_schema;
   }
   if (schema_.nodes_.size() >= options_.max_schemas) {
-    fail(ErrorCode::schema_invalid, "max_schemas (" + std::to_string(options_.max_schemas) + ") exceeded");
+    fail(oascpp::schema::SchemaError::schema_invalid,
+         "max_schemas (" + std::to_string(options_.max_schemas) + ") exceeded");
     return no_schema;
   }
 
@@ -244,7 +245,7 @@ void SchemaCompiler::fill_node(SchemaNode& node, ValueView view) {
     return;
   }
   if (!view.is_object()) {
-    fail(ErrorCode::schema_invalid, "schema must be an object or a boolean");
+    fail(oascpp::schema::SchemaError::schema_invalid, "schema must be an object or a boolean");
     return;
   }
 
@@ -267,184 +268,166 @@ void SchemaCompiler::fill_node(SchemaNode& node, ValueView view) {
   read_metadata(node, view);
 }
 
-SchemaCompileSession::SchemaCompileSession(const ParsedDocument& root_document, CompileOptions options)
-    : compiler_(root_document, options) {}
+SchemaCompileSession::SchemaCompileSession(std::shared_ptr<const ParsedDocument> root_document, CompileOptions options)
+    : impl_(std::make_unique<detail::SessionImpl>(std::move(root_document), options)) {}
 
-// Idempotent by design: a session may be started explicitly with a root that is
-// not the document root, and the first add_*() call otherwise starts it from the
-// root document. `started_` makes the two paths converge.
+SchemaCompileSession::SchemaCompileSession(ParsedDocument root_document, CompileOptions options)
+    : SchemaCompileSession(std::make_shared<const ParsedDocument>(std::move(root_document)), std::move(options)) {}
+
+SchemaCompileSession::~SchemaCompileSession() = default;
+SchemaCompileSession::SchemaCompileSession(SchemaCompileSession&&) noexcept = default;
+SchemaCompileSession& SchemaCompileSession::operator=(SchemaCompileSession&&) noexcept = default;
+
 void SchemaCompileSession::start(ValueView root) {
-  if (started_ || compiler_.failed_) {
+  if (impl_ == nullptr || impl_->started || impl_->compiler.failed_) {
     return;
   }
-  started_ = true;
-  compiler_.active_doc_ = 0;
+  impl_->started = true;
+  impl_->compiler.active_doc_ = 0;
   if (!root.valid()) {
-    compiler_.fail(ErrorCode::schema_invalid, "schema document is empty");
+    impl_->compiler.fail(oascpp::schema::SchemaError::schema_invalid, "schema document is empty");
     return;
   }
-  // Order matters: source paths, document URI and $id resources must all exist
-  // before the first schema node is compiled and starts resolving references.
-  compiler_.build_source_locations(0, root);
-  compiler_.register_document(0, compiler_.options_.base_uri);
-  compiler_.discover_resources(0, root, compiler_.options_.base_uri, no_resource);
+  impl_->compiler.build_source_locations(0, root);
+  impl_->compiler.register_document(0, impl_->compiler.options_.base_uri);
+  impl_->compiler.discover_resources(0, root, impl_->compiler.options_.base_uri, no_resource);
 }
 
 void SchemaCompileSession::ensure_started() {
-  if (started_ || compiler_.failed_) {
+  if (impl_ == nullptr || impl_->started || impl_->compiler.failed_) {
     return;
   }
-  start(compiler_.root_document_->root());
+  if (impl_->compiler.root_document_ == nullptr) {
+    impl_->compiler.fail(oascpp::schema::SchemaError::schema_invalid, "schema document is null");
+    return;
+  }
+  start(impl_->compiler.root_document_->root());
 }
 
 Result<SchemaId> SchemaCompileSession::adopt(SchemaId id) {
-  const DocumentRef source = compiler_.schema_.nodes_[id].source;
+  const DocumentRef source = impl_->compiler.schema_.nodes_[id].source;
   const std::uint64_t key = (static_cast<std::uint64_t>(source.doc_index) << 32) | source.node_index;
-  const auto inserted = entry_ids_.emplace(key, id);
+  const auto inserted = impl_->entry_ids.emplace(key, id);
   if (inserted.second) {
-    compiler_.schema_.entries_.push_back(id);
+    impl_->compiler.schema_.entries_.push_back(id);
   }
-  if (compiler_.schema_.root_ == no_schema) {
-    compiler_.schema_.root_ = id;
+  if (impl_->compiler.schema_.root_ == no_schema) {
+    impl_->compiler.schema_.root_ = id;
   }
   return inserted.first->second;
 }
 
-// Documents may be registered before or after the entries that reference them;
-// discover_resources() is what makes a later registration visible, and
-// resolve_pending_references() retries anything that arrived too early.
 Result<std::uint32_t> SchemaCompileSession::add_document(std::string_view uri,
                                                          std::shared_ptr<const ParsedDocument> document) {
-  if (finished_) {
-    return Error{ErrorCode::schema_invalid, "compile session is already finished"};
+  if (impl_ == nullptr || impl_->finished) {
+    return Error{oascpp::schema::SchemaError::schema_invalid, "compile session is already finished"};
   }
-  if (compiler_.failed_) {
-    return Error{compiler_.error_code_, compiler_.error_message_};
+  if (impl_->compiler.failed_) {
+    return Error{impl_->compiler.error_code_, impl_->compiler.error_message_};
   }
   ensure_started();
-  if (compiler_.failed_) {
-    return Error{compiler_.error_code_, compiler_.error_message_};
+  if (impl_->compiler.failed_) {
+    return Error{impl_->compiler.error_code_, impl_->compiler.error_message_};
   }
   if (document == nullptr) {
-    return Error{ErrorCode::invalid_value, "external document is null"};
+    return Error{CoreError::invalid_value, "external document is null"};
   }
   const ValueView root = document->root();
   if (!root.valid()) {
-    return Error{ErrorCode::schema_invalid, "external document is empty"};
+    return Error{oascpp::schema::SchemaError::schema_invalid, "external document is empty"};
   }
-  if (compiler_.schema_.documents_.size() >= compiler_.options_.max_documents) {
-    compiler_.fail(ErrorCode::schema_invalid,
-                   "max_documents (" + std::to_string(compiler_.options_.max_documents) + ") exceeded");
-    return Error{compiler_.error_code_, compiler_.error_message_};
+  if (impl_->compiler.schema_.documents_.size() >= impl_->compiler.options_.max_documents) {
+    impl_->compiler.fail(oascpp::schema::SchemaError::schema_invalid,
+                         "max_documents (" + std::to_string(impl_->compiler.options_.max_documents) + ") exceeded");
+    return Error{impl_->compiler.error_code_, impl_->compiler.error_message_};
   }
 
   const std::string canonical = oascpp::detail::canonical_uri(uri);
-  const std::uint32_t doc_index = static_cast<std::uint32_t>(compiler_.schema_.documents_.size());
-  // The graph stores a raw pointer for fast lookup; the shared_ptr vector is
-  // the owner and must be appended in the same order to keep indices aligned.
-  compiler_.schema_.documents_.push_back(document.get());
-  compiler_.schema_.owned_external_documents_.push_back(std::move(document));
-  compiler_.build_source_locations(doc_index, root);
-  compiler_.register_document(doc_index, canonical);
-  compiler_.discover_resources(doc_index, root, canonical, no_resource);
-  if (compiler_.failed_) {
-    return Error{compiler_.error_code_, compiler_.error_message_};
+  const std::uint32_t doc_index = static_cast<std::uint32_t>(impl_->compiler.schema_.documents_.size());
+  impl_->compiler.schema_.documents_.push_back(std::move(document));
+  impl_->compiler.build_source_locations(doc_index, root);
+  impl_->compiler.register_document(doc_index, canonical);
+  impl_->compiler.discover_resources(doc_index, root, canonical, no_resource);
+  if (impl_->compiler.failed_) {
+    return Error{impl_->compiler.error_code_, impl_->compiler.error_message_};
   }
-  const ResourceId root_resource = compiler_.document_root_resource_[doc_index];
+  const ResourceId root_resource = impl_->compiler.document_root_resource_[doc_index];
   if (root_resource != no_resource && !canonical.empty()) {
-    compiler_.resource_by_uri_.emplace(canonical, root_resource);
+    impl_->compiler.resource_by_uri_.emplace(canonical, root_resource);
   }
   return doc_index;
 }
 
-Result<SchemaId> SchemaCompileSession::add_entry(DocumentRef location, std::string_view base_uri) {
-  static_cast<void>(base_uri);  // An entry resolves against the resource base recorded for its document.
-  if (finished_) {
-    return Error{ErrorCode::schema_invalid, "compile session is already finished"};
+Result<SchemaId> SchemaCompileSession::add_entry(DocumentRef location) {
+  if (impl_ == nullptr || impl_->finished) {
+    return Error{oascpp::schema::SchemaError::schema_invalid, "compile session is already finished"};
   }
-  if (compiler_.failed_) {
-    return Error{compiler_.error_code_, compiler_.error_message_};
+  if (impl_->compiler.failed_) {
+    return Error{impl_->compiler.error_code_, impl_->compiler.error_message_};
   }
   ensure_started();
-  if (compiler_.failed_) {
-    return Error{compiler_.error_code_, compiler_.error_message_};
+  if (impl_->compiler.failed_) {
+    return Error{impl_->compiler.error_code_, impl_->compiler.error_message_};
   }
-  if (location.doc_index >= compiler_.schema_.documents_.size()) {
-    return Error{ErrorCode::invalid_value, "schema document index is out of range"};
+  if (location.doc_index >= impl_->compiler.schema_.documents_.size()) {
+    return Error{CoreError::invalid_value, "schema document index is out of range"};
   }
-  const ValueView view = compiler_.schema_.value_view(location);
+  const ValueView view = impl_->compiler.schema_.value_view(location);
   if (!view.valid()) {
-    return Error{ErrorCode::invalid_value, "schema location is missing from its document"};
+    return Error{CoreError::invalid_value, "schema location is missing from its document"};
   }
-  const SchemaId id = compiler_.compile_schema_in(location.doc_index, view);
-  if (compiler_.failed_) {
-    return Error{compiler_.error_code_, compiler_.error_message_};
+  const SchemaId id = impl_->compiler.compile_schema_in(location.doc_index, view);
+  if (impl_->compiler.failed_) {
+    return Error{impl_->compiler.error_code_, impl_->compiler.error_message_};
   }
   return adopt(id);
 }
 
 Result<SchemaId> SchemaCompileSession::add_entry_by_reference(std::string_view reference, std::string_view base_uri) {
-  if (finished_) {
-    return Error{ErrorCode::schema_invalid, "compile session is already finished"};
+  if (impl_ == nullptr || impl_->finished) {
+    return Error{oascpp::schema::SchemaError::schema_invalid, "compile session is already finished"};
   }
-  if (compiler_.failed_) {
-    return Error{compiler_.error_code_, compiler_.error_message_};
+  if (impl_->compiler.failed_) {
+    return Error{impl_->compiler.error_code_, impl_->compiler.error_message_};
   }
   ensure_started();
-  if (compiler_.failed_) {
-    return Error{compiler_.error_code_, compiler_.error_message_};
+  if (impl_->compiler.failed_) {
+    return Error{impl_->compiler.error_code_, impl_->compiler.error_message_};
   }
-  const SchemaId id = compiler_.resolve_reference_from_base(reference, base_uri);
-  if (compiler_.failed_) {
-    return Error{compiler_.error_code_, compiler_.error_message_};
+  const SchemaId id = impl_->compiler.resolve_reference_from_base(reference, base_uri);
+  if (impl_->compiler.failed_) {
+    return Error{impl_->compiler.error_code_, impl_->compiler.error_message_};
   }
   return adopt(id);
 }
 
-/**
- * Drains the whole session. The order is fixed:
- *
- *  1. every registered entry is compiled, so every reachable subtree has had a
- *     chance to contribute its $id resources and anchors;
- *  2. deferred $refs are retried, which can compile more nodes and queue more
- *     references, hence the index loop;
- *  3. anchors are resolved to SchemaIds for runtime $dynamicRef lookup;
- *  4. the root entry's profile and vocabularies become the graph-level ones,
- *     because profile()/vocabularies() report on the root document;
- *  5. a trailing NUL is appended so text() can always form a view from
- *     data() + offset, even for an empty span.
- */
 Result<CompiledSchema> SchemaCompileSession::finish() && {
-  if (finished_) {
-    return Error{ErrorCode::schema_invalid, "compile session is already finished"};
+  if (impl_ == nullptr || impl_->finished) {
+    return Error{oascpp::schema::SchemaError::schema_invalid, "compile session is already finished"};
   }
-  finished_ = true;
+  impl_->finished = true;
   ensure_started();
-  if (compiler_.failed_) {
-    return Error{compiler_.error_code_, std::move(compiler_.error_message_)};
+  if (impl_->compiler.failed_) {
+    return Error{impl_->compiler.error_code_, std::move(impl_->compiler.error_message_)};
   }
-  if (compiler_.schema_.entries_.empty()) {
-    return Error{ErrorCode::schema_invalid, "compile session has no entries"};
+  if (impl_->compiler.schema_.entries_.empty()) {
+    return Error{oascpp::schema::SchemaError::schema_invalid, "compile session has no entries"};
   }
-  // Every entry has now been compiled, so subtrees that were only reachable
-  // through a later entry have contributed their $id resources and anchors.
-  compiler_.resolve_pending_references();
-  if (compiler_.failed_) {
-    return Error{compiler_.error_code_, std::move(compiler_.error_message_)};
+  impl_->compiler.resolve_pending_references();
+  if (impl_->compiler.failed_) {
+    return Error{impl_->compiler.error_code_, std::move(impl_->compiler.error_message_)};
   }
-  compiler_.finalize_resources();
-  if (compiler_.failed_) {
-    return Error{compiler_.error_code_, std::move(compiler_.error_message_)};
+  impl_->compiler.finalize_resources();
+  if (impl_->compiler.failed_) {
+    return Error{impl_->compiler.error_code_, std::move(impl_->compiler.error_message_)};
   }
-  // profile() and vocabularies() keep reporting the root entry's resource.
-  if (compiler_.schema_.root_ != no_schema) {
-    const ResourceId root_resource = compiler_.schema_.nodes_[compiler_.schema_.root_].resource_id;
-    compiler_.schema_.profile_ = compiler_.schema_.resource_profile(root_resource);
-    compiler_.schema_.vocabularies_ = compiler_.schema_.resource_vocabularies(root_resource);
+  if (impl_->compiler.schema_.root_ != no_schema) {
+    const ResourceId root_resource = impl_->compiler.schema_.nodes_[impl_->compiler.schema_.root_].resource_id;
+    impl_->compiler.schema_.profile_ = impl_->compiler.schema_.resource_profile(root_resource);
+    impl_->compiler.schema_.vocabularies_ = impl_->compiler.schema_.resource_vocabularies(root_resource);
   }
-  // Sentinel so text() can always form a valid view from data() + offset.
-  compiler_.schema_.text_.push_back('\0');
-  return std::move(compiler_.schema_);
+  impl_->compiler.schema_.text_.push_back('\0');
+  return std::move(impl_->compiler.schema_);
 }
 
 void SchemaCompiler::resolve_pending_references() {
@@ -479,8 +462,15 @@ void SchemaCompiler::resolve_pending_references() {
   }
 }
 
-Result<CompiledSchema> compile_schema(const ParsedDocument& document, ValueView root, const CompileOptions& options) {
-  return SchemaCompiler::compile(document, root, options);
+Result<CompiledSchema> compile_schema(std::shared_ptr<const ParsedDocument> document, ValueView root,
+                                      const CompileOptions& options) {
+  return SchemaCompiler::compile(std::move(document), root, options);
+}
+
+Result<CompiledSchema> compile_schema(ParsedDocument document, const CompileOptions& options) {
+  auto owned = std::make_shared<const ParsedDocument>(std::move(document));
+  const ValueView root = owned->root();
+  return SchemaCompiler::compile(std::move(owned), root, options);
 }
 
 }  // namespace oascpp::schema

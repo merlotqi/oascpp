@@ -56,7 +56,7 @@ TEST(Oascpp, nlohmann_reports_parse_errors) {
   const oascpp::Result<oascpp::ParsedDocument> result = oascpp::adapters::nlohmann_json::try_parse("{not json");
 
   EXPECT_TRUE(!result.has_value());
-  EXPECT_TRUE(result.error().code == oascpp::ErrorCode::parse_error);
+  EXPECT_TRUE(result.error().code == oascpp::CoreError::parse_error);
   EXPECT_TRUE(!result.error().message.empty());
 }
 
@@ -90,10 +90,9 @@ TEST(Oascpp, nlohmann_load_schema_compiles_valid_and_reports_parse_error) {
   const oascpp::ParsedDocument bad_instance = oascpp::adapters::nlohmann_json::parse("0");
   EXPECT_FALSE(loaded->validate(bad_instance.root()).ok());
 
-  const oascpp::Result<oascpp::schema::Schema> parse_failed =
-      oascpp::adapters::nlohmann_json::load_schema("{not json");
+  const oascpp::Result<oascpp::schema::Schema> parse_failed = oascpp::adapters::nlohmann_json::load_schema("{not json");
   ASSERT_FALSE(parse_failed.has_value());
-  EXPECT_EQ(parse_failed.error().code, oascpp::ErrorCode::parse_error);
+  EXPECT_EQ(parse_failed.error().code, oascpp::CoreError::parse_error);
 }
 
 TEST(Oascpp, nlohmann_load_openapi_compiles_valid_and_reports_errors) {
@@ -110,7 +109,7 @@ TEST(Oascpp, nlohmann_load_openapi_compiles_valid_and_reports_errors) {
   const oascpp::Result<oascpp::openapi::Document> parse_failed =
       oascpp::adapters::nlohmann_json::load_openapi("{not json");
   ASSERT_FALSE(parse_failed.has_value());
-  EXPECT_EQ(parse_failed.error().code, oascpp::ErrorCode::parse_error);
+  EXPECT_EQ(parse_failed.error().code, oascpp::CoreError::parse_error);
 
   const oascpp::Result<oascpp::openapi::Document> compile_failed = oascpp::adapters::nlohmann_json::load_openapi(R"({
     "openapi": "2.0",
@@ -118,8 +117,8 @@ TEST(Oascpp, nlohmann_load_openapi_compiles_valid_and_reports_errors) {
     "paths": {}
   })");
   ASSERT_FALSE(compile_failed.has_value());
-  EXPECT_NE(compile_failed.error().code, oascpp::ErrorCode::none);
-  EXPECT_NE(compile_failed.error().code, oascpp::ErrorCode::parse_error);
+  EXPECT_NE(compile_failed.error().code, oascpp::CoreError::none);
+  EXPECT_NE(compile_failed.error().code, oascpp::CoreError::parse_error);
 }
 
 #else

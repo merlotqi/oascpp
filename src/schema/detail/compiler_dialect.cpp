@@ -15,10 +15,10 @@
  */
 
 #include <algorithm>
-#include <oascpp/schema/compiler.hpp>
 #include <utility>
 
 #include "../../detail/uri.hpp"
+#include "compiler_impl.hpp"
 
 namespace oascpp::schema {
 
@@ -81,7 +81,7 @@ void SchemaCompiler::resolve_resource_dialect(ResourceId id, ValueView resource_
 
   const DialectProfile profile = profile_for(dialect);
   if (!profile.supported) {
-    fail(ErrorCode::unsupported_dialect, "unsupported dialect for resource " + std::string(uri));
+    fail(oascpp::schema::SchemaError::unsupported_dialect, "unsupported dialect for resource " + std::string(uri));
     return;
   }
 
@@ -132,7 +132,7 @@ bool SchemaCompiler::read_meta_schema_vocabularies(ResourceId id, std::string_vi
     }
   }
   if (meta == nullptr) {
-    fail(ErrorCode::unsupported_dialect, "cannot resolve $schema: " + std::string(uri));
+    fail(oascpp::schema::SchemaError::unsupported_dialect, "cannot resolve $schema: " + std::string(uri));
     return false;
   }
 
@@ -160,7 +160,8 @@ bool SchemaCompiler::read_meta_schema_vocabularies(ResourceId id, std::string_vi
         }
       }
       if (!registered && required) {
-        fail(ErrorCode::unsupported_dialect, "unknown required vocabulary: " + std::string(member.key()));
+        fail(oascpp::schema::SchemaError::unsupported_dialect,
+             "unknown required vocabulary: " + std::string(member.key()));
         return false;
       }
       continue;

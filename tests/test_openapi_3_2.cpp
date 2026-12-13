@@ -12,7 +12,7 @@ namespace {
 
 namespace oa = oascpp::openapi;
 namespace js = oascpp::schema;
-using oascpp::ErrorCode;
+using oascpp::CoreError;
 using oascpp_test::Json;
 using oascpp_test::make_document;
 
@@ -23,15 +23,13 @@ TEST(OascppOpenApi32, compiles_valid_3_2_0_and_3_2_1_documents) {
         {"info", Json::object({{"title", "Test API"}, {"version", "1.0.0"}})},
         {"components",
          Json::object({
-             {"schemas",
-              Json::object({
-                  {"Pet",
-                   Json::object({
-                       {"type", "object"},
-                       {"properties", Json::object({{"name", Json::object({{"type", "string"}})}})},
-                       {"required", Json::array({"name"})},
-                   })},
-              })},
+             {"schemas", Json::object({
+                             {"Pet", Json::object({
+                                         {"type", "object"},
+                                         {"properties", Json::object({{"name", Json::object({{"type", "string"}})}})},
+                                         {"required", Json::array({"name"})},
+                                     })},
+                         })},
              {"mediaTypes", Json::object({})},
          })},
     }));
@@ -55,12 +53,11 @@ TEST(OascppOpenApi32, self_resolves_relative_external_schema_and_openapi_refs) {
   auto external_schemas = std::make_shared<oascpp::ParsedDocument>(make_document(Json::object({
       {"$defs",
        Json::object({
-           {"Pet",
-            Json::object({
-                {"type", "object"},
-                {"properties", Json::object({{"name", Json::object({{"type", "string"}, {"minLength", 1}})}})},
-                {"required", Json::array({"name"})},
-            })},
+           {"Pet", Json::object({
+                       {"type", "object"},
+                       {"properties", Json::object({{"name", Json::object({{"type", "string"}, {"minLength", 1}})}})},
+                       {"required", Json::array({"name"})},
+                   })},
        })},
   })));
 
@@ -72,13 +69,12 @@ TEST(OascppOpenApi32, self_resolves_relative_external_schema_and_openapi_refs) {
                 {"PetResponse",
                  Json::object({
                      {"description", "A pet"},
-                     {"content",
-                      Json::object({
-                          {"application/json",
-                           Json::object({
-                               {"schema", Json::object({{"$ref", "../schemas/pet.json#/$defs/Pet"}})},
-                           })},
-                      })},
+                     {"content", Json::object({
+                                     {"application/json",
+                                      Json::object({
+                                          {"schema", Json::object({{"$ref", "../schemas/pet.json#/$defs/Pet"}})},
+                                      })},
+                                 })},
                  })},
             })},
        })},
@@ -92,13 +88,11 @@ TEST(OascppOpenApi32, self_resolves_relative_external_schema_and_openapi_refs) {
       {"openapi", "3.2.0"},
       {"$self", "https://example.com/api/v1/openapi.json"},
       {"info", Json::object({{"title", "Self Ref API"}, {"version", "1.0.0"}})},
-      {"components",
-       Json::object({
-           {"schemas",
-            Json::object({
-                {"PetAlias", Json::object({{"$ref", "schemas/pet.json#/$defs/Pet"}})},
-            })},
-       })},
+      {"components", Json::object({
+                         {"schemas", Json::object({
+                                         {"PetAlias", Json::object({{"$ref", "schemas/pet.json#/$defs/Pet"}})},
+                                     })},
+                     })},
       {"paths",
        Json::object({
            {"/pets",
@@ -136,15 +130,13 @@ TEST(OascppOpenApi32, self_resolves_relative_external_schema_and_openapi_refs) {
 
 TEST(OascppOpenApi32, relative_self_resolves_against_compile_options_base_uri) {
   auto external = std::make_shared<oascpp::ParsedDocument>(make_document(Json::object({
-      {"$defs",
-       Json::object({
-           {"Item",
-            Json::object({
-                {"type", "object"},
-                {"properties", Json::object({{"id", Json::object({{"type", "integer"}})}})},
-                {"required", Json::array({"id"})},
-            })},
-       })},
+      {"$defs", Json::object({
+                    {"Item", Json::object({
+                                 {"type", "object"},
+                                 {"properties", Json::object({{"id", Json::object({{"type", "integer"}})}})},
+                                 {"required", Json::array({"id"})},
+                             })},
+                })},
   })));
 
   js::SchemaRegistry registry;
@@ -154,13 +146,11 @@ TEST(OascppOpenApi32, relative_self_resolves_against_compile_options_base_uri) {
       {"openapi", "3.2.0"},
       {"$self", "v2/openapi.json"},
       {"info", Json::object({{"title", "Relative Self API"}, {"version", "1.0.0"}})},
-      {"components",
-       Json::object({
-           {"schemas",
-            Json::object({
-                {"Item", Json::object({{"$ref", "schemas/item.json#/$defs/Item"}})},
-            })},
-       })},
+      {"components", Json::object({
+                         {"schemas", Json::object({
+                                         {"Item", Json::object({{"$ref", "schemas/item.json#/$defs/Item"}})},
+                                     })},
+                     })},
   }));
 
   oa::CompileOptions options;
@@ -188,7 +178,7 @@ TEST(OascppOpenApi32, rejects_self_in_3_0_and_3_1) {
     }));
     const auto res = oa::Document::compile(std::move(doc));
     ASSERT_FALSE(res.has_value()) << version;
-    EXPECT_EQ(res.error().code, ErrorCode::unexpected_field) << version;
+    EXPECT_EQ(res.error().code, CoreError::unexpected_field) << version;
   }
 }
 
@@ -202,7 +192,7 @@ TEST(OascppOpenApi32, rejects_invalid_self_values_in_3_2) {
     }));
     const auto res = oa::Document::compile(std::move(doc));
     ASSERT_FALSE(res.has_value());
-    EXPECT_EQ(res.error().code, ErrorCode::invalid_type);
+    EXPECT_EQ(res.error().code, CoreError::invalid_type);
   }
   {
     auto doc = make_document(Json::object({
@@ -213,7 +203,7 @@ TEST(OascppOpenApi32, rejects_invalid_self_values_in_3_2) {
     }));
     const auto res = oa::Document::compile(std::move(doc));
     ASSERT_FALSE(res.has_value());
-    EXPECT_EQ(res.error().code, ErrorCode::invalid_value);
+    EXPECT_EQ(res.error().code, CoreError::invalid_value);
   }
   {
     auto doc = make_document(Json::object({
@@ -224,7 +214,7 @@ TEST(OascppOpenApi32, rejects_invalid_self_values_in_3_2) {
     }));
     const auto res = oa::Document::compile(std::move(doc));
     ASSERT_FALSE(res.has_value());
-    EXPECT_EQ(res.error().code, ErrorCode::invalid_value);
+    EXPECT_EQ(res.error().code, CoreError::invalid_value);
   }
 }
 
@@ -237,7 +227,7 @@ TEST(OascppOpenApi32, rejects_malformed_3_2_versions) {
     }));
     const auto res = oa::Document::compile(std::move(doc));
     ASSERT_FALSE(res.has_value()) << bad_ver;
-    EXPECT_EQ(res.error().code, ErrorCode::invalid_value) << bad_ver;
+    EXPECT_EQ(res.error().code, CoreError::invalid_value) << bad_ver;
   }
 }
 
@@ -251,7 +241,7 @@ TEST(OascppOpenApi32, rejects_component_media_types_in_3_0_and_3_1) {
     }));
     const auto res = oa::Document::compile(std::move(doc));
     ASSERT_FALSE(res.has_value()) << version;
-    EXPECT_EQ(res.error().code, ErrorCode::unexpected_field) << version;
+    EXPECT_EQ(res.error().code, CoreError::unexpected_field) << version;
   }
 }
 
@@ -263,27 +253,26 @@ TEST(OascppOpenApi32, supports_query_method_in_3_2_and_ignores_in_3_1) {
        Json::object({
            {"/search",
             Json::object({
-                {"query",
-                 Json::object({
-                     {"operationId", "searchItems"},
-                     {"requestBody",
-                      Json::object({
-                          {"required", true},
-                          {"content",
-                           Json::object({
-                               {"application/json",
-                                Json::object({
-                                    {"schema",
-                                     Json::object({
-                                         {"type", "object"},
-                                         {"properties", Json::object({{"q", Json::object({{"type", "string"}})}})},
-                                         {"required", Json::array({"q"})},
-                                     })},
-                                })},
-                           })},
-                      })},
-                     {"responses", Json::object({{"200", Json::object({{"description", "OK"}})}})},
-                 })},
+                {"query", Json::object({
+                              {"operationId", "searchItems"},
+                              {"requestBody",
+                               Json::object({
+                                   {"required", true},
+                                   {"content",
+                                    Json::object({
+                                        {"application/json",
+                                         Json::object({
+                                             {"schema", Json::object({
+                                                            {"type", "object"},
+                                                            {"properties",
+                                                             Json::object({{"q", Json::object({{"type", "string"}})}})},
+                                                            {"required", Json::array({"q"})},
+                                                        })},
+                                         })},
+                                    })},
+                               })},
+                              {"responses", Json::object({{"200", Json::object({{"description", "OK"}})}})},
+                          })},
             })},
        })},
   }));
@@ -306,13 +295,11 @@ TEST(OascppOpenApi32, supports_query_method_in_3_2_and_ignores_in_3_1) {
   auto doc31 = make_document(Json::object({
       {"openapi", "3.1.0"},
       {"info", Json::object({{"title", "Old Query API"}, {"version", "1.0.0"}})},
-      {"paths",
-       Json::object({
-           {"/search",
-            Json::object({
-                {"query", Json::object({{"operationId", "ignoredIn31"}})},
-            })},
-       })},
+      {"paths", Json::object({
+                    {"/search", Json::object({
+                                    {"query", Json::object({{"operationId", "ignoredIn31"}})},
+                                })},
+                })},
   }));
   const auto compiled31 = oa::Document::compile(std::move(doc31));
   ASSERT_TRUE(compiled31.has_value()) << compiled31.error().message;
@@ -352,18 +339,16 @@ TEST(OascppOpenApi32, supports_additional_operations_and_validates_constraints) 
         {"info", Json::object({{"title", "Collide"}, {"version", "1.0.0"}})},
         {"paths",
          Json::object({
-             {"/files",
-              Json::object({
-                  {"additionalOperations",
-                   Json::object({
-                       {standard_method, Json::object({{"operationId", "bad"}})},
-                   })},
-              })},
+             {"/files", Json::object({
+                            {"additionalOperations", Json::object({
+                                                         {standard_method, Json::object({{"operationId", "bad"}})},
+                                                     })},
+                        })},
          })},
     }));
     const auto res = oa::Document::compile(std::move(collide));
     ASSERT_FALSE(res.has_value()) << standard_method;
-    EXPECT_EQ(res.error().code, ErrorCode::invalid_value) << standard_method;
+    EXPECT_EQ(res.error().code, CoreError::invalid_value) << standard_method;
   }
 
   // Reject case-insensitive duplicate within additionalOperations.
@@ -371,21 +356,18 @@ TEST(OascppOpenApi32, supports_additional_operations_and_validates_constraints) 
     auto dup = make_document(Json::object({
         {"openapi", "3.2.0"},
         {"info", Json::object({{"title", "Dup"}, {"version", "1.0.0"}})},
-        {"paths",
-         Json::object({
-             {"/files",
-              Json::object({
-                  {"additionalOperations",
-                   Json::object({
-                       {"PROPFIND", Json::object({{"operationId", "op1"}})},
-                       {"propfind", Json::object({{"operationId", "op2"}})},
-                   })},
-              })},
-         })},
+        {"paths", Json::object({
+                      {"/files", Json::object({
+                                     {"additionalOperations", Json::object({
+                                                                  {"PROPFIND", Json::object({{"operationId", "op1"}})},
+                                                                  {"propfind", Json::object({{"operationId", "op2"}})},
+                                                              })},
+                                 })},
+                  })},
     }));
     const auto res = oa::Document::compile(std::move(dup));
     ASSERT_FALSE(res.has_value());
-    EXPECT_EQ(res.error().code, ErrorCode::invalid_value);
+    EXPECT_EQ(res.error().code, CoreError::invalid_value);
   }
 
   // Reject additionalOperations in OpenAPI 3.1.0.
@@ -393,20 +375,17 @@ TEST(OascppOpenApi32, supports_additional_operations_and_validates_constraints) 
     auto doc31 = make_document(Json::object({
         {"openapi", "3.1.0"},
         {"info", Json::object({{"title", "Old"}, {"version", "1.0.0"}})},
-        {"paths",
-         Json::object({
-             {"/files",
-              Json::object({
-                  {"additionalOperations",
-                   Json::object({
-                       {"PROPFIND", Json::object({{"operationId", "op1"}})},
-                   })},
-              })},
-         })},
+        {"paths", Json::object({
+                      {"/files", Json::object({
+                                     {"additionalOperations", Json::object({
+                                                                  {"PROPFIND", Json::object({{"operationId", "op1"}})},
+                                                              })},
+                                 })},
+                  })},
     }));
     const auto res = oa::Document::compile(std::move(doc31));
     ASSERT_FALSE(res.has_value());
-    EXPECT_EQ(res.error().code, ErrorCode::unexpected_field);
+    EXPECT_EQ(res.error().code, CoreError::unexpected_field);
   }
 }
 
@@ -420,12 +399,11 @@ TEST(OascppOpenApi32, supports_media_type_ref_in_3_2_and_rejects_in_3_1) {
             Json::object({
                 {"JsonPet",
                  Json::object({
-                     {"schema",
-                      Json::object({
-                          {"type", "object"},
-                          {"properties", Json::object({{"name", Json::object({{"type", "string"}})}})},
-                          {"required", Json::array({"name"})},
-                      })},
+                     {"schema", Json::object({
+                                    {"type", "object"},
+                                    {"properties", Json::object({{"name", Json::object({{"type", "string"}})}})},
+                                    {"required", Json::array({"name"})},
+                                })},
                  })},
             })},
        })},
@@ -436,13 +414,12 @@ TEST(OascppOpenApi32, supports_media_type_ref_in_3_2_and_rejects_in_3_1) {
                 {"post",
                  Json::object({
                      {"operationId", "createPet"},
-                     {"requestBody",
-                      Json::object({
-                          {"content",
-                           Json::object({
-                               {"application/json", Json::object({{"$ref", "#/components/mediaTypes/JsonPet"}})},
-                           })},
-                      })},
+                     {"requestBody", Json::object({
+                                         {"content", Json::object({
+                                                         {"application/json",
+                                                          Json::object({{"$ref", "#/components/mediaTypes/JsonPet"}})},
+                                                     })},
+                                     })},
                      {"responses", Json::object({{"201", Json::object({{"description", "Created"}})}})},
                  })},
             })},
@@ -471,13 +448,12 @@ TEST(OascppOpenApi32, supports_media_type_ref_in_3_2_and_rejects_in_3_1) {
                 {"post",
                  Json::object({
                      {"operationId", "createPet"},
-                     {"requestBody",
-                      Json::object({
-                          {"content",
-                           Json::object({
-                               {"application/json", Json::object({{"$ref", "#/components/mediaTypes/JsonPet"}})},
-                           })},
-                      })},
+                     {"requestBody", Json::object({
+                                         {"content", Json::object({
+                                                         {"application/json",
+                                                          Json::object({{"$ref", "#/components/mediaTypes/JsonPet"}})},
+                                                     })},
+                                     })},
                      {"responses", Json::object({{"201", Json::object({{"description", "Created"}})}})},
                  })},
             })},
@@ -485,7 +461,7 @@ TEST(OascppOpenApi32, supports_media_type_ref_in_3_2_and_rejects_in_3_1) {
   }));
   const auto res31 = oa::Document::compile(std::move(doc31));
   ASSERT_FALSE(res31.has_value());
-  EXPECT_EQ(res31.error().code, ErrorCode::unexpected_field);
+  EXPECT_EQ(res31.error().code, CoreError::unexpected_field);
 }
 
 TEST(OascppOpenApi32, supports_media_type_item_schema_in_3_2_and_rejects_in_3_1) {
@@ -504,18 +480,18 @@ TEST(OascppOpenApi32, supports_media_type_item_schema_in_3_2_and_rejects_in_3_1)
                           {"200",
                            Json::object({
                                {"description", "Event stream"},
-                               {"content",
-                                Json::object({
-                                    {"application/jsonl",
-                                     Json::object({
-                                         {"itemSchema",
-                                          Json::object({
-                                              {"type", "object"},
-                                              {"properties", Json::object({{"seq", Json::object({{"type", "integer"}})}})},
-                                              {"required", Json::array({"seq"})},
-                                          })},
-                                     })},
-                                })},
+                               {"content", Json::object({
+                                               {"application/jsonl",
+                                                Json::object({
+                                                    {"itemSchema",
+                                                     Json::object({
+                                                         {"type", "object"},
+                                                         {"properties",
+                                                          Json::object({{"seq", Json::object({{"type", "integer"}})}})},
+                                                         {"required", Json::array({"seq"})},
+                                                     })},
+                                                })},
+                                           })},
                            })},
                       })},
                  })},
@@ -548,30 +524,27 @@ TEST(OascppOpenApi32, supports_media_type_item_schema_in_3_2_and_rejects_in_3_1)
        Json::object({
            {"/events",
             Json::object({
-                {"get",
-                 Json::object({
-                     {"operationId", "streamEvents"},
-                     {"responses",
-                      Json::object({
-                          {"200",
-                           Json::object({
-                               {"description", "Event stream"},
-                               {"content",
-                                Json::object({
-                                    {"application/jsonl",
-                                     Json::object({
-                                         {"itemSchema", Json::object({{"type", "string"}})},
-                                     })},
-                                })},
-                           })},
-                      })},
-                 })},
+                {"get", Json::object({
+                            {"operationId", "streamEvents"},
+                            {"responses",
+                             Json::object({
+                                 {"200", Json::object({
+                                             {"description", "Event stream"},
+                                             {"content", Json::object({
+                                                             {"application/jsonl",
+                                                              Json::object({
+                                                                  {"itemSchema", Json::object({{"type", "string"}})},
+                                                              })},
+                                                         })},
+                                         })},
+                             })},
+                        })},
             })},
        })},
   }));
   const auto res31 = oa::Document::compile(std::move(doc31));
   ASSERT_FALSE(res31.has_value());
-  EXPECT_EQ(res31.error().code, ErrorCode::unexpected_field);
+  EXPECT_EQ(res31.error().code, CoreError::unexpected_field);
 }
 
 TEST(OascppOpenApi32, supports_querystring_parameter_and_validates_constraints) {
@@ -594,12 +567,11 @@ TEST(OascppOpenApi32, supports_querystring_parameter_and_validates_constraints) 
                                Json::object({
                                    {"application/x-www-form-urlencoded",
                                     Json::object({
-                                        {"schema",
-                                         Json::object({
-                                             {"type", "object"},
-                                             {"properties",
-                                              Json::object({{"limit", Json::object({{"type", "integer"}})}})},
-                                         })},
+                                        {"schema", Json::object({
+                                                       {"type", "object"},
+                                                       {"properties",
+                                                        Json::object({{"limit", Json::object({{"type", "integer"}})}})},
+                                                   })},
                                     })},
                                })},
                           }),
@@ -631,23 +603,20 @@ TEST(OascppOpenApi32, supports_querystring_parameter_and_validates_constraints) 
         {"info", Json::object({{"title", "Conflict"}, {"version", "1.0.0"}})},
         {"paths",
          Json::object({
-             {"/items",
-              Json::object({
-                  {"get",
-                   Json::object({
-                       {"parameters",
-                        Json::array({
-                            Json::object({{"name", "a"}, {"in", "query"}}),
-                            Json::object({{"name", "b"}, {"in", "querystring"}}),
+             {"/items", Json::object({
+                            {"get", Json::object({
+                                        {"parameters", Json::array({
+                                                           Json::object({{"name", "a"}, {"in", "query"}}),
+                                                           Json::object({{"name", "b"}, {"in", "querystring"}}),
+                                                       })},
+                                        {"responses", Json::object({{"200", Json::object({{"description", "OK"}})}})},
+                                    })},
                         })},
-                       {"responses", Json::object({{"200", Json::object({{"description", "OK"}})}})},
-                   })},
-              })},
          })},
     }));
     const auto res = oa::Document::compile(std::move(both_op));
     ASSERT_FALSE(res.has_value());
-    EXPECT_EQ(res.error().code, ErrorCode::invalid_value);
+    EXPECT_EQ(res.error().code, CoreError::invalid_value);
   }
 
   // Reject coexistence when in: query is path-level and in: querystring is operation-level.
@@ -657,26 +626,22 @@ TEST(OascppOpenApi32, supports_querystring_parameter_and_validates_constraints) 
         {"info", Json::object({{"title", "PathConflict"}, {"version", "1.0.0"}})},
         {"paths",
          Json::object({
-             {"/items",
-              Json::object({
-                  {"parameters",
-                   Json::array({
-                       Json::object({{"name", "a"}, {"in", "query"}}),
-                   })},
-                  {"get",
-                   Json::object({
-                       {"parameters",
-                        Json::array({
-                            Json::object({{"name", "b"}, {"in", "querystring"}}),
+             {"/items", Json::object({
+                            {"parameters", Json::array({
+                                               Json::object({{"name", "a"}, {"in", "query"}}),
+                                           })},
+                            {"get", Json::object({
+                                        {"parameters", Json::array({
+                                                           Json::object({{"name", "b"}, {"in", "querystring"}}),
+                                                       })},
+                                        {"responses", Json::object({{"200", Json::object({{"description", "OK"}})}})},
+                                    })},
                         })},
-                       {"responses", Json::object({{"200", Json::object({{"description", "OK"}})}})},
-                   })},
-              })},
          })},
     }));
     const auto res = oa::Document::compile(std::move(path_and_op));
     ASSERT_FALSE(res.has_value());
-    EXPECT_EQ(res.error().code, ErrorCode::invalid_value);
+    EXPECT_EQ(res.error().code, CoreError::invalid_value);
   }
 
   // Reject in: querystring in OpenAPI 3.1.0.
@@ -686,22 +651,19 @@ TEST(OascppOpenApi32, supports_querystring_parameter_and_validates_constraints) 
         {"info", Json::object({{"title", "Old"}, {"version", "1.0.0"}})},
         {"paths",
          Json::object({
-             {"/items",
-              Json::object({
-                  {"get",
-                   Json::object({
-                       {"parameters",
-                        Json::array({
-                            Json::object({{"name", "filter"}, {"in", "querystring"}}),
+             {"/items", Json::object({
+                            {"get", Json::object({
+                                        {"parameters", Json::array({
+                                                           Json::object({{"name", "filter"}, {"in", "querystring"}}),
+                                                       })},
+                                        {"responses", Json::object({{"200", Json::object({{"description", "OK"}})}})},
+                                    })},
                         })},
-                       {"responses", Json::object({{"200", Json::object({{"description", "OK"}})}})},
-                   })},
-              })},
          })},
     }));
     const auto res = oa::Document::compile(std::move(doc31));
     ASSERT_FALSE(res.has_value());
-    EXPECT_EQ(res.error().code, ErrorCode::invalid_value);
+    EXPECT_EQ(res.error().code, CoreError::invalid_value);
   }
 }
 
@@ -747,10 +709,9 @@ oascpp::ParsedDocument make_streaming_3_2_doc() {
                                          {"required", Json::array({"message"})},
                                      })},
                                 })},
-                               {"application/json",
-                                Json::object({
-                                    {"schema", Json::object({{"type", "object"}})},
-                                })},
+                               {"application/json", Json::object({
+                                                        {"schema", Json::object({{"type", "object"}})},
+                                                    })},
                            })},
                       })},
                      {"responses", Json::object({{"202", Json::object({{"description", "Accepted"}})}})},
@@ -766,28 +727,26 @@ oascpp::ParsedDocument make_streaming_3_2_doc() {
                           {"200",
                            Json::object({
                                {"description", "Event stream"},
-                               {"content",
-                                Json::object({
-                                    {"text/event-stream",
-                                     Json::object({
-                                         {"itemSchema",
-                                          Json::object({
-                                              {"type", "object"},
-                                              {"properties",
-                                               Json::object({
-                                                   {"seq", Json::object({{"type", "integer"}})},
-                                                   {"type", Json::object({{"type", "string"}})},
-                                                   {"internal_token",
-                                                    Json::object({{"type", "string"}, {"writeOnly", true}})},
-                                               })},
-                                              {"required", Json::array({"seq", "type"})},
-                                          })},
-                                     })},
-                                    {"application/json",
-                                     Json::object({
-                                         {"schema", Json::object({{"type", "object"}})},
-                                     })},
-                                })},
+                               {"content", Json::object({
+                                               {"text/event-stream",
+                                                Json::object({
+                                                    {"itemSchema",
+                                                     Json::object({
+                                                         {"type", "object"},
+                                                         {"properties",
+                                                          Json::object({
+                                                              {"seq", Json::object({{"type", "integer"}})},
+                                                              {"type", Json::object({{"type", "string"}})},
+                                                              {"internal_token",
+                                                               Json::object({{"type", "string"}, {"writeOnly", true}})},
+                                                          })},
+                                                         {"required", Json::array({"seq", "type"})},
+                                                     })},
+                                                })},
+                                               {"application/json", Json::object({
+                                                                        {"schema", Json::object({{"type", "object"}})},
+                                                                    })},
+                                           })},
                            })},
                       })},
                  })},
@@ -828,11 +787,11 @@ TEST(OascppOpenApi32, validates_and_decodes_streaming_request_items) {
 
   const auto ro_val_id = item_by_id->validate(readonly_item.root());
   EXPECT_FALSE(ro_val_id.ok());
-  EXPECT_EQ(ro_val_id.first_error_code(), ErrorCode::object_read_only_property);
+  EXPECT_EQ(ro_val_id.first_error_code(), oascpp::schema::SchemaError::object_read_only_property);
 
   const auto ro_val_route = item_by_route->validate(readonly_item.root());
   EXPECT_FALSE(ro_val_route.ok());
-  EXPECT_EQ(ro_val_route.first_error_code(), ErrorCode::object_read_only_property);
+  EXPECT_EQ(ro_val_route.first_error_code(), oascpp::schema::SchemaError::object_read_only_property);
 
   // Target::decode<T> (operationId lookup, including default fallback)
   const auto dec_by_id = item_by_id->decode<LogEntry>(valid_item.root(), bindings);
@@ -855,12 +814,12 @@ TEST(OascppOpenApi32, validates_and_decodes_streaming_request_items) {
   // readOnly rejection in Target::decode<T>
   const auto dec_ro = item_by_route->decode<LogEntry>(readonly_item.root(), bindings);
   ASSERT_FALSE(dec_ro.has_value());
-  EXPECT_EQ(dec_ro.diagnostics().first_error_code(), ErrorCode::object_read_only_property);
+  EXPECT_EQ(dec_ro.diagnostics().first_error_code(), oascpp::schema::SchemaError::object_read_only_property);
 
   // Media type without itemSchema -> schema_invalid
   const auto no_item = ingest_op_id->request_item("application/json");
   ASSERT_FALSE(no_item.has_value());
-  EXPECT_EQ(no_item.error().code, ErrorCode::schema_invalid);
+  EXPECT_EQ(no_item.error().code, oascpp::schema::SchemaError::schema_invalid);
 }
 
 TEST(OascppOpenApi32, validates_and_decodes_streaming_response_items) {
@@ -896,11 +855,11 @@ TEST(OascppOpenApi32, validates_and_decodes_streaming_response_items) {
 
   const auto wo_val_id = item_by_id->validate(writeonly_event.root());
   EXPECT_FALSE(wo_val_id.ok());
-  EXPECT_EQ(wo_val_id.first_error_code(), ErrorCode::object_write_only_property);
+  EXPECT_EQ(wo_val_id.first_error_code(), oascpp::schema::SchemaError::object_write_only_property);
 
   const auto wo_val_route = item_by_route->validate(writeonly_event.root());
   EXPECT_FALSE(wo_val_route.ok());
-  EXPECT_EQ(wo_val_route.first_error_code(), ErrorCode::object_write_only_property);
+  EXPECT_EQ(wo_val_route.first_error_code(), oascpp::schema::SchemaError::object_write_only_property);
 
   // Target::decode<T> (operationId lookup)
   const auto dec_by_id = item_by_id->decode<StreamEvent>(valid_event.root(), bindings);
@@ -923,16 +882,16 @@ TEST(OascppOpenApi32, validates_and_decodes_streaming_response_items) {
   // writeOnly rejection in Target::decode<T>
   const auto dec_wo = item_by_id->decode<StreamEvent>(writeonly_event.root(), bindings);
   ASSERT_FALSE(dec_wo.has_value());
-  EXPECT_EQ(dec_wo.diagnostics().first_error_code(), ErrorCode::object_write_only_property);
+  EXPECT_EQ(dec_wo.diagnostics().first_error_code(), oascpp::schema::SchemaError::object_write_only_property);
 
   // Media type without itemSchema -> schema_invalid
   const auto no_item_id = stream_op_id->response_item(200, "application/json");
   ASSERT_FALSE(no_item_id.has_value());
-  EXPECT_EQ(no_item_id.error().code, ErrorCode::schema_invalid);
+  EXPECT_EQ(no_item_id.error().code, oascpp::schema::SchemaError::schema_invalid);
 
   const auto no_item_route = stream_op_route->response_item(200, "application/json");
   ASSERT_FALSE(no_item_route.has_value());
-  EXPECT_EQ(no_item_route.error().code, ErrorCode::schema_invalid);
+  EXPECT_EQ(no_item_route.error().code, oascpp::schema::SchemaError::schema_invalid);
 }
 
 }  // namespace

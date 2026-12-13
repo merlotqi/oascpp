@@ -6,7 +6,9 @@
 #pragma once
 
 #include <cassert>
+#include <oascpp/binding/error.hpp>
 #include <oascpp/error.hpp>
+#include <oascpp/schema/error.hpp>
 #include <string_view>
 #include <type_traits>
 #include <utility>
