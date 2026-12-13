@@ -42,22 +42,27 @@ content negotiation, security-scheme evaluation, and arbitrary-precision arithme
 - `oascpp::ParsedDocument` — owning flat arena for one parsed document.
 - `oascpp::ValueView` — borrowed, trivially copyable view with structural equality.
 - `oascpp::DocumentBuilder` — parser-facing arena builder.
-- `Result<T>` for cold fallible calls; accumulating `ValidationResult` for hot paths.
+- `Result<T>` for cold fallible calls (with `operator->`, `operator*`, `value_or`, `map`);
+  accumulating `ValidationResult` for hot paths with three-state `ValidationStatus`
+  (`valid` / `invalid` / `incomplete`) and `ValidationResult::summary()`.
 - JSON Pointer escaping helpers and stable `ErrorCode` values.
 
 ### JSON Schema
 
 - One interpreter for `draft2020_12`, `openapi31`, and strict `openapi30` dialects;
   dialect behavior is data-driven, not a second compiler.
+- Owning `schema::Schema::compile()` for standalone schema validation and
+  incremental `SchemaCompileSession` with memoised nodes and multiple entry points.
 - Compile-time `$ref` resolution with legal cycles, anchors, dynamic anchors,
   `$dynamicRef`, and runtime dynamic scope.
-- Incremental `SchemaCompileSession` with memoised nodes and multiple entry points.
 - Per-resource dialect and vocabulary selection, extension vocabularies, and
   static type introspection for code generators.
 - Transactional annotation log backing `unevaluatedProperties` and
   `unevaluatedItems`; `flag`, `basic`, and `detailed` output modes.
-- Opt-in `<regex>` pattern matcher and format checker; the core stays free of
-  `<regex>`, `<iostream>`, `<sstream>`, and third-party headers.
+- Opt-in `<regex>` pattern matcher, format checker, and
+  `make_strict_validation_options()` preset in
+  [`oascpp/schema/presets.hpp`](include/oascpp/schema/presets.hpp); the core stays
+  free of `<regex>`, `<iostream>`, `<sstream>`, and third-party headers.
 - `readOnly` / `writeOnly` assertions driven by request/response access mode.
 
 ### OpenAPI
@@ -65,8 +70,11 @@ content negotiation, security-scheme evaluation, and arbitrary-precision arithme
 - `SpecVersion` detection for OpenAPI `3.0.x`, `3.1.x`, and `3.2.x`.
 - All component, parameter, request-body, response, and `itemSchema` schemas are
   compiled into one shared `schema::CompiledSchema`.
-- Lookups by component name, `operationId`, or method + path template.
-- Request/response validation and one-step validate-and-decode helpers.
+- Lookups by component name, `operationId`, or method + path template, returning
+  lightweight `OperationView` and `Target` handles.
+- Resolve a `Target` once (`doc->operation("registerUser")->request_body("application/json")`),
+  then call `target->validate()` or `target->decode<T>()` per request/response
+  using the document's default validation options.
 - OpenAPI 3.2 support: `$self` base URI, `query`, `additionalOperations`,
   `components.mediaTypes`, `itemSchema`, and `in: querystring`.
 - Streaming item helpers require `itemSchema` and never fall back to the whole-body
@@ -75,12 +83,16 @@ content negotiation, security-scheme evaluation, and arbitrary-precision arithme
 ### Bindings
 
 - Runtime `Bindings`: structs, primitives, optionals, vectors, maps, enums,
-  custom decoders, discriminated variants, and `oneOf` variants.
+  custom decoders, discriminated variants, and `oneOf` variants, with startup
+  completeness checks via `Bindings::verify<T>()`.
 - Compile-time `BindingTraits<T>`: zero runtime registration, `-fno-rtti`
   compatible, direct `oascpp::decode<T>()`.
+- Unified `field()` and `variant_case()` descriptors shared by both runtime and
+  static bindings.
 - Schema-aware missing-property fallback from compiled `default` annotations.
-- `DecodeResult<T>` carries either the decoded value or diagnostics with JSON
-  Pointer paths.
+- `DecodeResult<T>` carries either the decoded value or `ValidationResult`
+  diagnostics (`error()` / `diagnostics()`), with `operator->`, `operator*`,
+  `value_or`, and `map`.
 
 ### Adapters
 
@@ -88,8 +100,9 @@ content negotiation, security-scheme evaluation, and arbitrary-precision arithme
 - [`oascpp/adapters/yaml_cpp.hpp`](include/oascpp/adapters/yaml_cpp.hpp) —
   YAML 1.2 Core Schema scalar typing
 
-Both are opt-in and self-detecting. Without the third-party header, the adapter
-compiles to nothing.
+Both are opt-in and self-detecting, and provide `parse()`, `try_parse()`, and
+one-step `load_schema()` / `load_openapi()` loaders. Without the third-party
+header, the adapter compiles to nothing.
 
 ## Quick start
 
@@ -124,24 +137,41 @@ const oascpp::ParsedDocument document = builder.finish();
 ### Validate and decode an OpenAPI request
 
 ```cpp
+#include <oascpp/adapters/nlohmann_json.hpp>
 #include <oascpp/adapters/yaml_cpp.hpp>
 #include <oascpp/binding.hpp>
 #include <oascpp/openapi/openapi.hpp>
+#include <oascpp/schema/presets.hpp>
 
-auto spec = oascpp::adapters::yaml_cpp::try_parse(yaml_text);
-if (!spec) {
-  return;
-}
+oascpp::openapi::CompileOptions opts;
+opts.validation_options = oascpp::schema::make_strict_validation_options();
 
-auto doc = oascpp::openapi::Document::compile(std::move(*spec));
+auto doc = oascpp::adapters::yaml_cpp::load_openapi(yaml_text, std::move(opts));
 if (!doc) {
   return;
 }
 
-// RegistrationRequest must have runtime Bindings or a BindingTraits<T>
-// specialization. Request access mode is applied by default.
-auto req = doc->decode_request_body<RegistrationRequest>(
-    "registerUser", "application/json", payload.root());
+auto op = doc->operation("registerUser");
+if (!op) {
+  return;
+}
+auto target = op->request_body("application/json");
+if (!target) {
+  return;
+}
+
+auto payload = oascpp::adapters::nlohmann_json::try_parse(json_body);
+if (!payload) {
+  return;
+}
+
+// RegistrationRequest uses BindingTraits<T> here (or pass a Bindings instance).
+// Request access mode is applied automatically by request_body().
+auto req = target->decode<RegistrationRequest>(payload->root());
+if (!req) {
+  // Inspect req.error().status() or log req.error().summary().
+  return;
+}
 ```
 
 The `user_registration` example shows the full flow, including binding

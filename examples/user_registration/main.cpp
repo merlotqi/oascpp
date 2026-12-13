@@ -1,4 +1,4 @@
-// Example: compile an OpenAPI 3.1 document via oascpp::openapi::Document,
+// Example: load an OpenAPI 3.1 document via load_openapi(), verify bindings,
 // resolve the registerUser request Target once, and validate + decode every
 // JSON input in data/ via Target::decode<RegistrationRequest>(...).
 //
@@ -20,9 +20,7 @@
 #include <oascpp/binding.hpp>
 #include <oascpp/error.hpp>
 #include <oascpp/openapi/openapi.hpp>
-#include <oascpp/schema/formats.hpp>
-#include <oascpp/schema/std_regex.hpp>
-#include <oascpp/schema/validator.hpp>
+#include <oascpp/schema/presets.hpp>
 #include <oascpp/value.hpp>
 
 namespace js = oascpp::schema;
@@ -193,23 +191,12 @@ int main(int argc, char** argv) {
   std::string error;
   const std::string document_text = read_file(document_path, error);
   if (document_text.empty()) return report(error);
-  auto parsed_document = jadapter::try_parse(document_text);
-  if (!parsed_document) return report("openapi document: " + parsed_document.error().message);
   oa::CompileOptions compile_options;
   compile_options.base_uri = std::string(kBaseUri);
-  compile_options.validation_options.pattern_matcher = js::make_std_regex_matcher();
-  compile_options.validation_options.format_checker = js::make_default_format_checker(js::is_valid_std_regex);
-  compile_options.validation_options.format_assertion = true;
+  compile_options.validation_options = js::make_strict_validation_options();
 
-  auto compiled = oa::Document::compile(std::move(parsed_document.value()), std::move(compile_options));
-  if (!compiled) return report("compile openapi document: " + compiled.error().message);
-  const oa::Document api = std::move(compiled.value());
-
-  auto op = api.operation(kOperationId);
-  if (!op) return report("resolve operation: " + op.error().message);
-  auto target = op->request_body(kMediaType);
-  if (!target) return report("resolve request target: " + target.error().message);
-  const oa::Target register_target = target.value();
+  auto api = jadapter::load_openapi(document_text, std::move(compile_options));
+  if (!api) return report("load openapi document: " + api.error().message);
 
   // Register every struct that appears as a member type; the top-level type
   // passed to Target::decode() must be registered as well.
@@ -261,6 +248,15 @@ int main(int argc, char** argv) {
     return report("bind RegistrationRequest: " + r.error().message);
   }
 
+  if (auto check = bindings.verify<RegistrationRequest>(); !check) {
+    return report(check.error().message);
+  }
+
+  auto op = api->operation(kOperationId);
+  if (!op) return report(op.error().message);
+  auto register_body = op->request_body(kMediaType);
+  if (!register_body) return report(register_body.error().message);
+
   std::vector<std::filesystem::path> inputs;
   for (const std::filesystem::directory_entry& candidate :
        std::filesystem::directory_iterator(data_dir)) {
@@ -271,7 +267,7 @@ int main(int argc, char** argv) {
   std::sort(inputs.begin(), inputs.end());
   if (inputs.empty()) return report("no .json inputs under " + data_dir.string());
 
-  std::cout << "compiled " << api.schemas().entry_count() << " schema(s) from "
+  std::cout << "compiled " << api->schemas().entry_count() << " schema(s) from "
             << document_path.string() << ", " << inputs.size() << " input(s)\n";
 
   std::size_t checks = 0;
@@ -294,48 +290,37 @@ int main(int argc, char** argv) {
     if (!parsed_instance) {
       return report(path.filename().string() + ": " + parsed_instance.error().message);
     }
-    const oascpp::ParsedDocument instance = std::move(parsed_instance.value());
+    const oascpp::ParsedDocument instance = std::move(*parsed_instance);
 
-    auto decoded = register_target.decode<RegistrationRequest>(instance.root(), bindings);
+    auto decoded = register_body->decode<RegistrationRequest>(instance.root(), bindings);
     ++checks;
 
     if (expect_valid) {
-      if (!decoded.has_value()) {
+      if (!decoded) {
         ++failures;
-        const oascpp::ValidationResult& diag = decoded.diagnostics();
         std::cout << "FAIL " << name << ": expected valid, got "
-                  << (diag.first_error() != nullptr
-                          ? std::string(oascpp::to_string(diag.first_error_code()))
-                          : std::string("incomplete"))
-                  << '\n';
-        if (const oascpp::ValidationError* first = diag.first_error(); first != nullptr) {
-          std::cout << "     at " << first->instance_path.to_string() << ": " << first->message
-                    << '\n';
-        }
+                  << oascpp::to_string(decoded.error().status()) << '\n'
+                  << "     " << decoded.error().summary(1) << '\n';
         continue;
       }
       std::cout << "PASS " << name << " (valid, decoded into RegistrationRequest)\n";
-      print_user(store(std::move(decoded.value())));
+      print_user(store(std::move(*decoded)));
       continue;
     }
 
     const std::string actual =
-        decoded.has_value()
-            ? std::string("valid")
-            : (decoded.diagnostics().first_error() != nullptr
-                   ? std::string(oascpp::to_string(decoded.diagnostics().first_error_code()))
-                   : std::string("incomplete"));
+        decoded ? std::string("valid")
+                : (decoded.error().first_error() != nullptr
+                       ? std::string(oascpp::to_string(decoded.error().first_error_code()))
+                       : std::string(oascpp::to_string(decoded.error().status())));
     if (actual == expected) {
       std::cout << "PASS " << name << " (" << actual << ")\n";
       continue;
     }
     ++failures;
     std::cout << "FAIL " << name << ": expected " << expected << ", got " << actual << '\n';
-    if (!decoded.has_value()) {
-      if (const oascpp::ValidationError* first = decoded.diagnostics().first_error(); first != nullptr) {
-        std::cout << "     at " << first->instance_path.to_string() << ": " << first->message
-                  << '\n';
-      }
+    if (!decoded) {
+      std::cout << "     " << decoded.error().summary(1) << '\n';
     }
   }
 
