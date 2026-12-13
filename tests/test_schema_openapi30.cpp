@@ -1,7 +1,6 @@
 #include <gtest/gtest.h>
 
 #include <oascpp/schema/schema.hpp>
-#include <string>
 #include <vector>
 
 #include "json_dsl.hpp"
@@ -138,7 +137,8 @@ TEST(OascppSchemaOpenApi30, rejects_unsupported_2020_12_keywords) {
       {"then", Json::object({{"then", Json::object({{"type", "string"}})}})},
       {"else", Json::object({{"else", Json::object({{"type", "string"}})}})},
       {"dependentRequired", Json::object({{"dependentRequired", Json::object({{"a", Json::array({"b"})}})}})},
-      {"dependentSchemas", Json::object({{"dependentSchemas", Json::object({{"a", Json::object({{"type", "object"}})}})}})},
+      {"dependentSchemas",
+       Json::object({{"dependentSchemas", Json::object({{"a", Json::object({{"type", "object"}})}})}})},
       {"unevaluatedProperties", Json::object({{"unevaluatedProperties", false}})},
       {"unevaluatedItems", Json::object({{"unevaluatedItems", false}})},
       {"$dynamicRef", Json::object({{"$dynamicRef", "#meta"}})},
@@ -203,10 +203,13 @@ TEST(OascppSchemaOpenApi30, required_relaxes_read_only_on_request_and_write_only
     // Request mode: readOnly `id` is relaxed from `required`, `name` stays required, sending `id` fails.
     js::ValidationOptions req_opts;
     req_opts.access_mode = js::AccessMode::request;
-    EXPECT_TRUE(schema.validate(make_document(Json::object({{"name", "alice"}, {"secret", "s3cr3t"}})).root(), req_opts).ok());
+    EXPECT_TRUE(
+        schema.validate(make_document(Json::object({{"name", "alice"}, {"secret", "s3cr3t"}})).root(), req_opts).ok());
     EXPECT_EQ(schema.validate(make_document(Json::object({{"secret", "s3cr3t"}})).root(), req_opts).first_error_code(),
               ErrorCode::object_required);
-    EXPECT_EQ(schema.validate(make_document(Json::object({{"id", "1"}, {"name", "alice"}, {"secret", "s3cr3t"}})).root(), req_opts)
+    EXPECT_EQ(schema
+                  .validate(make_document(Json::object({{"id", "1"}, {"name", "alice"}, {"secret", "s3cr3t"}})).root(),
+                            req_opts)
                   .first_error_code(),
               ErrorCode::object_read_only_property);
 
@@ -216,7 +219,9 @@ TEST(OascppSchemaOpenApi30, required_relaxes_read_only_on_request_and_write_only
     EXPECT_TRUE(schema.validate(make_document(Json::object({{"id", "1"}, {"name", "alice"}})).root(), resp_opts).ok());
     EXPECT_EQ(schema.validate(make_document(Json::object({{"id", "1"}})).root(), resp_opts).first_error_code(),
               ErrorCode::object_required);
-    EXPECT_EQ(schema.validate(make_document(Json::object({{"id", "1"}, {"name", "alice"}, {"secret", "s3cr3t"}})).root(), resp_opts)
+    EXPECT_EQ(schema
+                  .validate(make_document(Json::object({{"id", "1"}, {"name", "alice"}, {"secret", "s3cr3t"}})).root(),
+                            resp_opts)
                   .first_error_code(),
               ErrorCode::object_write_only_property);
 

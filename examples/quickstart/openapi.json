@@ -1,0 +1,46 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "oascpp quickstart",
+    "version": "1.0.0",
+    "description": "The smallest OpenAPI document used by the beginner example."
+  },
+  "paths": {
+    "/greetings": {
+      "post": {
+        "operationId": "createGreeting",
+        "summary": "Create a greeting request",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/GreetingRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Greeting created." }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "GreetingRequest": {
+        "type": "object",
+        "required": ["name"],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "age": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  }
+}

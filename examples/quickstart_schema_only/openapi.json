@@ -1,0 +1,21 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "oascpp schema-only quickstart",
+    "version": "1.0.0",
+    "description": "This document has no paths. It only declares reusable component schemas."
+  },
+  "components": {
+    "schemas": {
+      "Point": {
+        "type": "object",
+        "required": ["x", "y"],
+        "properties": {
+          "x": { "type": "integer" },
+          "y": { "type": "integer" }
+        },
+        "additionalProperties": false
+      }
+    }
+  }
+}

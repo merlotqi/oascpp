@@ -32,7 +32,6 @@
 #include <oascpp/value.hpp>
 #include <string>
 #include <string_view>
-#include <utility>
 #include <vector>
 
 namespace oascpp::openapi {

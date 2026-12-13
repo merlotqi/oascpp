@@ -9,19 +9,18 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
-#include <optional>
-#include <sstream>
-#include <string>
-#include <string_view>
-#include <utility>
-#include <vector>
-
 #include <oascpp/adapters/nlohmann_json.hpp>
 #include <oascpp/binding.hpp>
 #include <oascpp/error.hpp>
 #include <oascpp/openapi/openapi.hpp>
 #include <oascpp/schema/presets.hpp>
 #include <oascpp/value.hpp>
+#include <optional>
+#include <sstream>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
 
 namespace js = oascpp::schema;
 namespace oa = oascpp::openapi;
@@ -76,7 +75,7 @@ struct RegistrationRequest {
   std::vector<ContactChannel> contact_channels;
   NotificationPreferences notifications;
   std::optional<std::vector<std::string>> tags;
-  std::optional<std::int64_t> id;          // readOnly, assigned by the server
+  std::optional<std::int64_t> id;         // readOnly, assigned by the server
   std::optional<std::string> created_at;  // readOnly, assigned by the server
 };
 
@@ -127,8 +126,7 @@ std::string describe(const std::optional<bool>& value) {
 }
 
 std::string describe(const Address& address) {
-  std::string result = address.street + ", " + address.city + " " + address.postal_code + ", " +
-                       address.country;
+  std::string result = address.street + ", " + address.city + " " + address.postal_code + ", " + address.country;
   if (address.region.has_value()) result += " (" + *address.region + ")";
   return result;
 }
@@ -150,17 +148,13 @@ RegisteredUser store(RegistrationRequest request) {
 
 void print_user(const RegisteredUser& user) {
   const RegistrationRequest& request = user.request;
-  std::cout << "     registered #" << user.id << " " << user.status << " at "
-            << user.created_at << '\n';
-  std::cout << "     account: " << request.username << " <" << request.email << ">, age "
-            << request.age << '\n';
-  std::cout << "     profile: " << request.profile.display_name << ", avatar "
-            << describe(request.profile.avatar_url) << ", interests ["
-            << join(request.profile.interests) << "]\n";
+  std::cout << "     registered #" << user.id << " " << user.status << " at " << user.created_at << '\n';
+  std::cout << "     account: " << request.username << " <" << request.email << ">, age " << request.age << '\n';
+  std::cout << "     profile: " << request.profile.display_name << ", avatar " << describe(request.profile.avatar_url)
+            << ", interests [" << join(request.profile.interests) << "]\n";
   std::cout << "     billing: " << describe(request.billing_address) << '\n';
   std::cout << "     shipping: "
-            << (request.shipping_address.has_value() ? describe(*request.shipping_address)
-                                                     : std::string("<none>"))
+            << (request.shipping_address.has_value() ? describe(*request.shipping_address) : std::string("<none>"))
             << '\n';
   for (const ContactChannel& channel : request.contact_channels) {
     std::cout << "     channel: " << channel.type << "=" << channel.value
@@ -201,49 +195,37 @@ int main(int argc, char** argv) {
   // Register every struct that appears as a member type; the top-level type
   // passed to Target::decode() must be registered as well.
   Bindings bindings;
-  if (auto r = OASCPP_BIND(bindings, Address,
-                           field("street", &Address::street),
-                           field("city", &Address::city),
-                           field("postalCode", &Address::postal_code),
-                           field("country", &Address::country),
+  if (auto r = OASCPP_BIND(bindings, Address, field("street", &Address::street), field("city", &Address::city),
+                           field("postalCode", &Address::postal_code), field("country", &Address::country),
                            field("region", &Address::region));
       !r) {
     return report("bind Address: " + r.error().message);
   }
-  if (auto r = OASCPP_BIND(bindings, ContactChannel,
-                           field("kind", &ContactChannel::type),
-                           field("value", &ContactChannel::value),
-                           field("verified", &ContactChannel::verified));
+  if (auto r = OASCPP_BIND(bindings, ContactChannel, field("kind", &ContactChannel::type),
+                           field("value", &ContactChannel::value), field("verified", &ContactChannel::verified));
       !r) {
     return report("bind ContactChannel: " + r.error().message);
   }
-  if (auto r = OASCPP_BIND(bindings, NotificationPreferences,
-                           field("marketing", &NotificationPreferences::marketing),
+  if (auto r = OASCPP_BIND(bindings, NotificationPreferences, field("marketing", &NotificationPreferences::marketing),
                            field("security", &NotificationPreferences::security),
                            field("digest", &NotificationPreferences::digest));
       !r) {
     return report("bind NotificationPreferences: " + r.error().message);
   }
-  if (auto r = OASCPP_BIND(bindings, Profile,
-                           field("displayName", &Profile::display_name),
-                           field("avatarUrl", &Profile::avatar_url),
-                           field("interests", &Profile::interests));
+  if (auto r = OASCPP_BIND(bindings, Profile, field("displayName", &Profile::display_name),
+                           field("avatarUrl", &Profile::avatar_url), field("interests", &Profile::interests));
       !r) {
     return report("bind Profile: " + r.error().message);
   }
-  if (auto r = OASCPP_BIND(bindings, RegistrationRequest,
-                           field("username", &RegistrationRequest::username),
-                           field("email", &RegistrationRequest::email),
-                           field("password", &RegistrationRequest::password),
-                           field("age", &RegistrationRequest::age),
-                           field("profile", &RegistrationRequest::profile),
-                           field("billingAddress", &RegistrationRequest::billing_address),
-                           field("shippingAddress", &RegistrationRequest::shipping_address),
-                           field("contactChannels", &RegistrationRequest::contact_channels),
-                           field("notifications", &RegistrationRequest::notifications),
-                           field("tags", &RegistrationRequest::tags),
-                           field("id", &RegistrationRequest::id),
-                           field("createdAt", &RegistrationRequest::created_at));
+  if (auto r = OASCPP_BIND(
+          bindings, RegistrationRequest, field("username", &RegistrationRequest::username),
+          field("email", &RegistrationRequest::email), field("password", &RegistrationRequest::password),
+          field("age", &RegistrationRequest::age), field("profile", &RegistrationRequest::profile),
+          field("billingAddress", &RegistrationRequest::billing_address),
+          field("shippingAddress", &RegistrationRequest::shipping_address),
+          field("contactChannels", &RegistrationRequest::contact_channels),
+          field("notifications", &RegistrationRequest::notifications), field("tags", &RegistrationRequest::tags),
+          field("id", &RegistrationRequest::id), field("createdAt", &RegistrationRequest::created_at));
       !r) {
     return report("bind RegistrationRequest: " + r.error().message);
   }
@@ -258,8 +240,7 @@ int main(int argc, char** argv) {
   if (!register_body) return report(register_body.error().message);
 
   std::vector<std::filesystem::path> inputs;
-  for (const std::filesystem::directory_entry& candidate :
-       std::filesystem::directory_iterator(data_dir)) {
+  for (const std::filesystem::directory_entry& candidate : std::filesystem::directory_iterator(data_dir)) {
     if (candidate.is_regular_file() && candidate.path().extension() == ".json") {
       inputs.push_back(candidate.path());
     }
@@ -267,8 +248,8 @@ int main(int argc, char** argv) {
   std::sort(inputs.begin(), inputs.end());
   if (inputs.empty()) return report("no .json inputs under " + data_dir.string());
 
-  std::cout << "compiled " << api->schemas().entry_count() << " schema(s) from "
-            << document_path.string() << ", " << inputs.size() << " input(s)\n";
+  std::cout << "compiled " << api->schemas().entry_count() << " schema(s) from " << document_path.string() << ", "
+            << inputs.size() << " input(s)\n";
 
   std::size_t checks = 0;
   std::size_t failures = 0;
@@ -298,8 +279,7 @@ int main(int argc, char** argv) {
     if (expect_valid) {
       if (!decoded) {
         ++failures;
-        std::cout << "FAIL " << name << ": expected valid, got "
-                  << oascpp::to_string(decoded.error().status()) << '\n'
+        std::cout << "FAIL " << name << ": expected valid, got " << oascpp::to_string(decoded.error().status()) << '\n'
                   << "     " << decoded.error().summary(1) << '\n';
         continue;
       }
@@ -308,11 +288,10 @@ int main(int argc, char** argv) {
       continue;
     }
 
-    const std::string actual =
-        decoded ? std::string("valid")
-                : (decoded.error().first_error() != nullptr
-                       ? std::string(oascpp::to_string(decoded.error().first_error_code()))
-                       : std::string(oascpp::to_string(decoded.error().status())));
+    const std::string actual = decoded ? std::string("valid")
+                                       : (decoded.error().first_error() != nullptr
+                                              ? std::string(oascpp::to_string(decoded.error().first_error_code()))
+                                              : std::string(oascpp::to_string(decoded.error().status())));
     if (actual == expected) {
       std::cout << "PASS " << name << " (" << actual << ")\n";
       continue;

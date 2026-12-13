@@ -7,7 +7,6 @@
 
 #include <cassert>
 #include <oascpp/error.hpp>
-#include <string>
 #include <string_view>
 #include <type_traits>
 #include <utility>
@@ -86,7 +85,8 @@ class DecodeResult {
     return DecodeResult<Out>::from_value(std::forward<Fn>(fn)(value()));
   }
   template <class Fn>
-  [[nodiscard]] auto map(Fn&& fn) && -> DecodeResult<std::decay_t<decltype(std::forward<Fn>(fn)(std::move(*this).value()))>> {
+  [[nodiscard]] auto map(
+      Fn&& fn) && -> DecodeResult<std::decay_t<decltype(std::forward<Fn>(fn)(std::move(*this).value()))>> {
     using Out = std::decay_t<decltype(std::forward<Fn>(fn)(std::move(*this).value()))>;
     if (!has_value()) {
       return DecodeResult<Out>::from_diagnostics(std::move(*std::get_if<1>(&storage_)));

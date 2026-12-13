@@ -10,13 +10,7 @@
 #include <iostream>
 #include <map>
 #include <memory>
-#include <sstream>
-#include <string>
-#include <string_view>
-#include <utility>
-
 #include <nlohmann/json.hpp>
-
 #include <oascpp/adapters/nlohmann_json.hpp>
 #include <oascpp/document_builder.hpp>
 #include <oascpp/error.hpp>
@@ -27,6 +21,10 @@
 #include <oascpp/schema/std_regex.hpp>
 #include <oascpp/schema/validator.hpp>
 #include <oascpp/value.hpp>
+#include <sstream>
+#include <string>
+#include <string_view>
+#include <utility>
 
 namespace js = oascpp::schema;
 namespace jadapter = oascpp::adapters::nlohmann_json;
@@ -86,8 +84,7 @@ int main(int argc, char** argv) {
   const std::filesystem::path document_path = argv[1];
   const std::filesystem::path data_dir = argv[2];
   const std::filesystem::path cases_path = data_dir / "petstore-cases.json";
-  const std::filesystem::path location_path =
-      document_path.parent_path() / "schemas" / "location.json";
+  const std::filesystem::path location_path = document_path.parent_path() / "schemas" / "location.json";
 
   const std::string document_text = read_file(document_path, error);
   if (document_text.empty()) return report(error);
@@ -102,8 +99,7 @@ int main(int argc, char** argv) {
   if (!parsed_location) return report("location schema: " + parsed_location.error().message);
 
   oascpp::ParsedDocument root_document = std::move(parsed_document.value());
-  auto location_document =
-      std::make_shared<const oascpp::ParsedDocument>(std::move(parsed_location.value()));
+  auto location_document = std::make_shared<const oascpp::ParsedDocument>(std::move(parsed_location.value()));
 
   json cases;
   try {
@@ -140,8 +136,7 @@ int main(int argc, char** argv) {
   if (!finished) return report("finish: " + finished.error().message);
   const js::CompiledSchema schema = std::move(finished.value());
 
-  std::cout << "compiled " << schema.entry_count() << " schema(s) from "
-            << document_path.string() << '\n';
+  std::cout << "compiled " << schema.entry_count() << " schema(s) from " << document_path.string() << '\n';
 
   std::size_t checks = 0;
   std::size_t failures = 0;
@@ -161,8 +156,7 @@ int main(int argc, char** argv) {
     validation_options.format_checker = js::make_default_format_checker(js::is_valid_std_regex);
     validation_options.access_mode = access;
     const js::Validator validator(schema, validation_options);
-    const oascpp::ValidationResult result =
-        validator.validate(schema_ids.at(reference), instance.root());
+    const oascpp::ValidationResult result = validator.validate(schema_ids.at(reference), instance.root());
 
     ++checks;
     std::string actual;
@@ -180,8 +174,7 @@ int main(int argc, char** argv) {
     ++failures;
     std::cout << "FAIL " << name << ": expected " << expected << ", got " << actual << '\n';
     if (const oascpp::ValidationError* first = result.first_error(); first != nullptr) {
-      std::cout << "     at " << first->instance_path.to_string() << ": " << first->message
-                << '\n';
+      std::cout << "     at " << first->instance_path.to_string() << ": " << first->message << '\n';
     }
   }
 
@@ -196,8 +189,7 @@ int main(int argc, char** argv) {
       passed = present == entry.at("present").get<bool>();
       detail = present ? "present" : "absent";
     } else if (entry.contains("property")) {
-      const auto candidates =
-          js::property_schemas(schema, id, entry.at("property").get<std::string>());
+      const auto candidates = js::property_schemas(schema, id, entry.at("property").get<std::string>());
       passed = candidates.size() == entry.at("candidates").get<std::size_t>();
       detail = std::to_string(candidates.size()) + " candidate(s)";
     } else if (entry.contains("type")) {

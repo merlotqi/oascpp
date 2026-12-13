@@ -33,5 +33,7 @@ function(oascpp_add_example name)
   endif()
 endfunction()
 
+oascpp_add_example(quickstart)
+oascpp_add_example(quickstart_schema_only)
 oascpp_add_example(petstore)
 oascpp_add_example(user_registration)

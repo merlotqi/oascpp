@@ -1,7 +1,6 @@
 #include <gtest/gtest.h>
 
 #include <cstdint>
-#include <limits>
 #include <map>
 #include <oascpp/binding.hpp>
 #include <oascpp/openapi/openapi.hpp>
@@ -146,8 +145,7 @@ using UnifiedVariant = std::variant<UnifiedAlpha, UnifiedBeta>;
 OASCPP_STATIC_BIND(static_binding_test::Address,
                    oascpp::static_field("postal-code", &static_binding_test::Address::postcode));
 
-OASCPP_STATIC_BIND(static_binding_test::User,
-                   oascpp::static_field("name", &static_binding_test::User::name),
+OASCPP_STATIC_BIND(static_binding_test::User, oascpp::static_field("name", &static_binding_test::User::name),
                    oascpp::static_field("home", &static_binding_test::User::home),
                    oascpp::static_field("addresses", &static_binding_test::User::addresses),
                    oascpp::static_field("scores", &static_binding_test::User::scores),
@@ -163,8 +161,7 @@ OASCPP_STATIC_ENUM(static_binding_test::PetStatus,
                    oascpp::enum_entry("pending", static_binding_test::PetStatus::pending),
                    oascpp::enum_entry("sold", static_binding_test::PetStatus::sold));
 
-OASCPP_STATIC_BIND(static_binding_test::Pet,
-                   oascpp::static_field("name", &static_binding_test::Pet::name),
+OASCPP_STATIC_BIND(static_binding_test::Pet, oascpp::static_field("name", &static_binding_test::Pet::name),
                    oascpp::static_field("status", &static_binding_test::Pet::status));
 
 template <>
@@ -186,12 +183,10 @@ OASCPP_STATIC_BIND(static_binding_test::TaggedItem,
                    oascpp::static_field("primary", &static_binding_test::TaggedItem::primary),
                    oascpp::static_field("secondary", &static_binding_test::TaggedItem::secondary));
 
-OASCPP_STATIC_BIND(static_binding_test::Cat,
-                   oascpp::static_field("name", &static_binding_test::Cat::name),
+OASCPP_STATIC_BIND(static_binding_test::Cat, oascpp::static_field("name", &static_binding_test::Cat::name),
                    oascpp::static_field("lives", &static_binding_test::Cat::lives));
 
-OASCPP_STATIC_BIND(static_binding_test::Dog,
-                   oascpp::static_field("name", &static_binding_test::Dog::name),
+OASCPP_STATIC_BIND(static_binding_test::Dog, oascpp::static_field("name", &static_binding_test::Dog::name),
                    oascpp::static_field("good_boy", &static_binding_test::Dog::good_boy));
 
 OASCPP_STATIC_BIND(static_binding_test::GenericPet,
@@ -209,8 +204,7 @@ OASCPP_STATIC_VARIANT(static_binding_test::PetWithFallback, "kind",
 OASCPP_STATIC_BIND(static_binding_test::OneOfAlpha,
                    oascpp::static_field("alpha", &static_binding_test::OneOfAlpha::alpha));
 
-OASCPP_STATIC_BIND(static_binding_test::OneOfBeta,
-                   oascpp::static_field("beta", &static_binding_test::OneOfBeta::beta));
+OASCPP_STATIC_BIND(static_binding_test::OneOfBeta, oascpp::static_field("beta", &static_binding_test::OneOfBeta::beta));
 
 OASCPP_STATIC_BIND(static_binding_test::OneOfAmbiguousA,
                    oascpp::static_field("shared", &static_binding_test::OneOfAmbiguousA::shared));
@@ -233,8 +227,7 @@ OASCPP_STATIC_BIND(static_binding_test::ContainerDefaultsConfig,
                    oascpp::static_field("items", &static_binding_test::ContainerDefaultsConfig::items),
                    oascpp::static_field("by_name", &static_binding_test::ContainerDefaultsConfig::by_name));
 
-OASCPP_STATIC_BIND(static_binding_test::ApiItem,
-                   oascpp::static_field("id", &static_binding_test::ApiItem::id),
+OASCPP_STATIC_BIND(static_binding_test::ApiItem, oascpp::static_field("id", &static_binding_test::ApiItem::id),
                    oascpp::static_field("name", &static_binding_test::ApiItem::name),
                    oascpp::static_field("tier", &static_binding_test::ApiItem::tier),
                    oascpp::static_field("secret", &static_binding_test::ApiItem::secret));
@@ -249,12 +242,10 @@ OASCPP_STATIC_BIND(static_binding_test::StreamEventItem,
                    oascpp::static_field("type", &static_binding_test::StreamEventItem::type),
                    oascpp::static_field("internal_token", &static_binding_test::StreamEventItem::internal_token));
 
-OASCPP_STATIC_BIND(static_binding_test::UnifiedAlpha,
-                   oascpp::field("label", &static_binding_test::UnifiedAlpha::label),
+OASCPP_STATIC_BIND(static_binding_test::UnifiedAlpha, oascpp::field("label", &static_binding_test::UnifiedAlpha::label),
                    oascpp::field("count", &static_binding_test::UnifiedAlpha::count));
 
-OASCPP_STATIC_BIND(static_binding_test::UnifiedBeta,
-                   oascpp::field("flag", &static_binding_test::UnifiedBeta::flag));
+OASCPP_STATIC_BIND(static_binding_test::UnifiedBeta, oascpp::field("flag", &static_binding_test::UnifiedBeta::flag));
 
 OASCPP_STATIC_VARIANT(static_binding_test::UnifiedVariant, "type",
                       oascpp::variant_case<static_binding_test::UnifiedAlpha>("alpha"),
@@ -468,23 +459,21 @@ TEST(StaticBinding, applies_schema_defaults_and_respects_apply_defaults_option) 
        Json::object({
            {"host", Json::object({{"type", "string"}, {"default", "localhost"}})},
            {"port", Json::object({{"type", "integer"}, {"default", 8080}})},
-           {"nested",
-            Json::object({
-                {"type", "object"},
-                {"default", Json::object({})},
-                {"properties",
-                 Json::object({
-                     {"retries", Json::object({{"type", "integer"}, {"default", 3}})},
-                 })},
-            })},
+           {"nested", Json::object({
+                          {"type", "object"},
+                          {"default", Json::object({})},
+                          {"properties", Json::object({
+                                             {"retries", Json::object({{"type", "integer"}, {"default", 3}})},
+                                         })},
+                      })},
        })},
   }));
   const auto compiled = oascpp::schema::compile_schema(schema_doc, schema_doc.root());
   ASSERT_TRUE(compiled.has_value());
 
   const auto empty_input = make_document(Json::object({}));
-  const auto with_defaults = oascpp::decode<ConfigDefaults>(empty_input.root(), compiled.value(),
-                                                            compiled.value().root());
+  const auto with_defaults =
+      oascpp::decode<ConfigDefaults>(empty_input.root(), compiled.value(), compiled.value().root());
   ASSERT_TRUE(with_defaults.has_value());
   EXPECT_EQ(with_defaults.value().host, "localhost");
   EXPECT_EQ(with_defaults.value().port, 8080);
@@ -525,15 +514,14 @@ TEST(StaticBinding, schema_defaults_optional_null_and_containers) {
       {"type", "object"},
       {"properties",
        Json::object({
-           {"items",
-            Json::object({
-                {"type", "array"},
-                {"items",
-                 Json::object({
-                     {"type", "object"},
-                     {"properties", Json::object({{"retries", Json::object({{"type", "integer"}, {"default", 4}})}})},
-                 })},
-            })},
+           {"items", Json::object({
+                         {"type", "array"},
+                         {"items", Json::object({
+                                       {"type", "object"},
+                                       {"properties", Json::object({{"retries", Json::object({{"type", "integer"},
+                                                                                              {"default", 4}})}})},
+                                   })},
+                     })},
            {"by_name",
             Json::object({
                 {"type", "object"},
@@ -545,8 +533,7 @@ TEST(StaticBinding, schema_defaults_optional_null_and_containers) {
             })},
        })},
   }));
-  const auto container_compiled =
-      oascpp::schema::compile_schema(container_schema_doc, container_schema_doc.root());
+  const auto container_compiled = oascpp::schema::compile_schema(container_schema_doc, container_schema_doc.root());
   ASSERT_TRUE(container_compiled.has_value());
 
   const auto input_doc = make_document(Json::object({
@@ -572,18 +559,16 @@ TEST(StaticBinding, openapi_document_decodes_all_entry_points_without_bindings) 
        Json::object({
            {"schemas",
             Json::object({
-                {"Item",
-                 Json::object({
-                     {"type", "object"},
-                     {"properties",
-                      Json::object({
-                          {"id", Json::object({{"type", "integer"}, {"readOnly", true}})},
-                          {"name", Json::object({{"type", "string"}, {"minLength", 1}})},
-                          {"tier", Json::object({{"type", "string"}, {"default", "standard"}})},
-                          {"secret", Json::object({{"type", "string"}, {"writeOnly", true}})},
-                      })},
-                     {"required", Json::array({"name"})},
-                 })},
+                {"Item", Json::object({
+                             {"type", "object"},
+                             {"properties", Json::object({
+                                                {"id", Json::object({{"type", "integer"}, {"readOnly", true}})},
+                                                {"name", Json::object({{"type", "string"}, {"minLength", 1}})},
+                                                {"tier", Json::object({{"type", "string"}, {"default", "standard"}})},
+                                                {"secret", Json::object({{"type", "string"}, {"writeOnly", true}})},
+                                            })},
+                             {"required", Json::array({"name"})},
+                         })},
             })},
        })},
       {"paths",
@@ -596,26 +581,24 @@ TEST(StaticBinding, openapi_document_decodes_all_entry_points_without_bindings) 
                      {"requestBody",
                       Json::object({
                           {"required", true},
-                          {"content",
-                           Json::object({
-                               {"application/json",
-                                Json::object({
-                                    {"schema", Json::object({{"$ref", "#/components/schemas/Item"}})},
-                                })},
-                           })},
+                          {"content", Json::object({
+                                          {"application/json",
+                                           Json::object({
+                                               {"schema", Json::object({{"$ref", "#/components/schemas/Item"}})},
+                                           })},
+                                      })},
                       })},
                      {"responses",
                       Json::object({
                           {"201",
                            Json::object({
                                {"description", "Created"},
-                               {"content",
-                                Json::object({
-                                    {"application/json",
-                                     Json::object({
-                                         {"schema", Json::object({{"$ref", "#/components/schemas/Item"}})},
-                                     })},
-                                })},
+                               {"content", Json::object({
+                                               {"application/json",
+                                                Json::object({
+                                                    {"schema", Json::object({{"$ref", "#/components/schemas/Item"}})},
+                                                })},
+                                           })},
                            })},
                       })},
                  })},
@@ -659,24 +642,23 @@ TEST(StaticBinding, openapi_document_decodes_all_entry_points_without_bindings) 
                           {"200",
                            Json::object({
                                {"description", "Event stream"},
-                               {"content",
-                                Json::object({
-                                    {"text/event-stream",
-                                     Json::object({
-                                         {"itemSchema",
-                                          Json::object({
-                                              {"type", "object"},
-                                              {"properties",
-                                               Json::object({
-                                                   {"seq", Json::object({{"type", "integer"}})},
-                                                   {"type", Json::object({{"type", "string"}})},
-                                                   {"internal_token",
-                                                    Json::object({{"type", "string"}, {"writeOnly", true}})},
-                                               })},
-                                              {"required", Json::array({"seq", "type"})},
-                                          })},
-                                     })},
-                                })},
+                               {"content", Json::object({
+                                               {"text/event-stream",
+                                                Json::object({
+                                                    {"itemSchema",
+                                                     Json::object({
+                                                         {"type", "object"},
+                                                         {"properties",
+                                                          Json::object({
+                                                              {"seq", Json::object({{"type", "integer"}})},
+                                                              {"type", Json::object({{"type", "string"}})},
+                                                              {"internal_token",
+                                                               Json::object({{"type", "string"}, {"writeOnly", true}})},
+                                                          })},
+                                                         {"required", Json::array({"seq", "type"})},
+                                                     })},
+                                                })},
+                                           })},
                            })},
                       })},
                  })},
@@ -815,8 +797,7 @@ TEST(StaticBinding, openapi_document_decodes_all_entry_points_without_bindings) 
   EXPECT_EQ(evt_by_route.value().seq, 42);
   EXPECT_EQ(evt_by_route.value().type, "heartbeat");
 
-  const auto evt_wo_doc =
-      make_document(Json::object({{"seq", 43}, {"type", "secret"}, {"internal_token", "tok_xyz"}}));
+  const auto evt_wo_doc = make_document(Json::object({{"seq", 43}, {"type", "secret"}, {"internal_token", "tok_xyz"}}));
   const auto evt_wo = stream_item_id->decode<StreamEventItem>(evt_wo_doc.root());
   ASSERT_FALSE(evt_wo.has_value());
   EXPECT_EQ(evt_wo.diagnostics().first_error_code(), oascpp::ErrorCode::object_write_only_property);

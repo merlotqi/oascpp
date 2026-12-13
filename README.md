@@ -174,6 +174,15 @@ if (!req) {
 }
 ```
 
+For the smallest end-to-end example, see
+[examples/quickstart](examples/quickstart). It loads a tiny OpenAPI document,
+resolves one `Target`, and decodes valid/invalid JSON inputs with static bindings.
+
+If your OpenAPI document has no `paths` and only declares reusable schemas, see
+[examples/quickstart/schema_only](examples/quickstart/schema_only). It uses
+`Document::schema_target("SchemaName")` instead of resolving an operation and
+request body.
+
 The `user_registration` example shows the full flow, including binding
 registration, validation options, and case-driven inputs. See
 [examples/user_registration](examples/user_registration).

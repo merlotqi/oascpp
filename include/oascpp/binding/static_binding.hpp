@@ -12,7 +12,6 @@
 #include <cmath>
 #include <cstddef>
 #include <limits>
-#include <map>
 #include <oascpp/binding/detail/decode_helpers.hpp>
 #include <oascpp/binding/detail/traits.hpp>
 #include <oascpp/binding/types.hpp>
@@ -26,7 +25,6 @@
 #include <string_view>
 #include <tuple>
 #include <type_traits>
-#include <unordered_map>
 #include <utility>
 #include <variant>
 #include <vector>
