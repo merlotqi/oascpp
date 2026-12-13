@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <limits>
 #include <oascpp/document_builder.hpp>
 #include <variant>
@@ -83,6 +84,55 @@ std::string_view keyword_for_error(ErrorCode code) noexcept {
 }
 
 }  // namespace
+
+std::string format_number(NumberView number) {
+  if (number.is_integer) {
+    if (number.is_unsigned) {
+      return std::to_string(number.as_unsigned);
+    }
+    return std::to_string(number.as_signed);
+  }
+  char buffer[64];
+  const int written = std::snprintf(buffer, sizeof(buffer), "%.15g", number.as_real);
+  if (written <= 0) {
+    return "0";
+  }
+  const std::size_t length =
+      static_cast<std::size_t>(written) < sizeof(buffer) ? static_cast<std::size_t>(written) : sizeof(buffer) - 1;
+  return std::string(buffer, length);
+}
+
+std::string format_type_mask(std::uint8_t types) {
+  std::string out;
+  const auto append = [&out](std::string_view name) {
+    if (!out.empty()) {
+      out.append(" | ");
+    }
+    out.append(name.data(), name.size());
+  };
+  if ((types & type_bit_null) != 0) {
+    append("null");
+  }
+  if ((types & type_bit_boolean) != 0) {
+    append("boolean");
+  }
+  if ((types & type_bit_object) != 0) {
+    append("object");
+  }
+  if ((types & type_bit_array) != 0) {
+    append("array");
+  }
+  if ((types & type_bit_number) != 0) {
+    append("number");
+  }
+  if ((types & type_bit_string) != 0) {
+    append("string");
+  }
+  if ((types & type_bit_integer) != 0) {
+    append("integer");
+  }
+  return out;
+}
 
 [[nodiscard]] SchemaId ValidationRun::find_property(const SchemaRun& run, std::string_view key) const {
   // The compiler sorts `properties` with more than one entry; a linear scan
@@ -246,7 +296,8 @@ bool ValidationRun::check_element(SchemaId id, ValueView value, std::size_t inde
   return distance <= tolerance;
 }
 
-void ValidationRun::add(bool record_errors, ErrorCode code, const char* message) {
+void ValidationRun::add(bool record_errors, ErrorCode code, const char* message, std::string expected,
+                        std::string actual) {
   if (!record_errors) {
     return;
   }
@@ -258,7 +309,13 @@ void ValidationRun::add(bool record_errors, ErrorCode code, const char* message)
   }
   ValidationError error;
   error.code = code;
+  const std::string_view keyword = keyword_for_error(code);
+  if (!keyword.empty()) {
+    error.keyword.assign(keyword.data(), keyword.size());
+  }
   error.message = message;
+  error.expected = std::move(expected);
+  error.actual = std::move(actual);
   for (const LocationToken& token : instance_tokens_) {
     if (token.is_index) {
       error.instance_path.push_index(token.index);
@@ -269,7 +326,6 @@ void ValidationRun::add(bool record_errors, ErrorCode code, const char* message)
   if (!schema_stack_.empty()) {
     const SchemaNode& current_node = schema_.node(schema_stack_.back());
     error.schema_path = make_schema_path(schema_.schema_path(current_node));
-    const std::string_view keyword = keyword_for_error(code);
     if (!keyword.empty()) {
       error.schema_path.push_key(keyword);
     }

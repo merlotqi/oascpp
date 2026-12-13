@@ -28,6 +28,10 @@ namespace detail {
 
 [[nodiscard]] std::size_t utf8_length(std::string_view text) noexcept;
 
+// Cold-path diagnostic formatters; called only when record_errors is true.
+[[nodiscard]] std::string format_number(NumberView number);
+[[nodiscard]] std::string format_type_mask(std::uint8_t types);
+
 // Builds the Standard Output Format tree from one evaluation pass.
 [[nodiscard]] OutputNode build_output_tree(const ValidationResult& result, const std::vector<Annotation>& annotations);
 
@@ -71,7 +75,7 @@ class ValidationRun {
   bool check_element(SchemaId id, ValueView value, std::size_t index, bool record_errors);
   [[nodiscard]] ValueView make_string_view(std::string_view text);
   [[nodiscard]] bool is_multiple_of(NumberView value, NumberView divisor) const;
-  void add(bool record_errors, ErrorCode code, const char* message);
+  void add(bool record_errors, ErrorCode code, const char* message, std::string expected = {}, std::string actual = {});
 
   // $dynamicRef dispatch: outermost resource first, then inward.
   [[nodiscard]] SchemaId resolve_dynamic_ref(const SchemaNode& node) const;

@@ -59,13 +59,83 @@ std::string ErrorPath::to_string() const {
   return out;
 }
 
+std::string ValidationError::to_string() const {
+  std::string out = instance_path.empty() ? std::string("/") : instance_path.to_string();
+  out.append(": ");
+  if (!keyword.empty()) {
+    out.push_back('[');
+    out.append(keyword);
+    out.append("] ");
+  }
+  if (!message.empty()) {
+    out.append(message);
+  } else {
+    const std::string_view fallback = oascpp::to_string(code);
+    out.append(fallback.data(), fallback.size());
+  }
+  if (!expected.empty() && !actual.empty()) {
+    out.append(" (expected ");
+    out.append(expected);
+    out.append(", got ");
+    out.append(actual);
+    out.push_back(')');
+  } else if (!expected.empty()) {
+    out.append(" (expected ");
+    out.append(expected);
+    out.push_back(')');
+  } else if (!actual.empty()) {
+    out.append(" (got ");
+    out.append(actual);
+    out.push_back(')');
+  }
+  return out;
+}
+
 // A skipped assertion makes the result unusable as a pass, even when no error
 // was recorded (e.g. an applicable pattern without a matcher).
 bool ValidationResult::ok() const noexcept { return valid_ && complete_; }
 
 ValidationResult::operator bool() const noexcept { return ok(); }
 
+ValidationStatus ValidationResult::status() const noexcept {
+  if (!valid_) {
+    return ValidationStatus::invalid;
+  }
+  if (!complete_) {
+    return ValidationStatus::incomplete;
+  }
+  return ValidationStatus::valid;
+}
+
 bool ValidationResult::complete() const noexcept { return complete_; }
+
+std::string ValidationResult::summary(std::size_t max_errors) const {
+  switch (status()) {
+    case ValidationStatus::valid:
+      return "valid";
+    case ValidationStatus::incomplete:
+      return "incomplete (missing pattern_matcher or format_checker)";
+    case ValidationStatus::invalid:
+      break;
+  }
+  if (errors_.empty() || max_errors == 0) {
+    return "invalid";
+  }
+  std::string out;
+  const std::size_t count = errors_.size() < max_errors ? errors_.size() : max_errors;
+  for (std::size_t i = 0; i < count; ++i) {
+    if (i > 0) {
+      out.push_back('\n');
+    }
+    out.append(errors_[i].to_string());
+  }
+  if (errors_.size() > max_errors) {
+    out.append("\n... and ");
+    out.append(std::to_string(errors_.size() - max_errors));
+    out.append(" more error(s)");
+  }
+  return out;
+}
 
 std::size_t ValidationResult::error_count() const noexcept { return errors_.size(); }
 

@@ -145,25 +145,40 @@ bool ValidationRun::check_number(const SchemaNode& node, ValueView instance, boo
   const auto compare = [&value](const NumberView& bound) { return oascpp::detail::compare_numbers(value, bound); };
   bool ok = true;
   if (has_keyword(node.present, Keyword::minimum) && compare(node.minimum) == oascpp::detail::NumberOrder::less) {
-    add(record_errors, ErrorCode::numeric_minimum, "value is below the minimum");
+    if (record_errors) {
+      add(true, ErrorCode::numeric_minimum, "value is below the minimum", ">= " + format_number(node.minimum),
+          format_number(value));
+    }
     ok = false;
   }
   if (has_keyword(node.present, Keyword::maximum) && compare(node.maximum) == oascpp::detail::NumberOrder::greater) {
-    add(record_errors, ErrorCode::numeric_maximum, "value is above the maximum");
+    if (record_errors) {
+      add(true, ErrorCode::numeric_maximum, "value is above the maximum", "<= " + format_number(node.maximum),
+          format_number(value));
+    }
     ok = false;
   }
   if (has_keyword(node.present, Keyword::exclusive_minimum) &&
       compare(node.exclusive_minimum) != oascpp::detail::NumberOrder::greater) {
-    add(record_errors, ErrorCode::numeric_exclusive_minimum, "value is not above the exclusive minimum");
+    if (record_errors) {
+      add(true, ErrorCode::numeric_exclusive_minimum, "value is not above the exclusive minimum",
+          "> " + format_number(node.exclusive_minimum), format_number(value));
+    }
     ok = false;
   }
   if (has_keyword(node.present, Keyword::exclusive_maximum) &&
       compare(node.exclusive_maximum) != oascpp::detail::NumberOrder::less) {
-    add(record_errors, ErrorCode::numeric_exclusive_maximum, "value is not below the exclusive maximum");
+    if (record_errors) {
+      add(true, ErrorCode::numeric_exclusive_maximum, "value is not below the exclusive maximum",
+          "< " + format_number(node.exclusive_maximum), format_number(value));
+    }
     ok = false;
   }
   if (has_keyword(node.present, Keyword::multiple_of) && !is_multiple_of(value, node.multiple_of)) {
-    add(record_errors, ErrorCode::numeric_multiple_of, "value is not a multiple");
+    if (record_errors) {
+      add(true, ErrorCode::numeric_multiple_of, "value is not a multiple",
+          "multiple of " + format_number(node.multiple_of), format_number(value));
+    }
     ok = false;
   }
   return ok;
@@ -178,11 +193,17 @@ bool ValidationRun::check_string(const SchemaNode& node, ValueView instance, boo
   if (has_keyword(node.present, Keyword::min_length) || has_keyword(node.present, Keyword::max_length)) {
     const std::size_t length = utf8_length(value);
     if (has_keyword(node.present, Keyword::min_length) && length < node.min_length) {
-      add(record_errors, ErrorCode::string_min_length, "string is too short");
+      if (record_errors) {
+        add(true, ErrorCode::string_min_length, "string is too short", "length >= " + std::to_string(node.min_length),
+            std::to_string(length));
+      }
       ok = false;
     }
     if (has_keyword(node.present, Keyword::max_length) && length > node.max_length) {
-      add(record_errors, ErrorCode::string_max_length, "string is too long");
+      if (record_errors) {
+        add(true, ErrorCode::string_max_length, "string is too long", "length <= " + std::to_string(node.max_length),
+            std::to_string(length));
+      }
       ok = false;
     }
   }
@@ -226,11 +247,17 @@ bool ValidationRun::check_array(const SchemaNode& node, ValueView instance, bool
   const std::size_t size = instance.size();
   bool ok = true;
   if (has_keyword(node.present, Keyword::min_items) && size < node.min_items) {
-    add(record_errors, ErrorCode::array_min_items, "array has too few items");
+    if (record_errors) {
+      add(true, ErrorCode::array_min_items, "array has too few items", "items >= " + std::to_string(node.min_items),
+          std::to_string(size));
+    }
     ok = false;
   }
   if (has_keyword(node.present, Keyword::max_items) && size > node.max_items) {
-    add(record_errors, ErrorCode::array_max_items, "array has too many items");
+    if (record_errors) {
+      add(true, ErrorCode::array_max_items, "array has too many items", "items <= " + std::to_string(node.max_items),
+          std::to_string(size));
+    }
     ok = false;
   }
   if (has_keyword(node.present, Keyword::unique_items) && size > 1) {

@@ -224,14 +224,36 @@ class ErrorPath {
   std::vector<Token> tokens_;
 };
 
+/** @brief Three-state verdict for a validation pass. */
+enum class ValidationStatus : std::uint8_t {
+  valid = 0,
+  invalid = 1,
+  incomplete = 2,
+};
+
+[[nodiscard]] constexpr std::string_view to_string(ValidationStatus status) noexcept {
+  switch (status) {
+    case ValidationStatus::valid:
+      return "valid";
+    case ValidationStatus::invalid:
+      return "invalid";
+    case ValidationStatus::incomplete:
+      return "incomplete";
+  }
+  return "unknown";
+}
+
 /** @brief One diagnostic: stable code, instance/schema pointers and informational text. */
 struct ValidationError {
   ErrorCode code = ErrorCode::none;
   ErrorPath instance_path;
   ErrorPath schema_path;
+  std::string keyword;
   std::string message;
   std::string expected;
   std::string actual;
+
+  [[nodiscard]] std::string to_string() const;
 };
 
 /**
@@ -247,8 +269,12 @@ class ValidationResult {
   /** @brief True only when no failure was found and all applicable assertions ran. */
   [[nodiscard]] bool ok() const noexcept;
   explicit operator bool() const noexcept;
+  /** @brief Three-state verdict: invalid overrides incomplete. */
+  [[nodiscard]] ValidationStatus status() const noexcept;
   /** @brief False when an applicable assertion could not run, e.g. no pattern matcher. */
   [[nodiscard]] bool complete() const noexcept;
+  /** @brief Human-readable summary of the validation verdict and up to @p max_errors diagnostics. */
+  [[nodiscard]] std::string summary(std::size_t max_errors = 5) const;
 
   [[nodiscard]] std::size_t error_count() const noexcept;
   [[nodiscard]] bool empty() const noexcept;

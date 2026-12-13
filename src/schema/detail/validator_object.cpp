@@ -86,11 +86,17 @@ bool ValidationRun::check_object(const SchemaNode& node, ValueView instance, boo
   const std::size_t size = instance.size();
   bool ok = true;
   if (has_keyword(node.present, Keyword::min_properties) && size < node.min_properties) {
-    add(record_errors, ErrorCode::object_min_properties, "object has too few properties");
+    if (record_errors) {
+      add(true, ErrorCode::object_min_properties, "object has too few properties",
+          "properties >= " + std::to_string(node.min_properties), std::to_string(size));
+    }
     ok = false;
   }
   if (has_keyword(node.present, Keyword::max_properties) && size > node.max_properties) {
-    add(record_errors, ErrorCode::object_max_properties, "object has too many properties");
+    if (record_errors) {
+      add(true, ErrorCode::object_max_properties, "object has too many properties",
+          "properties <= " + std::to_string(node.max_properties), std::to_string(size));
+    }
     ok = false;
   }
 
@@ -173,11 +179,13 @@ bool ValidationRun::check_object(const SchemaNode& node, ValueView instance, boo
         if (options_.access_mode == AccessMode::response && property_has_access_flag(node, name, "writeOnly")) {
           continue;
         }
-        LocationToken token;
-        token.key = name;
-        instance_tokens_.push_back(token);
-        add(record_errors, ErrorCode::object_required, "required property is missing");
-        instance_tokens_.pop_back();
+        if (record_errors) {
+          LocationToken token;
+          token.key = name;
+          instance_tokens_.push_back(token);
+          add(true, ErrorCode::object_required, "required property is missing", "present", "missing");
+          instance_tokens_.pop_back();
+        }
         ok = false;
       }
     }
@@ -191,11 +199,13 @@ bool ValidationRun::check_object(const SchemaNode& node, ValueView instance, boo
         if (options_.access_mode == AccessMode::response && property_has_access_flag(node, name, "writeOnly")) {
           continue;
         }
-        LocationToken token;
-        token.key = name;
-        instance_tokens_.push_back(token);
-        add(record_errors, ErrorCode::object_required, "required property is missing");
-        instance_tokens_.pop_back();
+        if (record_errors) {
+          LocationToken token;
+          token.key = name;
+          instance_tokens_.push_back(token);
+          add(true, ErrorCode::object_required, "required property is missing", "present", "missing");
+          instance_tokens_.pop_back();
+        }
         ok = false;
       }
     }

@@ -306,7 +306,10 @@ bool ValidationRun::check_node(const SchemaNode& node, ValueView instance, bool 
   }
 
   if (node.types != 0 && !type_matches(node.types, instance)) {
-    add(record_errors, ErrorCode::type_mismatch, "type does not match");
+    if (record_errors) {
+      add(true, ErrorCode::type_mismatch, "type does not match", format_type_mask(node.types),
+          std::string(to_string(instance.type())));
+    }
     return false;
   }
 
