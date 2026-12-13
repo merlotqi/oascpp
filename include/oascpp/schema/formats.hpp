@@ -19,10 +19,12 @@
 
 namespace oascpp::schema {
 
+/** @brief Predicate that returns true when a string is a valid regular expression. */
+using RegexValidator = std::function<bool(std::string_view)>;
+
 // `regex_validator` decides the `regex` format; pass is_valid_std_regex() from
 // std_regex.hpp when std::regex is acceptable, or leave it empty to accept all.
-[[nodiscard]] inline FormatChecker make_default_format_checker(
-    std::function<bool(std::string_view)> regex_validator = {}) {
+[[nodiscard]] inline FormatChecker make_default_format_checker(RegexValidator regex_validator = RegexValidator()) {
   return [regex_validator = std::move(regex_validator)](std::string_view format, std::string_view value) {
     if (format == "date") {
       return detail::is_valid_date(value);
@@ -68,6 +70,19 @@ namespace oascpp::schema {
     }
     return true;
   };
+}
+
+/**
+ * @brief Returns ValidationOptions with standard format checking enabled, without <regex>.
+ * @note Does not set pattern_matcher; schemas using `pattern` will report
+ *       ValidationStatus::incomplete unless a matcher is also supplied.
+ */
+[[nodiscard]] inline ValidationOptions make_format_validation_options(
+    RegexValidator regex_validator = RegexValidator()) {
+  ValidationOptions opts;
+  opts.format_checker = make_default_format_checker(std::move(regex_validator));
+  opts.format_assertion = true;
+  return opts;
 }
 
 }  // namespace oascpp::schema
