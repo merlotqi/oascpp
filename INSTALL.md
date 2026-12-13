@@ -109,6 +109,31 @@ endif()
 For yaml-cpp, link the target exported by your installation, commonly
 `yaml-cpp::yaml-cpp` or `yaml-cpp`.
 
+## Error handling
+
+`Error::code` and `ValidationError::code` are `std::error_code`. Include the
+domain header for the enums you compare against:
+
+```cpp
+#include <oascpp/error.hpp>              // CoreError, ErrorCondition
+#include <oascpp/schema/error.hpp>       // schema::SchemaError
+#include <oascpp/openapi/error.hpp>      // openapi::OpenApiError
+#include <oascpp/binding/error.hpp>      // BindingError
+```
+
+Domain enums convert implicitly to `std::error_code`. For coarse checks across
+domains, compare against `ErrorCondition`:
+
+```cpp
+if (result.error().code == oascpp::ErrorCondition::validation_error) {
+  // handle any schema validation failure
+}
+```
+
+User-defined `std::error_category` values returned from `bind_custom()` pass
+through `DecodeResult<T>` unchanged, so application-specific error domains do
+not need to be registered in oascpp.
+
 ## Recommended include pattern
 
 ```cpp
@@ -119,7 +144,8 @@ For yaml-cpp, link the target exported by your installation, commonly
 ```
 
 Include only what you need. The umbrella headers are convenience entry points,
-not requirements.
+not requirements. For explicit error-code checks, include the relevant
+`error.hpp` header listed above.
 
 ## License
 

@@ -5,6 +5,32 @@ version headings mark development milestones rather than tagged releases.
 
 ## [Unreleased]
 
+### Added
+
+- **Quickstart examples (`examples/quickstart`, `examples/quickstart_schema_only`)** —
+  minimal end-to-end examples for the two supported entry paths: resolve a
+  request `Target` from an OpenAPI operation, or resolve a component schema
+  directly with `Document::schema_target()` when a document has no `paths`.
+  Both use static bindings and valid/invalid JSON fixtures.
+- **Phase 1 ergonomic API** — `ValidationStatus` (`valid` / `invalid` /
+  `incomplete`), `ValidationError::keyword` / `to_string()`,
+  `ValidationResult::summary()`, `Result<T>` / `DecodeResult<T>` pointer and
+  monadic accessors, `Bindings::verify<T>()`, unified `field()` /
+  `variant_case()` descriptors, `make_format_validation_options()` /
+  `make_strict_validation_options()`, one-step adapter loaders
+  (`load_schema()`, `load_openapi()`), and reusable `openapi::Target` /
+  `OperationView` handles with document-level default options.
+- **Phase 2 encapsulation** — read-only `SchemaView` facade over compiled
+  schemas, pimpl'd `SchemaCompileSession`, `CompiledSchema` shared ownership of
+  source documents, private `ValidationResult` mutators behind
+  `detail::ValidationResultAccess`, and non-throwing
+  `DocumentBuilder::try_append()` / `try_append_member()`.
+- **Domain-specific error model** — `std::error_code`-based errors with
+  `CoreError`, `schema::SchemaError`, `openapi::OpenApiError`, `BindingError`,
+  and coarse `ErrorCondition` categories. User-defined `std::error_category`
+  values returned from `bind_custom()` now pass through `DecodeResult<T>` to
+  `ValidationError::code` unchanged.
+
 ### Changed
 
 - **Renamed `Kind`-named identifiers to `Type`** — `ValueKind` is now
@@ -14,6 +40,15 @@ version headings mark development milestones rather than tagged releases.
   `ReferenceKind` → `ReferenceType`, `ApiSpecKind` → `ApiSpecType`). This is a
   source-breaking rename for callers of the public API; JSON property names such
   as `"kind"` in example documents are unchanged.
+- **OpenAPI validation/decode API is now target-centric** — the combinatorial
+  `Document::validate_*` / `decode_*` overload families were replaced by
+  `OperationView`, `Target`, `schema_target()`, and `Target::validate()` /
+  `Target::decode<T>()`. Resolve once at startup, reuse per request.
+- **Error codes are now `std::error_code`** — `Error::code`,
+  `ValidationError::code`, and `ValidationResult::first_error_code()` no longer
+  use the removed global `ErrorCode` enum. Branch on domain enums such as
+  `schema::SchemaError::type_mismatch` or on `ErrorCondition` categories.
+  This is a source-breaking change for callers that compared against `ErrorCode`.
 
 ## [0.9.0] - 2026-12-12
 

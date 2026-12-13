@@ -19,10 +19,14 @@ permissions for this repository.
 
 | Runner | Compiler | Build type | Checks |
 | --- | --- | --- | --- |
-| `ubuntu-latest` | GCC | Debug | `oascpp_tests` + both examples |
-| `ubuntu-latest` | Clang | Debug | `oascpp_tests` + both examples |
-| `macos-latest` | AppleClang | Debug | `oascpp_tests` + both examples |
-| `windows-latest` | MSVC | Debug | `oascpp_tests` + both examples |
+| `ubuntu-latest` | GCC | Debug | `oascpp_tests` + all example targets |
+| `ubuntu-latest` | Clang | Debug | `oascpp_tests` + all example targets |
+| `macos-latest` | AppleClang | Debug | `oascpp_tests` + all example targets |
+| `windows-latest` | MSVC | Debug | `oascpp_tests` + all example targets |
+
+Example targets are `oascpp_example_quickstart`,
+`oascpp_example_quickstart_schema_only`, `oascpp_example_petstore`, and
+`oascpp_example_user_registration`.
 
 Configure and test commands are deliberately close to the local workflow in
 [BUILD.md](BUILD.md):

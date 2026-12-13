@@ -59,6 +59,8 @@ different option sets.
 | --- | --- |
 | `oascpp` | Static library; alias `oascpp::oascpp` |
 | `oascpp_tests` | Unit tests; registered when `OASCPP_BUILD_TESTS=ON` |
+| `oascpp_example_quickstart` | Minimal operation-based `Target` example |
+| `oascpp_example_quickstart_schema_only` | Minimal component-schema-only `Target` example |
 | `oascpp_example_petstore` | Petstore example runner |
 | `oascpp_example_user_registration` | Validate-and-decode example runner |
 | `oascpp_conformance_tests` | Optional official `draft2020-12` runner |
@@ -78,13 +80,22 @@ ctest --test-dir build -R oascpp_example --output-on-failure
 Or run one example directly from the repository root:
 
 ```sh
+./build/examples/oascpp_example_quickstart \
+  examples/quickstart/openapi.json \
+  examples/quickstart/data
+
+./build/examples/oascpp_example_quickstart_schema_only \
+  examples/quickstart_schema_only/openapi.json \
+  examples/quickstart_schema_only/data
+
 ./build/examples/oascpp_example_user_registration \
   examples/user_registration/openapi.json \
   examples/user_registration/data
 ```
 
 Each example directory contains an `openapi.json`, a `data/` directory, and a
-`main.cpp` runner.
+`main.cpp` runner. The schema-only quickstart is a sibling directory,
+`examples/quickstart_schema_only/`, and is registered as a separate CTest target.
 
 ## Conformance tests
 

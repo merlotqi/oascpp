@@ -45,7 +45,8 @@ content negotiation, security-scheme evaluation, and arbitrary-precision arithme
 - `Result<T>` for cold fallible calls (with `operator->`, `operator*`, `value_or`, `map`);
   accumulating `ValidationResult` for hot paths with three-state `ValidationStatus`
   (`valid` / `invalid` / `incomplete`) and `ValidationResult::summary()`.
-- JSON Pointer escaping helpers and stable `ErrorCode` values.
+- JSON Pointer escaping helpers and `std::error_code`-based diagnostics with
+  per-domain error enums.
 
 ### JSON Schema
 
@@ -53,6 +54,9 @@ content negotiation, security-scheme evaluation, and arbitrary-precision arithme
   dialect behavior is data-driven, not a second compiler.
 - Owning `schema::Schema::compile()` for standalone schema validation and
   incremental `SchemaCompileSession` with memoised nodes and multiple entry points.
+- Read-only `SchemaView` facade (`property()`, `item()`, `default_value()`,
+  `source()`, type hints) over a shared-ownership `CompiledSchema`; internal SoA
+  storage and compiler passes stay behind `oascpp::schema::detail`.
 - Compile-time `$ref` resolution with legal cycles, anchors, dynamic anchors,
   `$dynamicRef`, and runtime dynamic scope.
 - Per-resource dialect and vocabulary selection, extension vocabularies, and
@@ -103,6 +107,31 @@ content negotiation, security-scheme evaluation, and arbitrary-precision arithme
 Both are opt-in and self-detecting, and provide `parse()`, `try_parse()`, and
 one-step `load_schema()` / `load_openapi()` loaders. Without the third-party
 header, the adapter compiles to nothing.
+
+## Error model
+
+Errors use `std::error_code` with domain-specific enums:
+
+| Header | Enum | Domain |
+| --- | --- | --- |
+| [`oascpp/error.hpp`](include/oascpp/error.hpp) | `CoreError` | parsing, arena shape, invalid values, depth/cycle limits |
+| [`oascpp/schema/error.hpp`](include/oascpp/schema/error.hpp) | `schema::SchemaError` | schema compilation and keyword validation |
+| [`oascpp/openapi/error.hpp`](include/oascpp/openapi/error.hpp) | `openapi::OpenApiError` | operation / media type / response resolution |
+| [`oascpp/binding/error.hpp`](include/oascpp/binding/error.hpp) | `BindingError` | binding registration and decode |
+
+`Error::code` and `ValidationError::code` are `std::error_code`; the enums
+convert implicitly through `make_error_code()` and `std::is_error_code_enum`.
+Use `ErrorCondition` for coarse matching across domains:
+
+```cpp
+if (result.error().code == oascpp::ErrorCondition::validation_error) {
+  // Any schema validation failure, regardless of the exact keyword.
+}
+```
+
+Custom error categories are preserved. A `bind_custom<T>()` callback may return
+`Error{my_category_code, "..."}`, and the same `std::error_code` reaches
+`DecodeResult<T>` and `ValidationError::code`.
 
 ## Quick start
 
@@ -179,7 +208,7 @@ For the smallest end-to-end example, see
 resolves one `Target`, and decodes valid/invalid JSON inputs with static bindings.
 
 If your OpenAPI document has no `paths` and only declares reusable schemas, see
-[examples/quickstart/schema_only](examples/quickstart/schema_only). It uses
+[examples/quickstart_schema_only](examples/quickstart_schema_only). It uses
 `Document::schema_target("SchemaName")` instead of resolving an operation and
 request body.
 
