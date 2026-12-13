@@ -9,7 +9,9 @@
 #include <oascpp/binding.hpp>
 #include <oascpp/document_builder.hpp>
 #include <oascpp/openapi/openapi.hpp>
+#include <oascpp/schema/presets.hpp>
 #include <oascpp/schema/schema.hpp>
+#include <oascpp/schema/std_regex.hpp>
 #include <string_view>
 
 namespace {
@@ -286,11 +288,52 @@ void require(bool condition, const char* what) {
   }
 }
 
+oascpp::ParsedDocument build_pattern_schema_doc() {
+  DocumentBuilder b;
+  const auto root = b.make_object();
+  b.append_member(root, "type", b.make_string("object"));
+
+  const auto props = b.make_object();
+  const auto code = add_type_schema(b, "string");
+  b.append_member(code, "pattern", b.make_string("^[A-Z]{3}-[0-9]{4}$"));
+  b.append_member(props, "code", code);
+
+  const auto slug = add_type_schema(b, "string");
+  b.append_member(slug, "pattern", b.make_string("^[a-z0-9]+(?:-[a-z0-9]+)*$"));
+  b.append_member(props, "slug", slug);
+
+  const auto phone = add_type_schema(b, "string");
+  b.append_member(phone, "pattern", b.make_string("^\\+[1-9][0-9]{7,14}$"));
+  b.append_member(props, "phone", phone);
+
+  b.append_member(root, "properties", props);
+  const auto required = b.make_array();
+  b.append(required, b.make_string("code"));
+  b.append(required, b.make_string("slug"));
+  b.append(required, b.make_string("phone"));
+  b.append_member(root, "required", required);
+  b.append_member(root, "additionalProperties", b.make_boolean(false));
+  return b.finish();
+}
+
+oascpp::ParsedDocument build_pattern_instance_doc() {
+  DocumentBuilder b;
+  const auto root = b.make_object();
+  b.append_member(root, "code", b.make_string("ORD-2026"));
+  b.append_member(root, "slug", b.make_string("fast-hot-path-v1"));
+  b.append_member(root, "phone", b.make_string("+14155550199"));
+  return b.finish();
+}
+
 struct BenchFixtures {
   oascpp::schema::Schema small_schema;
   oascpp::ParsedDocument small_instance;
   oascpp::schema::Schema wide_schema;
   oascpp::ParsedDocument wide_instance;
+  oascpp::schema::Schema pattern_schema;
+  oascpp::ParsedDocument pattern_instance;
+  oascpp::schema::ValidationOptions pattern_uncompiled_opts;
+  oascpp::schema::ValidationOptions pattern_precompiled_opts;
   oascpp::ParsedDocument user_instance;
   oascpp::Bindings bindings;
   oascpp::openapi::Document api;
@@ -308,6 +351,17 @@ struct BenchFixtures {
     wide_schema = std::move(wide_res).value();
     wide_instance = build_32_props_instance_doc();
     require(wide_schema.validate(wide_instance.root()).ok(), "validate 32-props instance");
+
+    auto pat_res = oascpp::schema::Schema::compile(build_pattern_schema_doc());
+    require(pat_res.has_value(), "compile pattern schema");
+    pattern_schema = std::move(pat_res).value();
+    pattern_instance = build_pattern_instance_doc();
+    pattern_uncompiled_opts = oascpp::schema::make_strict_validation_options();
+    pattern_precompiled_opts = oascpp::schema::make_strict_validation_options(pattern_schema.compiled());
+    require(pattern_schema.validate(pattern_instance.root(), pattern_uncompiled_opts).ok(),
+            "validate pattern instance (uncompiled)");
+    require(pattern_schema.validate(pattern_instance.root(), pattern_precompiled_opts).ok(),
+            "validate pattern instance (precompiled)");
 
     user_instance = build_bench_user_instance_doc();
     require(bindings
@@ -399,8 +453,52 @@ void BM_OpenApiDecodeRequestStatic(benchmark::State& state) {
   }
 }
 
+void BM_ValidatePatternUncompiled(benchmark::State& state) {
+  const auto& f = fixtures();
+  const auto root = f.pattern_instance.root();
+  const bool count_allocs = (state.threads() == 1);
+  if (count_allocs) {
+    g_alloc_count.store(0, std::memory_order_relaxed);
+    g_alloc_bytes.store(0, std::memory_order_relaxed);
+    g_counting_allocs.store(true, std::memory_order_relaxed);
+  }
+  for (auto _ : state) {
+    auto res = f.pattern_schema.validate(root, f.pattern_uncompiled_opts);
+    benchmark::DoNotOptimize(res);
+  }
+  if (count_allocs) {
+    g_counting_allocs.store(false, std::memory_order_relaxed);
+    const double iters = state.iterations() > 0 ? static_cast<double>(state.iterations()) : 1.0;
+    state.counters["allocs/op"] = static_cast<double>(g_alloc_count.load(std::memory_order_relaxed)) / iters;
+    state.counters["bytes/op"] = static_cast<double>(g_alloc_bytes.load(std::memory_order_relaxed)) / iters;
+  }
+}
+
+void BM_ValidatePatternPrecompiled(benchmark::State& state) {
+  const auto& f = fixtures();
+  const auto root = f.pattern_instance.root();
+  const bool count_allocs = (state.threads() == 1);
+  if (count_allocs) {
+    g_alloc_count.store(0, std::memory_order_relaxed);
+    g_alloc_bytes.store(0, std::memory_order_relaxed);
+    g_counting_allocs.store(true, std::memory_order_relaxed);
+  }
+  for (auto _ : state) {
+    auto res = f.pattern_schema.validate(root, f.pattern_precompiled_opts);
+    benchmark::DoNotOptimize(res);
+  }
+  if (count_allocs) {
+    g_counting_allocs.store(false, std::memory_order_relaxed);
+    const double iters = state.iterations() > 0 ? static_cast<double>(state.iterations()) : 1.0;
+    state.counters["allocs/op"] = static_cast<double>(g_alloc_count.load(std::memory_order_relaxed)) / iters;
+    state.counters["bytes/op"] = static_cast<double>(g_alloc_bytes.load(std::memory_order_relaxed)) / iters;
+  }
+}
+
 BENCHMARK(BM_ValidateSmallObject);
 BENCHMARK(BM_Validate32PropsObject);
+BENCHMARK(BM_ValidatePatternUncompiled)->Threads(1)->Threads(4);
+BENCHMARK(BM_ValidatePatternPrecompiled)->Threads(1)->Threads(4);
 BENCHMARK(BM_DecodeDynamicBindings);
 BENCHMARK(BM_DecodeStaticBindings);
 BENCHMARK(BM_OpenApiDecodeRequestDynamic);

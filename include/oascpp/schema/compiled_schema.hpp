@@ -134,6 +134,13 @@ class CompiledSchema {
   [[nodiscard]] bool has_unevaluated_keywords() const noexcept { return has_unevaluated_keywords_; }
   [[nodiscard]] bool has_access_keywords() const noexcept { return has_access_keywords_; }
 
+  /**
+   * @brief Returns all unique regex patterns referenced by `pattern` and
+   *        `patternProperties` across every node in this graph, sorted and deduplicated.
+   * @note Returned views borrow from this graph's immutable text pool.
+   */
+  [[nodiscard]] std::vector<std::string_view> patterns() const;
+
   [[nodiscard]] std::uint16_t vocabularies() const noexcept { return vocabularies_; }
   [[nodiscard]] bool has_vocabulary(std::uint16_t bit) const noexcept { return (vocabularies_ & bit) != 0; }
 

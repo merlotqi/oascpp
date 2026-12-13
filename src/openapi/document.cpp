@@ -252,12 +252,14 @@ ValidationResult Target::validate(ValueView instance) const {
   return schema::validate(doc_->schemas(), schema_id_, instance, doc_->default_validation_options(default_access_));
 }
 
-ValidationResult Target::validate(ValueView instance, schema::ValidationOptions options) const {
+ValidationResult Target::validate(ValueView instance, const schema::ValidationOptions& options) const {
   if (!valid()) {
     return make_error_result(Error{oascpp::schema::SchemaError::schema_invalid, "OpenAPI target is not valid"});
   }
-  if (options.access_mode == schema::AccessMode::none) {
-    options.access_mode = default_access_;
+  if (options.access_mode == schema::AccessMode::none && default_access_ != schema::AccessMode::none) {
+    schema::ValidationOptions effective = options;
+    effective.access_mode = default_access_;
+    return schema::validate(doc_->schemas(), schema_id_, instance, effective);
   }
   return schema::validate(doc_->schemas(), schema_id_, instance, options);
 }

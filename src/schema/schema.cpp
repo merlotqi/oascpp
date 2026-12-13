@@ -36,12 +36,12 @@ const ParsedDocument& Schema::document() const noexcept { return compiled_.docum
 
 ValueView Schema::root() const noexcept { return compiled_.document().root(); }
 
-ValidationResult Schema::validate(ValueView instance, ValidationOptions options) const {
-  return schema::validate(compiled_, instance, std::move(options));
+ValidationResult Schema::validate(ValueView instance, const ValidationOptions& options) const {
+  return schema::validate(compiled_, instance, options);
 }
 
-EvaluationResult Schema::evaluate(ValueView instance, ValidationOptions options) const {
-  return schema::evaluate(compiled_, instance, std::move(options));
+EvaluationResult Schema::evaluate(ValueView instance, const ValidationOptions& options) const {
+  return schema::evaluate(compiled_, instance, options);
 }
 
 }  // namespace oascpp::schema

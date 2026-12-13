@@ -1,10 +1,13 @@
 #include <gtest/gtest.h>
 
+#include <atomic>
 #include <oascpp/error.hpp>
 #include <oascpp/schema/formats.hpp>
 #include <oascpp/schema/presets.hpp>
 #include <oascpp/schema/schema.hpp>
 #include <oascpp/schema/std_regex.hpp>
+#include <thread>
+#include <vector>
 
 #include "json_dsl.hpp"
 
@@ -111,6 +114,89 @@ TEST(OascppFormatsRegex, format_validation_options_enforces_format_and_marks_pat
   EXPECT_FALSE(incomplete_res.ok());
   EXPECT_FALSE(incomplete_res.complete());
   EXPECT_EQ(incomplete_res.status(), ValidationStatus::incomplete);
+}
+
+TEST(OascppFormatsRegex, compiled_schema_patterns_collects_and_deduplicates) {
+  const js::Schema schema = compile_or_fail(Json::object({
+      {"type", "object"},
+      {"properties", Json::object({
+                         {"code1", Json::object({{"type", "string"}, {"pattern", "^[A-Z]{3}-[0-9]{2}$"}})},
+                         {"code2", Json::object({{"type", "string"}, {"pattern", "^[A-Z]{3}-[0-9]{2}$"}})},
+                         {"slug", Json::object({{"type", "string"}, {"pattern", "^[a-z0-9-]+$"}})},
+                     })},
+      {"patternProperties", Json::object({
+                                {"^x-", Json::object({{"type", "string"}, {"pattern", "^[0-9]+$"}})},
+                            })},
+  }));
+
+  const std::vector<std::string_view> patterns = schema.compiled().patterns();
+  ASSERT_EQ(patterns.size(), 4u);
+  EXPECT_EQ(patterns[0], "^[0-9]+$");
+  EXPECT_EQ(patterns[1], "^[A-Z]{3}-[0-9]{2}$");
+  EXPECT_EQ(patterns[2], "^[a-z0-9-]+$");
+  EXPECT_EQ(patterns[3], "^x-");
+}
+
+TEST(OascppFormatsRegex, precompiled_std_regex_table_matches_invalid_and_fallback) {
+  const js::CompiledStdRegexTable table(
+      std::vector<std::string_view>{"^[A-Z]{3}-[0-9]{2}$", "[unclosed", "^[A-Z]{3}-[0-9]{2}$"});
+  EXPECT_EQ(table.size(), 2u);
+  EXPECT_TRUE(table.match("^[A-Z]{3}-[0-9]{2}$", "ABC-42"));
+  EXPECT_FALSE(table.match("^[A-Z]{3}-[0-9]{2}$", "abc-42"));
+  EXPECT_FALSE(table.match("[unclosed", "anything"));
+  // Pattern absent from the precompiled table falls back to on-demand compilation.
+  EXPECT_TRUE(table.match("^fallback-[0-9]+$", "fallback-7"));
+  EXPECT_FALSE(table.match("^fallback-[0-9]+$", "fallback-x"));
+}
+
+TEST(OascppFormatsRegex, precompiled_strict_options_validates_concurrently) {
+  const js::Schema schema = compile_or_fail(Json::object({
+      {"type", "object"},
+      {"properties", Json::object({
+                         {"email", Json::object({{"type", "string"}, {"format", "email"}})},
+                         {"code", Json::object({{"type", "string"}, {"pattern", "^[A-Z]{3}-[0-9]{2}$"}})},
+                         {"slug", Json::object({{"type", "string"}, {"pattern", "^[a-z0-9-]+$"}})},
+                     })},
+      {"patternProperties", Json::object({
+                                {"^x-", Json::object({{"type", "string"}, {"pattern", "^[0-9]+$"}})},
+                            })},
+      {"required", Json::array({"email", "code", "slug"})},
+  }));
+
+  const js::ValidationOptions opts = js::make_strict_validation_options(schema.compiled());
+  const auto valid_doc = make_document(Json::object({
+      {"email", "user@example.com"},
+      {"code", "ABC-42"},
+      {"slug", "hello-world-1"},
+      {"x-trace", "12345"},
+  }));
+  const auto invalid_doc = make_document(Json::object({
+      {"email", "user@example.com"},
+      {"code", "ABC-42"},
+      {"slug", "hello-world-1"},
+      {"x-trace", "not-digits"},
+  }));
+
+  std::atomic<int> failures{0};
+  std::vector<std::thread> workers;
+  workers.reserve(4);
+  for (int t = 0; t < 4; ++t) {
+    workers.emplace_back([&]() {
+      for (int i = 0; i < 200; ++i) {
+        if (!schema.validate(valid_doc.root(), opts).ok()) {
+          failures.fetch_add(1, std::memory_order_relaxed);
+        }
+        const auto bad = schema.validate(invalid_doc.root(), opts);
+        if (bad.ok() || bad.first_error_code() != oascpp::schema::SchemaError::string_pattern) {
+          failures.fetch_add(1, std::memory_order_relaxed);
+        }
+      }
+    });
+  }
+  for (std::thread& worker : workers) {
+    worker.join();
+  }
+  EXPECT_EQ(failures.load(), 0);
 }
 
 }  // namespace
