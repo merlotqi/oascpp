@@ -1,6 +1,49 @@
 /**
  * @file bindings.hpp
  * @brief Runtime, type-erased binding registry for decoding ValueView into C++ types.
+ *
+ * Design notes
+ * ------------
+ * `Bindings` is the dynamic counterpart of the compile-time binding path in
+ * `static_binding.hpp`. It is intended to be built once during application
+ * startup and then treated as immutable. A fully populated `const Bindings&`
+ * can be shared across decode calls and threads because decoding state lives
+ * in a per-call `DecodeContext`, not in the registry.
+ *
+ * The registry is keyed by `std::type_index`. Each registration stores a
+ * type-erased decoder with this shape:
+ *
+ *   bool(const Bindings&, DecodeContext&, ValueView input, void* destination)
+ *
+ * `destination` points to an already default-constructed object of the
+ * registered type. The decoder casts it back to `T*` and writes members in
+ * place. This indirection is the price paid for runtime composability: unlike
+ * static bindings, types do not have to be known when the library is compiled,
+ * and registrations can be assembled from separate application modules.
+ *
+ * Registration is deliberately split by shape:
+ *   - bind<T>(fields...)      for structs;
+ *   - bind_enum<E>(entries)   for enums;
+ *   - bind_custom<T>(fn)      for domain types;
+ *   - bind_variant<V>(cases)  for discriminated variants.
+ *
+ * All registrations go into three maps:
+ *   - `decoders_`        : object, enum, and discriminated-variant decoders;
+ *   - `custom_decoders_` : user callbacks, checked before built-in conversions;
+ *   - `verifiers_`       : recursive registration checks for nested members.
+ *
+ * `decoders_` and `custom_decoders_` are separate so that a custom converter
+ * always wins for its type while duplicate registration is still rejected.
+ *
+ * The class uses `std::type_index` and `std::function`; include
+ * `<oascpp/binding/static_binding.hpp>` directly for `-fno-rtti` builds. The
+ * umbrella header `<oascpp/binding.hpp>` includes both paths.
+ *
+ * Errors are never thrown from decode. They are accumulated in the
+ * `DecodeContext` as `ValidationResult` diagnostics with instance paths, and
+ * are returned through `DecodeResult<T>`. Registration errors are returned as
+ * `Result<void>` and use `CoreError` for invalid registrations and
+ * `BindingError` for missing nested bindings.
  */
 
 #pragma once
@@ -38,7 +81,19 @@ namespace oascpp {
  */
 class Bindings {
  public:
-  /** @brief Registers a struct with mapped member fields; rejects duplicate types. */
+  /**
+   * @brief Registers a struct with mapped member fields; rejects duplicate types.
+   *
+   * Fields are accepted by value and immediately converted into `OwnedField`
+   * records. This is essential: public descriptors use `std::string_view`, which
+   * may refer to temporaries at the call site. The registry must not retain
+   * those views, so it copies each name into a `std::string`.
+   *
+   * Two type-erased closures are stored:
+   *   - `decode`: writes an input object into the destination `T`;
+   *   - `verify`: recursively checks that all nested member types are
+   *     registered when `verify<T>()` is called.
+   */
   template <class T, class... Fields>
   [[nodiscard]] Result<void> bind(Fields... fields) {
     static_assert(!std::is_const_v<T> && !std::is_volatile_v<T> && !std::is_reference_v<T>,
@@ -46,7 +101,12 @@ class Bindings {
     if (decoders_.find(typeid(T)) != decoders_.end() || custom_decoders_.find(typeid(T)) != custom_decoders_.end()) {
       return Error{CoreError::invalid_value, "C++ type is already registered"};
     }
+    // Copy descriptor names before storing them in the long-lived registry.
     auto owned_fields = std::make_tuple(own_field(fields)...);
+
+    // Type-erased decoder. `destination` is supplied by decode_value() and
+    // always points to a default-constructed T. The fold visits every field;
+    // `ok` accumulates failures so one object can report multiple diagnostics.
     const auto decode = [owned_fields = std::move(owned_fields)](const Bindings& bindings,
                                                                  detail::DecodeContext& context, ValueView input,
                                                                  void* destination) {
@@ -60,6 +120,11 @@ class Bindings {
                  owned_fields);
       return ok;
     };
+    // Startup verifier. `member_tag()` extracts the C++ member type from each
+    // FieldDescriptor so verify_type() can walk nested structs, optionals,
+    // containers, and enums. The comma fold visits every member even after a
+    // failure, allowing verifiers to record/check all reachable types; the
+    // first failing Result is retained in `res`.
     const auto verify = [](const Bindings& bindings, std::vector<std::type_index>& visited) -> Result<void> {
       static_cast<void>(bindings);
       static_cast<void>(visited);
@@ -84,6 +149,8 @@ class Bindings {
     if (decoders_.find(typeid(E)) != decoders_.end() || custom_decoders_.find(typeid(E)) != custom_decoders_.end()) {
       return Error{CoreError::invalid_value, "C++ type is already registered"};
     }
+    // Own the enum names. The public initializer_list uses string_view, whose
+    // backing storage may not outlive this call.
     std::vector<std::pair<std::string, E>> table;
     table.reserve(entries.size());
     for (const auto& entry : entries) {
@@ -108,7 +175,14 @@ class Bindings {
     return Result<void>{};
   }
 
-  /** @brief Registers a custom ValueView -> Result<T> decoder for a domain type. */
+  /**
+   * @brief Registers a custom ValueView -> Result<T> decoder for a domain type.
+   *
+   * Custom decoders are checked before built-in conversions in decode_value(),
+   * so they can override how a domain type is read from the arena. The callback
+   * is stored in a shared_ptr so the type-erased closure remains copyable while
+   * keeping stateful/mutable callables alive for the lifetime of the registry.
+   */
   template <class T, class Fn>
   [[nodiscard]] Result<void> bind_custom(Fn&& decoder) {
     static_assert(!std::is_const_v<T> && !std::is_volatile_v<T> && !std::is_reference_v<T>,
@@ -154,6 +228,8 @@ class Bindings {
         custom_decoders_.find(typeid(Variant)) != custom_decoders_.end()) {
       return Error{CoreError::invalid_value, "C++ type is already registered"};
     }
+    // Duplicate tags are rejected at registration time, not on the first
+    // request. The views are only used during this call and never stored.
     std::vector<std::string_view> seen_tags;
     seen_tags.reserve(sizeof...(Cases));
     bool duplicate_tag = false;
@@ -174,6 +250,8 @@ class Bindings {
     if (duplicate_tag) {
       return Error{CoreError::invalid_value, "duplicate discriminator tag"};
     }
+    // As with struct fields, case tags are copied into owned storage. The
+    // decoder then matches the discriminator string against this tuple.
     auto owned_cases = std::make_tuple(own_variant_case(cases)...);
     const auto decode = [prop = std::string(discriminator_property), owned_cases = std::move(owned_cases)](
                             const Bindings& bindings, detail::DecodeContext& context, ValueView input,
@@ -271,6 +349,13 @@ class Bindings {
   /**
    * @brief Verifies at startup that T and every reachable nested type are registered.
    * @return Empty Result on success, or BindingError::not_registered on the first missing type.
+   *
+   * This check is deliberately separate from registration. A set of `bind()`
+   * calls can be assembled in any order; calling `verify<T>()` once after setup
+   * proves that the graph is complete before requests arrive. Primitive types
+   * and custom decoders are treated as leaves. Containers recurse into their
+   * value type; structs use the verifier captured by `bind()`; variants check
+   * every alternative or their registered case verifier.
    */
   template <class T>
   [[nodiscard]] Result<void> verify() const {
@@ -278,7 +363,13 @@ class Bindings {
     return verify_type<T>(visited);
   }
 
-  /** @brief Decodes @p input into T using the registered decoders only. */
+  /**
+   * @brief Decodes @p input into T using the registered decoders only.
+   *
+   * No compiled schema is attached to the DecodeContext. Nested fields can
+   * still be decoded because binding descriptors define the member mapping,
+   * but schema `default` fallback is unavailable in this overload.
+   */
   template <class T>
   [[nodiscard]] DecodeResult<T> decode(ValueView input) const {
     static_assert(!std::is_const_v<T> && !std::is_volatile_v<T> && !std::is_reference_v<T>,
@@ -294,6 +385,10 @@ class Bindings {
   /**
    * @brief Decodes @p input with the compiled schema at @p entry guiding child lookups.
    * @note With DecodeOptions::apply_defaults, missing fields can be filled from schema defaults.
+   *
+   * This is the overload used by OpenAPI `Target::decode<T>(..., bindings)`.
+   * The schema does not replace the binding descriptors: it only supplies child
+   * `SchemaId`s and `default` annotations while walking nested values.
    */
   template <class T>
   [[nodiscard]] DecodeResult<T> decode(ValueView input, const schema::CompiledSchema& schema, schema::SchemaId entry,
@@ -312,11 +407,15 @@ class Bindings {
   }
 
  private:
+  // Compile-time carrier used by member_tag() to recover the member type from
+  // a FieldDescriptor without constructing an owner object.
   template <class T>
   struct TypeTag {
     using type = T;
   };
 
+  // Runtime-owned form of FieldDescriptor. The string is copied because the
+  // public descriptor may contain a non-owning string_view.
   template <class Owner, class Member>
   struct OwnedField {
     std::string name;
@@ -349,6 +448,9 @@ class Bindings {
     return c;
   }
 
+  // `visited` prevents infinite recursion for recursive struct graphs. A type
+  // that is already on the verification path is considered reachable, so the
+  // verifier does not walk the same cycle forever.
   static bool contains_type(const std::vector<std::type_index>& visited, std::type_index key) noexcept {
     for (const std::type_index& entry : visited) {
       if (entry == key) {
@@ -372,6 +474,9 @@ class Bindings {
     }
   }
 
+  // Recursive registration proof for one target type. The `if constexpr` chain
+  // mirrors decode_value(), so verification and decoding agree on which types
+  // are leaves and which require nested registrations.
   template <class T>
   Result<void> verify_type(std::vector<std::type_index>& visited) const {
     static_assert(!std::is_const_v<T> && !std::is_volatile_v<T> && !std::is_reference_v<T>,
@@ -423,6 +528,16 @@ class Bindings {
     }
   }
 
+  /**
+   * Decode one object member into `output.*field.member`.
+   *
+   * The field name is pushed onto the diagnostic path before lookup. If the
+   * member is absent and defaults are enabled, the compiled schema is consulted
+   * for the property's `default` annotation. If the member type needs a child
+   * schema, context.current_schema is temporarily switched to that subschema.
+   * Both the schema id and the path token are restored before returning so
+   * sibling decodes start from the same context.
+   */
   template <class T, class Owner, class Member>
   bool decode_member(detail::DecodeContext& context, ValueView input, T& output,
                      const OwnedField<Owner, Member>& field) const {
@@ -462,6 +577,20 @@ class Bindings {
     return ok;
   }
 
+  /**
+   * Runtime decoder dispatcher.
+   *
+   * This is the dynamic analogue of static_binding.hpp's static_decode_value().
+   * Primitive types are compiled directly into this function by `if constexpr`.
+   * Complex types consult the type-erased registries by `std::type_index`.
+   *
+   * Dispatch order matters:
+   *   - missing input is an error except for optional;
+   *   - optional handles null/missing before any custom decoder;
+   *   - custom decoders override built-in conversions;
+   *   - unregistered enums/objects are reported as binding errors;
+   *   - unregistered variants fall back to oneOf semantics.
+   */
   template <class T>
   bool decode_value(detail::DecodeContext& context, ValueView input, T& output) const {
     static_assert(!std::is_const_v<T> && !std::is_volatile_v<T> && !std::is_reference_v<T>,
@@ -603,6 +732,11 @@ class Bindings {
     }
   }
 
+  // One step of the unregistered-variant trial. Each alternative gets a fresh
+  // DecodeContext so failed attempts cannot leak diagnostics into the caller.
+  // The path/schema/options are copied, but the accumulated errors are not.
+  // The recursion stops after two matches because the result is already known
+  // to be ambiguous.
   template <std::size_t I, class Variant>
   void decode_variant_one_of_step(const detail::DecodeContext& context, ValueView input, std::size_t& matches,
                                   std::optional<Variant>& matched_value) const {
@@ -641,13 +775,22 @@ class Bindings {
         input);
   }
 
+  // Type-erased function signatures stored in the registry. The `void*`
+  // destination is always obtained from an lvalue of the registered C++ type,
+  // so the cast inside each registration is safe by construction.
   using Decoder = std::function<bool(const Bindings&, detail::DecodeContext&, ValueView, void*)>;
   using Verifier = std::function<Result<void>(const Bindings&, std::vector<std::type_index>&)>;
+
+  // Built-in/object/enum/variant decoders.
   std::unordered_map<std::type_index, Decoder> decoders_;
+  // User callbacks registered through bind_custom(); checked before decoders_.
   std::unordered_map<std::type_index, Decoder> custom_decoders_;
+  // Recursive completeness checks captured at registration time.
   std::unordered_map<std::type_index, Verifier> verifiers_;
 };
 
 }  // namespace oascpp
 
+// Thin syntax sugar. It also keeps example/application code from repeating the
+// explicit template argument list on every bind call.
 #define OASCPP_BIND(registry, type, ...) (registry).bind<type>(__VA_ARGS__)

@@ -2,8 +2,43 @@
  * @file static_binding.hpp
  * @brief Compile-time bindings via BindingTraits<T>, without runtime registration or RTTI.
  *
- * Include this header directly to avoid <typeindex> and Bindings; the
- * OASCPP_STATIC_* macros specialise BindingTraits for structs, enums and variants.
+ * Design notes
+ * ------------
+ * This header implements the zero-registration binding path. Mapping metadata
+ * lives in `BindingTraits<T>` specializations produced by the `OASCPP_STATIC_*`
+ * macros. The metadata is a `constexpr` tuple or array, so the decoder can
+ * walk it with `std::apply` and compile-time folds rather than runtime maps.
+ *
+ * Include this header directly for `-fno-rtti` builds. It never includes
+ * `bindings.hpp`, `<typeindex>`, or `Bindings`. The umbrella header
+ * `<oascpp/binding.hpp>` includes both paths and is therefore not suitable
+ * when RTTI is disabled.
+ *
+ * The decoder is a recursive, type-driven visitor:
+ *
+ *   static_decode_value<T>(context, input, output)
+ *
+ * It is instantiated once per target type. `if constexpr` selects exactly one
+ * branch for `T`: optional, custom decode, primitive, container, enum, variant,
+ * or struct. Branches that do not apply to `T` are discarded by the compiler.
+ * As a result, there is no virtual dispatch, no runtime type tag, and no
+ * per-decode registry lookup on this path.
+ *
+ * Struct decoding is the most important case. `BindingTraits<T>::fields()`
+ * returns a tuple of `FieldDescriptor` values. `static_decode_member()` uses
+ * each descriptor's pointer-to-member (`output.*field.member`) to write
+ * directly into the destination object. The C++ field descriptor, not the
+ * schema, decides which JSON member is read. The compiled schema is consulted
+ * only for nested child schemas and `default` fallback.
+ *
+ * Variants have two strategies:
+ *   - a compile-time discriminator table when `OASCPP_STATIC_VARIANT` is used;
+ *   - `oneOf` semantics (try each alternative, require exactly one match)
+ *     otherwise.
+ *
+ * All failures are accumulated in `DecodeContext::errors`. No exception is
+ * thrown from the decode path. Compile-time misuse is caught earlier with
+ * `static_assert`, such as missing field traits or duplicate variant tags.
  */
 
 #pragma once
@@ -35,12 +70,20 @@ namespace oascpp {
  * @brief Compile-time decoder descriptor for T.
  * @note Specialise with OASCPP_STATIC_BIND / OASCPP_STATIC_ENUM /
  *       OASCPP_STATIC_VARIANT, or provide a static decode(ValueView) -> Result<T>.
+ *
+ * An empty primary template is intentional. The decoder detects which members
+ * exist using SFINAE traits below. If none of `decode()`, `fields()`,
+ * `entries()`, or the variant pair is present, the decoder emits a targeted
+ * static_assert instead of attempting a runtime lookup.
  */
 template <class T, class Enable = void>
 struct BindingTraits {};
 
 namespace detail {
 
+// The following detection idioms ask the compiler whether a BindingTraits<T>
+// specialization exposes a particular capability. They never instantiate a
+// decoder; they only select the right `if constexpr` branch later.
 template <class T, class = void>
 struct has_static_custom_decode_impl : std::false_type {};
 
@@ -52,6 +95,8 @@ struct has_static_custom_decode_impl<
 template <class T>
 inline constexpr bool has_static_custom_decode = has_static_custom_decode_impl<T>::value;
 
+// Presence of fields() marks a struct binding. The decoder expects a tuple of
+// FieldDescriptor values produced by OASCPP_STATIC_BIND.
 template <class T, class = void>
 struct has_static_fields_impl : std::false_type {};
 
@@ -61,6 +106,8 @@ struct has_static_fields_impl<T, std::void_t<decltype(BindingTraits<T>::fields()
 template <class T>
 inline constexpr bool has_static_fields = has_static_fields_impl<T>::value;
 
+// Presence of entries() marks an enum binding. The result must be a constexpr
+// array of EnumEntry<E>, built by OASCPP_STATIC_ENUM.
 template <class T, class = void>
 struct has_static_enum_entries_impl : std::false_type {};
 
@@ -70,6 +117,9 @@ struct has_static_enum_entries_impl<T, std::void_t<decltype(BindingTraits<T>::en
 template <class T>
 inline constexpr bool has_static_enum_entries = has_static_enum_entries_impl<T>::value;
 
+// A discriminated static variant is identified by both a `discriminator`
+// string and a `cases()` tuple. Requiring both avoids treating a generic
+// BindingTraits specialization as a variant by mistake.
 template <class T, class = void>
 struct has_static_variant_impl : std::false_type {};
 
@@ -81,6 +131,9 @@ struct has_static_variant_impl<
 template <class T>
 inline constexpr bool has_static_variant = has_static_variant_impl<T>::value;
 
+// Builds the compile-time name/value table used by OASCPP_STATIC_ENUM. The
+// static_assert gives a clearer diagnostic than a later conversion error if a
+// caller passes the wrong descriptor factory.
 template <class E, class... Entries>
 [[nodiscard]] constexpr std::array<EnumEntry<E>, sizeof...(Entries)> make_enum_array(Entries... entries) noexcept {
   static_assert((std::is_same_v<Entries, EnumEntry<E>> && ...),
@@ -88,9 +141,23 @@ template <class E, class... Entries>
   return {{entries...}};
 }
 
+// Forward declaration: the visitor is recursive (structs contain members,
+// vectors contain elements, variants contain alternatives), so the declaration
+// must precede the helper definitions that call it.
 template <class T>
 bool static_decode_value(DecodeContext& context, ValueView input, T& output);
 
+/**
+ * Decode one struct field in the static path.
+ *
+ * `field.member` is a C++ pointer-to-member. Applying it to `output` yields a
+ * writable reference to exactly that member; this is how the decoder writes
+ * into the destination object without reflection or an offset table.
+ *
+ * The compiled schema is only involved when the member needs nested schema
+ * information or when a missing field may be filled from a `default`. Primitive
+ * fields avoid that work entirely through `needs_child_schema<Member>`.
+ */
 template <class T, class Owner, class Member>
 bool static_decode_member(DecodeContext& context, ValueView input, T& output,
                           const FieldDescriptor<Owner, Member>& field) {
@@ -123,12 +190,21 @@ bool static_decode_member(DecodeContext& context, ValueView input, T& output,
       }
     }
   }
+  // `output.*field.member` is the actual write destination. For example, for
+  // field("x", &Point::x) and a Point& output, this expression is output.x.
   const bool ok = static_decode_value(context, member_view, output.*field.member);
+
+  // Restore traversal state so sibling fields are decoded with the parent's
+  // schema and path depth.
   context.current_schema = saved_schema;
   context.pop_back();
   return ok;
 }
 
+// Compile-time duplicate-tag check for static variant cases. It is implemented
+// with constexpr recursion over index pairs so the error is reported while
+// compiling the OASCPP_STATIC_VARIANT specialization, not on the first request
+// that happens to use a duplicated tag.
 template <std::size_t I, std::size_t J, class Tuple>
 constexpr bool has_duplicate_static_variant_tags_pair(const Tuple& cases_tuple) noexcept {
   constexpr std::size_t N = std::tuple_size_v<Tuple>;
@@ -159,6 +235,18 @@ constexpr bool has_duplicate_static_variant_tags(const std::tuple<Cases...>& cas
   }
 }
 
+/**
+ * Decode a discriminated std::variant from a constexpr case table.
+ *
+ * The static_asserts validate the table itself at compile time. At runtime the
+ * function requires an object, reads the discriminator property, and matches
+ * its string tag against `variant_case<Alt>` entries. The matching alternative
+ * is decoded into a temporary and then emplaced into `output`.
+ *
+ * `variant_default<Alt>` is a fallback for a missing or unknown tag. It is not
+ * a fallback for a case whose tag matched but whose nested decode failed; that
+ * distinction keeps discriminator semantics deterministic.
+ */
 template <class Variant, class... Cases>
 bool static_decode_variant_discriminated(DecodeContext& context, ValueView input, Variant& output,
                                          std::string_view prop, const std::tuple<Cases...>& cases_tuple) {
@@ -256,6 +344,11 @@ bool static_decode_variant_discriminated(DecodeContext& context, ValueView input
   return ok;
 }
 
+// One trial in the static oneOf path. Each alternative is decoded into a
+// temporary with a fresh DecodeContext so failed attempts do not leak
+// diagnostics. Only the value of the unique successful attempt is retained.
+// The recursion stops once two matches are found because the result is already
+// known to be ambiguous.
 template <std::size_t I, class Variant>
 void static_decode_variant_one_of_step(const DecodeContext& context, ValueView input, std::size_t& matches,
                                        std::optional<Variant>& matched_value) {
@@ -279,6 +372,9 @@ void static_decode_variant_one_of_step(const DecodeContext& context, ValueView i
   }
 }
 
+// Unregistered static variants use oneOf semantics: exactly one alternative
+// must decode successfully. Zero or multiple matches are reported as a single
+// composition_one_of diagnostic rather than exposing all trial errors.
 template <class Variant>
 bool static_decode_variant_one_of(DecodeContext& context, ValueView input, Variant& output) {
   std::size_t matches = 0;
@@ -296,6 +392,26 @@ bool static_decode_variant_one_of(DecodeContext& context, ValueView input, Varia
       input);
 }
 
+/**
+ * The central type-driven decoder for the static binding path.
+ *
+ * The function receives an lvalue reference to an already default-constructed
+ * `output`. Every branch writes into that object and returns true on success.
+ * On failure it returns false after recording one or more diagnostics in the
+ * shared DecodeContext. It never throws.
+ *
+ * The long `if constexpr` chain is not a runtime switch. For a given `T`, only
+ * one branch is compiled. This is what removes registry lookups, type tags, and
+ * virtual dispatch from the static path. The order of branches encodes a few
+ * important rules:
+ *
+ *   - optional handles missing/null before the generic missing-value check;
+ *   - a user-provided BindingTraits<T>::decode overrides built-in behavior;
+ *   - primitives are checked against both the ValueView type and the C++ range;
+ *   - containers recurse with schema child context when their element type can
+ *     actually use it;
+ *   - struct decoding expands BindingTraits<T>::fields() at compile time.
+ */
 template <class T>
 bool static_decode_value(DecodeContext& context, ValueView input, T& output) {
   static_assert(!std::is_const_v<T> && !std::is_volatile_v<T> && !std::is_reference_v<T>,
@@ -451,7 +567,13 @@ bool static_decode_value(DecodeContext& context, ValueView input, T& output) {
 
 }  // namespace detail
 
-/** @brief Decodes @p input into T using BindingTraits<T>. */
+/**
+ * @brief Decodes @p input into T using BindingTraits<T>.
+ *
+ * This public entry point creates the per-call DecodeContext and destination
+ * object, then delegates to the recursive visitor. No compiled schema is
+ * attached, so schema defaults are unavailable in this overload.
+ */
 template <class T>
 [[nodiscard]] DecodeResult<T> decode(ValueView input) {
   static_assert(!std::is_const_v<T> && !std::is_volatile_v<T> && !std::is_reference_v<T>,
@@ -470,6 +592,11 @@ template <class T>
  * @param schema Compiled schema used for child properties and defaults.
  * @param entry Schema node to start from.
  * @param options Decode options, including apply_defaults.
+ *
+ * This overload is used by OpenAPI `Target::decode<T>()` when no runtime
+ * Bindings object is supplied. The schema is not a replacement for
+ * BindingTraits<T>: it is an auxiliary source of nested subschemas and default
+ * annotations. Field selection still comes from the C++ descriptors.
  */
 template <class T>
 [[nodiscard]] DecodeResult<T> decode(ValueView input, const schema::CompiledSchema& schema, schema::SchemaId entry,
@@ -489,14 +616,26 @@ template <class T>
 
 }  // namespace oascpp
 
-/** @brief Specialises BindingTraits<Type> with constexpr member-field descriptors. */
+/**
+ * @brief Specialises BindingTraits<Type> with constexpr member-field descriptors.
+ *
+ * The generated tuple is stored in the program image, not in a runtime
+ * registry. Each descriptor pairs a JSON member name with a pointer-to-member,
+ * so decoding a struct expands to direct writes such as `output.name = ...`.
+ */
 #define OASCPP_STATIC_BIND(Type, ...)                                                \
   template <>                                                                        \
   struct oascpp::BindingTraits<Type> {                                               \
     static constexpr auto fields() noexcept { return std::make_tuple(__VA_ARGS__); } \
   }
 
-/** @brief Specialises BindingTraits<EnumType> with a constexpr name/value table. */
+/**
+ * @brief Specialises BindingTraits<EnumType> with a constexpr name/value table.
+ *
+ * The generated std::array is searched linearly at decode time. Enum tables are
+ * expected to be short, so this avoids a runtime map and keeps the table in
+ * read-only constant storage.
+ */
 #define OASCPP_STATIC_ENUM(EnumType, ...)                                                                       \
   template <>                                                                                                   \
   struct oascpp::BindingTraits<EnumType> {                                                                      \
@@ -507,6 +646,10 @@ template <class T>
  * @brief Specialises BindingTraits<VariantType> for a discriminated variant.
  * @note DiscriminatorProp is the OpenAPI discriminator.propertyName; case tags
  *       are its mapping values, with at most one static_variant_case fallback.
+ *
+ * The generated metadata is consumed by static_decode_variant_discriminated().
+ * Case validity and duplicate tags are checked at compile time via
+ * static_assert, so an invalid discriminator table cannot be shipped.
  */
 #define OASCPP_STATIC_VARIANT(VariantType, DiscriminatorProp, ...)                  \
   template <>                                                                       \
