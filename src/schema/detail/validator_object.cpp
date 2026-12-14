@@ -154,7 +154,7 @@ bool ValidationRun::check_object(const SchemaNode& node, ValueView instance, boo
     if (has_pattern_properties) {
       for (std::uint32_t index = 0; index < node.pattern_properties.count; ++index) {
         const MemberEntry& entry = schema_.member_at(node.pattern_properties, index);
-        const PatternMatchResult result = evaluate_pattern(schema_.key(entry), name);
+        const PatternMatchResult result = evaluate_pattern(entry.regex_id, schema_.key(entry), name);
         if (result == PatternMatchResult::unavailable) {
           member_patterns_unavailable = true;
           pattern_properties_unavailable = true;

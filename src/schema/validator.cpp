@@ -327,7 +327,8 @@ bool ValidationRun::check_node(const SchemaNode& node, ValueView instance, bool 
   return ok;
 }
 
-PatternMatchResult ValidationRun::evaluate_pattern(std::string_view pattern, std::string_view candidate) const {
+PatternMatchResult ValidationRun::evaluate_pattern(RegexId id, std::string_view pattern,
+                                                   std::string_view candidate) const {
   if (options_.pattern_evaluator) {
     return options_.pattern_evaluator(pattern, candidate);
   }
@@ -335,15 +336,12 @@ PatternMatchResult ValidationRun::evaluate_pattern(std::string_view pattern, std
     return options_.pattern_matcher(pattern, candidate) ? PatternMatchResult::matched
                                                          : PatternMatchResult::not_matched;
   }
-  const std::shared_ptr<const CompiledRegexTable> table = schema_.compiled_regex_table();
-  if (!table) {
+  const auto* table = schema_.regex_table_.get();
+  const auto* program = table ? table->program(id) : nullptr;
+  if (!program) {
     return PatternMatchResult::unavailable;
   }
-  const RegexId id = table->find(pattern);
-  if (id == invalid_regex_id || table->status(id) != RegexCompileStatus::ok) {
-    return PatternMatchResult::unavailable;
-  }
-  return table->matches(id, candidate) ? PatternMatchResult::matched : PatternMatchResult::not_matched;
+  return regex_search(*program, candidate) ? PatternMatchResult::matched : PatternMatchResult::not_matched;
 }
 
 // `integer` is a subset of `number` in JSON Schema, so an integer instance

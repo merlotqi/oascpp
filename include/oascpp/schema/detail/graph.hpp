@@ -9,6 +9,7 @@
 #pragma once
 
 #include <cstdint>
+#include <oascpp/schema/detail/regex_program.hpp>
 #include <oascpp/schema/dialect.hpp>
 #include <oascpp/value.hpp>
 
@@ -109,6 +110,7 @@ struct MemberEntry {
   std::uint32_t key_off = 0;
   std::uint32_t key_len = 0;
   SchemaId schema = no_schema;
+  RegexId regex_id = invalid_regex_id;  // Used by patternProperties entries.
 };
 
 struct NameEntry {
@@ -190,6 +192,7 @@ struct SchemaNode {
   std::uint64_t min_contains = 0;
   std::uint64_t max_contains = 0;
 
+  RegexId pattern_id = invalid_regex_id;
   std::uint32_t pattern_off = 0;
   std::uint32_t pattern_len = 0;
   std::uint32_t format_off = 0;

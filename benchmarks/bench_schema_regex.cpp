@@ -175,6 +175,36 @@ void validate_repeatedly(benchmark::State& state, const Schema& schema, const Ro
   }
 }
 
+void BM_ValidateBuiltinPattern(benchmark::State& state) {
+  const auto& f = fixtures();
+  const ValidationOptions options;
+  require(f.schema.validate(f.instance.root(), options).ok(), "builtin mixed pattern validation");
+  validate_repeatedly(state, f.schema, f.instance.root(), options);
+}
+
+// Measure one full validation of an object with N distinct short patterns.
+// Compile once outside the timed loop so lookup cost is visible on warm schemas.
+void BM_ValidateBuiltinPatternFields(benchmark::State& state) {
+  const auto count = state.range(0);
+  DocumentBuilder schema_builder;
+  const auto schema_root = schema_builder.make_object();
+  const auto props = schema_builder.make_object();
+  schema_builder.append_member(schema_root, "properties", props);
+  DocumentBuilder instance_builder;
+  const auto instance_root = instance_builder.make_object();
+  for (int i = 0; i < count; ++i) {
+    const std::string key = "field" + std::to_string(i);
+    schema_builder.append_member(props, key, add_pattern_string(schema_builder, "^" + key + "$"));
+    instance_builder.append_member(instance_root, key, instance_builder.make_string(key));
+  }
+  auto compiled = Schema::compile(schema_builder.finish());
+  require(compiled.has_value(), "compile pattern fields");
+  const auto instance = instance_builder.finish();
+  const ValidationOptions options;
+  require(compiled.value().validate(instance.root(), options).ok(), "validate pattern fields");
+  validate_repeatedly(state, compiled.value(), instance.root(), options);
+}
+
 void BM_ValidateStdUncompiled(benchmark::State& state) {
   const auto& f = fixtures();
   validate_repeatedly(state, f.schema, f.instance.root(), f.std_uncompiled);
@@ -244,6 +274,8 @@ BENCHMARK(BM_Ecma262TableMatch);
 BENCHMARK(BM_Ecma262PerCallMatch);
 BENCHMARK(BM_StdTableMatch);
 BENCHMARK(BM_StdPerCallMatch);
+BENCHMARK(BM_ValidateBuiltinPattern);
+BENCHMARK(BM_ValidateBuiltinPatternFields)->Arg(1)->Arg(32);
 BENCHMARK(BM_ValidateStdUncompiled);
 BENCHMARK(BM_ValidateStdPrecompiled);
 BENCHMARK(BM_ValidateEcma262Uncompiled);
