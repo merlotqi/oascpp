@@ -59,15 +59,34 @@ TEST(StdRegex, negated_property_is_unhandled) {
   EXPECT_EQ(js::make_std_evaluator()("\\p{L}+", "abc"), MatchResult::matched);
 }
 
-TEST(StdRegex, short_property_form_is_literal_not_a_property) {
-  // ECMAScript only requires \p{...}; the brace-less \pL is an identity escape
-  // followed by 'L' here. std::regex accepts it but it means the literal "pL",
-  // not a letter property. This is a boundary, not a bug — document it so the
-  // differential tests never assert ECMA-262 semantics for this spelling.
-  EXPECT_TRUE(js::is_valid_std_regex("\\pL"));
+TEST(StdRegex, short_property_form_is_not_a_unicode_property) {
+  // ECMAScript only defines \p{...}; the brace-less PCRE shorthand \pL is not
+  // translated by translate_unicode_classes(). Standard libraries diverge on
+  // unknown identity escapes: libstdc++/MSVC accept \p as literal 'p' (so \pL
+  // matches "pL"), whereas libc++ rejects \p with regex_error::error_escape.
+  // In either case it must never act as a Unicode letter property, and the
+  // wrapper's validity, evaluator, matcher and table paths must stay coherent.
+  constexpr std::string_view pattern = "\\pL";
+  const bool valid = js::is_valid_std_regex(pattern);
   const auto evaluate = js::make_std_evaluator();
-  EXPECT_EQ(evaluate("\\pL", "pL"), MatchResult::matched);
-  EXPECT_EQ(evaluate("\\pL", "L"), MatchResult::not_matched);
+  const auto matcher = js::make_std_matcher();
+  const js::CompiledStdTable table({pattern});
+
+  if (valid) {
+    EXPECT_EQ(evaluate(pattern, "pL"), MatchResult::matched);
+    EXPECT_EQ(evaluate(pattern, "L"), MatchResult::not_matched);
+    EXPECT_TRUE(matcher(pattern, "pL"));
+    EXPECT_FALSE(matcher(pattern, "L"));
+    EXPECT_EQ(table.match_result(pattern, "pL"), MatchResult::matched);
+    EXPECT_EQ(table.match_result(pattern, "L"), MatchResult::not_matched);
+  } else {
+    EXPECT_EQ(evaluate(pattern, "pL"), MatchResult::unavailable);
+    EXPECT_EQ(evaluate(pattern, "L"), MatchResult::unavailable);
+    EXPECT_FALSE(matcher(pattern, "pL"));
+    EXPECT_FALSE(matcher(pattern, "L"));
+    EXPECT_EQ(table.match_result(pattern, "pL"), MatchResult::unavailable);
+    EXPECT_EQ(table.match_result(pattern, "L"), MatchResult::unavailable);
+  }
 }
 
 TEST(StdRegex, translated_property_classes_are_ascii_shapes) {
