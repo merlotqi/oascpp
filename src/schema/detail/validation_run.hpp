@@ -57,15 +57,18 @@ class ValidationRun {
   bool check_number(const SchemaNode& node, ValueView instance, bool record_errors);
   bool check_string(const SchemaNode& node, ValueView instance, bool record_errors);
   bool check_array(const SchemaNode& node, ValueView instance, bool record_errors);
-  bool check_object(const SchemaNode& node, ValueView instance, bool record_errors);
+  bool check_object(const SchemaNode& node, ValueView instance, bool record_errors,
+                    bool& pattern_properties_unavailable);
   bool check_composition(const SchemaNode& node, ValueView instance, bool record_errors);
   bool check_values(const SchemaNode& node, ValueView instance, bool record_errors);
+  [[nodiscard]] PatternMatchResult evaluate_pattern(std::string_view pattern, std::string_view candidate) const;
 
   // Runs strictly after every other applicator on the node: unevaluated* needs
   // the complete annotation log of this node's subtree.
-  bool check_unevaluated(const SchemaNode& node, ValueView instance, bool record_errors, std::size_t checkpoint);
+  bool check_unevaluated(const SchemaNode& node, ValueView instance, bool record_errors, std::size_t checkpoint,
+                         bool pattern_properties_unavailable);
   bool check_unevaluated_properties(const SchemaNode& node, ValueView instance, bool record_errors,
-                                    std::size_t checkpoint);
+                                    std::size_t checkpoint, bool pattern_properties_unavailable);
   bool check_unevaluated_items(const SchemaNode& node, ValueView instance, bool record_errors, std::size_t checkpoint);
 
   [[nodiscard]] SchemaId find_property(const SchemaRun& run, std::string_view key) const;

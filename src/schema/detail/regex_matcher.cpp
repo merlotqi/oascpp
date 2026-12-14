@@ -38,14 +38,18 @@ std::uint32_t decode_utf8(std::string_view text, std::size_t& position) noexcept
   }
   std::size_t trailing = 0;
   std::uint32_t code_point = 0;
+  std::uint32_t minimum = 0;
   if ((lead & 0xE0) == 0xC0) {
     trailing = 1;
+    minimum = 0x80u;
     code_point = lead & 0x1Fu;
   } else if ((lead & 0xF0) == 0xE0) {
     trailing = 2;
+    minimum = 0x800u;
     code_point = lead & 0x0Fu;
   } else if ((lead & 0xF8) == 0xF0) {
     trailing = 3;
+    minimum = 0x10000u;
     code_point = lead & 0x07u;
   } else {
     ++position;
@@ -64,7 +68,7 @@ std::uint32_t decode_utf8(std::string_view text, std::size_t& position) noexcept
     code_point = (code_point << 6) | (byte & 0x3Fu);
   }
   position += trailing + 1;
-  if (code_point > max_code_point || (code_point >= 0xD800u && code_point <= 0xDFFFu)) {
+  if (code_point < minimum || code_point > max_code_point || (code_point >= 0xD800u && code_point <= 0xDFFFu)) {
     return 0xFFFDu;
   }
   return code_point;

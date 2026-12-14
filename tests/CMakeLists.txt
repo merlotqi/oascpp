@@ -22,7 +22,7 @@ add_executable(oascpp_tests
   test_error.cpp
   test_formats_regex.cpp
   test_regex_engine.cpp
-  test_builtin_regex_schema.cpp
+  test_ecma_262_regex_schema.cpp
   test_result.cpp
   test_nlohmann_json.cpp
   test_yaml_cpp.cpp

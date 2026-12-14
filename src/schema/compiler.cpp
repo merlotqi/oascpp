@@ -20,6 +20,8 @@
  * been compiled (pass 5). See finish() for the exact contract.
  */
 
+#include <memory>
+#include <oascpp/schema/detail/compiled_regex_table.hpp>
 #include <string>
 #include <utility>
 
@@ -427,6 +429,8 @@ Result<CompiledSchema> SchemaCompileSession::finish() && {
     impl_->compiler.schema_.vocabularies_ = impl_->compiler.schema_.resource_vocabularies(root_resource);
   }
   impl_->compiler.schema_.text_.push_back('\0');
+  impl_->compiler.schema_.regex_table_ =
+      std::make_shared<const detail::CompiledRegexTable>(impl_->compiler.schema_.patterns());
   return std::move(impl_->compiler.schema_);
 }
 

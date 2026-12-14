@@ -77,7 +77,8 @@ bool ValidationRun::property_has_access_flag(const SchemaNode& node, std::string
   return false;
 }
 
-bool ValidationRun::check_object(const SchemaNode& node, ValueView instance, bool record_errors) {
+bool ValidationRun::check_object(const SchemaNode& node, ValueView instance, bool record_errors,
+                                 bool& pattern_properties_unavailable) {
   if (!instance.is_object()) {
     return true;
   }
@@ -117,13 +118,8 @@ bool ValidationRun::check_object(const SchemaNode& node, ValueView instance, boo
 
   const bool has_properties = has_keyword(node.present, Keyword::properties);
   const bool has_pattern_keywords = has_keyword(node.present, Keyword::pattern_properties);
-  const bool has_pattern_properties = has_pattern_keywords && options_.pattern_matcher;
-  const bool patterns_unavailable = has_pattern_keywords && !options_.pattern_matcher && size != 0;
-  if (patterns_unavailable) {
-    // Without a matcher no property can be proven uncovered by
-    // patternProperties, so additionalProperties must not be applied.
-    oascpp::detail::ValidationResultAccess::mark_incomplete(result_);
-  }
+  const bool has_pattern_entries = has_pattern_keywords && node.pattern_properties.count != 0;
+  const bool has_pattern_properties = has_pattern_entries;
 
   std::vector<std::string_view> declared_names;
   std::vector<std::string_view> pattern_names;
@@ -131,6 +127,7 @@ bool ValidationRun::check_object(const SchemaNode& node, ValueView instance, boo
 
   for (const ValueView member : instance) {
     const std::string_view name = member.key();
+    bool member_patterns_unavailable = false;
     if (has_required && seen_count < node.required.count) {
       const std::uint32_t req_index = find_required_index(schema_, node.required, name);
       if (req_index < node.required.count) {
@@ -157,7 +154,14 @@ bool ValidationRun::check_object(const SchemaNode& node, ValueView instance, boo
     if (has_pattern_properties) {
       for (std::uint32_t index = 0; index < node.pattern_properties.count; ++index) {
         const MemberEntry& entry = schema_.member_at(node.pattern_properties, index);
-        if (options_.pattern_matcher(schema_.key(entry), name)) {
+        const PatternMatchResult result = evaluate_pattern(schema_.key(entry), name);
+        if (result == PatternMatchResult::unavailable) {
+          member_patterns_unavailable = true;
+          pattern_properties_unavailable = true;
+          oascpp::detail::ValidationResultAccess::mark_incomplete(result_);
+          continue;
+        }
+        if (result == PatternMatchResult::matched) {
           covered = true;
           if (collecting) {
             pattern_names.push_back(name);
@@ -166,7 +170,7 @@ bool ValidationRun::check_object(const SchemaNode& node, ValueView instance, boo
         }
       }
     }
-    if (!covered && !patterns_unavailable && has_keyword(node.present, Keyword::additional_properties)) {
+    if (!covered && !member_patterns_unavailable && has_keyword(node.present, Keyword::additional_properties)) {
       if (collecting) {
         additional_names.push_back(name);
       }

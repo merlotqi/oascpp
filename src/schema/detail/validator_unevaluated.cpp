@@ -35,21 +35,21 @@ void append_names(const Annotation& annotation, std::vector<std::string_view>& o
 }  // namespace
 
 bool ValidationRun::check_unevaluated(const SchemaNode& node, ValueView instance, bool record_errors,
-                                      std::size_t checkpoint) {
+                                      std::size_t checkpoint, bool pattern_properties_unavailable) {
   bool ok = true;
-  ok = check_unevaluated_properties(node, instance, record_errors, checkpoint) && ok;
+  ok = check_unevaluated_properties(node, instance, record_errors, checkpoint, pattern_properties_unavailable) && ok;
   ok = check_unevaluated_items(node, instance, record_errors, checkpoint) && ok;
   return ok;
 }
 
 bool ValidationRun::check_unevaluated_properties(const SchemaNode& node, ValueView instance, bool record_errors,
-                                                 std::size_t checkpoint) {
+                                                 std::size_t checkpoint, bool pattern_properties_unavailable) {
   if (!instance.is_object() || !has_keyword(node.present, Keyword::unevaluated_properties)) {
     return true;
   }
-  // Without a matcher we cannot tell which properties patternProperties covered,
-  // so claiming they are unevaluated would be a false failure.
-  if (has_keyword(node.present, Keyword::pattern_properties) && !options_.pattern_matcher) {
+  // Without complete pattern results we cannot tell which properties
+  // patternProperties covered, so claiming they are unevaluated would be a false failure.
+  if (has_keyword(node.present, Keyword::pattern_properties) && pattern_properties_unavailable) {
     oascpp::detail::ValidationResultAccess::mark_incomplete(result_);
     return true;
   }

@@ -11,7 +11,6 @@
 #include <oascpp/openapi/openapi.hpp>
 #include <oascpp/schema/presets.hpp>
 #include <oascpp/schema/schema.hpp>
-#include <oascpp/schema/std_regex.hpp>
 #include <string_view>
 
 namespace {

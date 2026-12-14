@@ -21,7 +21,12 @@
 namespace oascpp::schema {
 
 class CompiledSchema;
+class CompiledEcma262RegexTable;
 struct TypeHint;
+
+namespace detail {
+class CompiledRegexTable;
+}
 
 /** @brief Instance type bits; a node with types == 0 constrains nothing. */
 enum TypeBit : std::uint8_t {
@@ -177,8 +182,13 @@ class CompiledSchema {
   friend class SchemaCompiler;
   friend class SchemaCompileSession;
   friend class SchemaView;
+  friend class CompiledEcma262RegexTable;
   friend class detail::ValidationRun;
   friend struct detail::GraphAccess;
+
+  [[nodiscard]] std::shared_ptr<const detail::CompiledRegexTable> compiled_regex_table() const noexcept {
+    return regex_table_;
+  }
 
   [[nodiscard]] const detail::SchemaNode& node(SchemaId id) const noexcept { return nodes_[id]; }
   [[nodiscard]] const detail::SchemaResource& resource(ResourceId id) const noexcept { return resources_[id]; }
@@ -248,6 +258,7 @@ class CompiledSchema {
   std::vector<detail::AnnotationEntry> annotation_pool_;
   std::vector<DocumentRef> values_;
   std::vector<char> text_;
+  std::shared_ptr<const detail::CompiledRegexTable> regex_table_;
   bool has_unevaluated_keywords_ = false;
   bool has_access_keywords_ = false;
   std::uint16_t vocabularies_ = 0;

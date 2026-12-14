@@ -207,12 +207,12 @@ bool ValidationRun::check_string(const SchemaNode& node, ValueView instance, boo
     }
   }
   if (has_keyword(node.present, Keyword::pattern)) {
-    if (options_.pattern_matcher) {
-      if (!options_.pattern_matcher(schema_.text(node.pattern_off, node.pattern_len), value)) {
+    const PatternMatchResult result =
+        evaluate_pattern(schema_.text(node.pattern_off, node.pattern_len), value);
+    if (result == PatternMatchResult::not_matched) {
         add(record_errors, oascpp::schema::SchemaError::string_pattern, "string does not match the pattern");
         ok = false;
-      }
-    } else {
+    } else if (result == PatternMatchResult::unavailable) {
       oascpp::detail::ValidationResultAccess::mark_incomplete(result_);
     }
   }

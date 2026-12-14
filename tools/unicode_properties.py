@@ -53,7 +53,7 @@ ALIASES = {
     "Mc": ["Mc", "Spacing_Mark"],
     "Me": ["Me", "Enclosing_Mark"],
     "N": ["N", "Number"],
-    "Nd": ["Nd", "Decimal_Number", "Digit"],
+    "Nd": ["Nd", "Decimal_Number", "Digit", "digit"],
     "Nl": ["Nl", "Letter_Number"],
     "No": ["No", "Other_Number"],
     "P": ["P", "Punctuation", "punct"],

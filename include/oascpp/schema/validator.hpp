@@ -6,6 +6,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <oascpp/error.hpp>
 #include <oascpp/schema/compiled_schema.hpp>
@@ -18,6 +19,25 @@ namespace oascpp::schema {
 
 /** @brief Called as (pattern, value); false means the string failed the pattern. */
 using PatternMatcher = std::function<bool(std::string_view, std::string_view)>;
+
+/** @brief Result of evaluating one pattern against one string. */
+enum class PatternMatchResult : std::uint8_t {
+  /** @brief The pattern matched. */
+  matched = 0,
+  /** @brief The pattern was evaluated and did not match. */
+  not_matched,
+  /** @brief The pattern could not be evaluated completely. */
+  unavailable,
+};
+
+/**
+ * @brief Called as (pattern, value), preserving unavailable as a distinct result.
+ *
+ * Validation uses this callback in preference to PatternMatcher when both are set.
+ * An unavailable result marks the validation incomplete instead of turning the
+ * pattern into a false assertion.
+ */
+using PatternEvaluator = std::function<PatternMatchResult(std::string_view, std::string_view)>;
 /** @brief Called as (format, value); false means the string failed the format. */
 using FormatChecker = std::function<bool(std::string_view, std::string_view)>;
 
@@ -33,9 +53,10 @@ enum class AccessMode : std::uint8_t {
 
 /**
  * @brief Per-run options controlling output, optional callbacks and access direction.
- * @note Without pattern_matcher, an applicable pattern leaves the result incomplete;
- *       the same holds for an asserted format without format_checker. max_errors
- *       caps stored diagnostics but never turns a failure into a pass.
+ * @note Without pattern_matcher or pattern_evaluator, patterns use the ECMA-262 engine
+ *       compiled with the schema. A pattern that engine cannot evaluate leaves the result
+ *       incomplete. The same holds for an asserted format without format_checker.
+ *       max_errors caps stored diagnostics but never turns a failure into a pass.
  */
 struct ValidationOptions {
   /** @brief Maximum schema/instance nesting depth; exceeding it reports max_depth_exceeded. */
@@ -43,6 +64,8 @@ struct ValidationOptions {
   /** @brief Maximum number of stored diagnostics; validity is still tracked. */
   std::size_t max_errors = 100;
   PatternMatcher pattern_matcher;
+  /** @brief Preferred pattern callback that can distinguish unavailable evaluation. */
+  PatternEvaluator pattern_evaluator;
   FormatChecker format_checker;
   // Which output to build. `flag` keeps the hot path free of annotation
   // bookkeeping unless the schema uses unevaluated* keywords.

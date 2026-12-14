@@ -153,7 +153,7 @@ TEST(OascppSchemaOpenApi30, rejects_unsupported_2020_12_keywords) {
   }
 }
 
-TEST(OascppSchemaOpenApi30, captures_builtin_oas_extension_keywords) {
+TEST(OascppSchemaOpenApi30, captures_ecma_262_oas_extension_keywords) {
   const auto compiled = compile_oas30(Json::object({
       {"type", "object"},
       {"discriminator", Json::object({{"propertyName", "petType"}})},

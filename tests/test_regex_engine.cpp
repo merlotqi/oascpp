@@ -62,8 +62,12 @@ TEST(OascppRegexEngine, compiles_common_patterns) {
 }
 
 TEST(OascppRegexEngine, rejects_malformed_patterns) {
-  for (const std::string_view pattern : {"[unclosed", "a{2,1}", "(a", "a**", "\\", "[z-a]", "*", ")", "(?i)a", "[b-a]",
-                                         "a{3,2}", "\\p{NoSuchProperty}"}) {
+  for (const std::string_view pattern : {"[unclosed", "a{2,1}", "(a",    "a**", "\\",       "[z-a]", "*",
+                                         ")",         "(?i)a",  "[b-a]", "a{3,2}", "\\p{NoSuchProperty}",
+                                         "^*",        "$+",     "\\b?",  "\\B*",   "{1}",      "{1,}",
+                                         "{1,2}",     "(?<>a)", "(?<1>a)", "(?<bad-name>a)",
+                                         "(?<bad name>a)", "(?<bad.name>a)", "(?<unterminated", "\\a",
+                                         "\\q",       "[\\q]"}) {
     const RegexCompileResult compiled = compile(pattern);
     EXPECT_EQ(compiled.status, RegexCompileStatus::invalid) << "pattern: " << pattern;
     EXPECT_FALSE(compiled.program.valid) << "pattern: " << pattern;
@@ -71,9 +75,31 @@ TEST(OascppRegexEngine, rejects_malformed_patterns) {
   }
 }
 
+TEST(OascppRegexEngine, assertions_may_be_quantified_only_through_groups) {
+  EXPECT_TRUE(matches("(?:^)*", "anything"));
+  EXPECT_TRUE(matches("(?:$)+", "anything"));
+  EXPECT_TRUE(matches("^{", "{"));
+  EXPECT_TRUE(matches("^{a}", "{a}"));
+  EXPECT_TRUE(matches("(?<name>a)", "a"));
+  EXPECT_TRUE(matches("(?<_a1$>a)", "a"));
+  EXPECT_TRUE(matches("a{,2}", "a{,2}"));
+  EXPECT_TRUE(matches("a{2", "a{2"));
+  EXPECT_TRUE(matches("{a}", "{a}"));
+}
+
+TEST(OascppRegexEngine, identity_escapes_follow_unicode_mode) {
+  EXPECT_TRUE(matches("^\\.$", "."));
+  EXPECT_TRUE(matches("^\\+$", "+"));
+  EXPECT_TRUE(matches("^[\\-]$", "-"));
+  EXPECT_TRUE(matches("^[\\b]$", "\x08"));
+  EXPECT_FALSE(compile("\\a").status == RegexCompileStatus::ok);
+  EXPECT_FALSE(compile("[\\q]").status == RegexCompileStatus::ok);
+}
+
 TEST(OascppRegexEngine, flags_constructs_the_nfa_cannot_express) {
   for (const std::string_view pattern :
-       {"(?=a)b", "(?!a)b", "(?<=a)b", "(?<!a)b", "(a)\\1", "\\k<name>", "\\p{Script=Greek}", "\\u{1F600}"}) {
+       {"(?=a)b", "(?!a)b", "(?<=a)b", "(?<!a)b", "(a)\\1", "\\k<name>", "\\p{Script=Greek}",
+        "\\u{1F600}", "\\uD83D", "\\uDE00", "\\uD83D\\u1234", "(?<é>a)", "(?<\\u0061>a)"}) {
     const RegexCompileResult compiled = compile(pattern);
     EXPECT_EQ(compiled.status, RegexCompileStatus::unsupported) << "pattern: " << pattern;
     EXPECT_FALSE(compiled.program.valid) << "pattern: " << pattern;
@@ -197,11 +223,76 @@ TEST(OascppRegexEngine, malformed_utf8_does_not_crash_or_match_wildly) {
   EXPECT_FALSE(matches("^a$", "\xA9"));
 }
 
+TEST(OascppRegexEngine, rejects_overlong_utf8_encodings) {
+  EXPECT_FALSE(matches("^\\0$", "\xC0\x80"));
+  EXPECT_TRUE(matches("^\\uFFFD$", "\xC0\x80"));
+  EXPECT_FALSE(matches("^\\u0001$", "\xE0\x80\x81"));
+  EXPECT_TRUE(matches("^\\uFFFD$", "\xE0\x80\x81"));
+  EXPECT_TRUE(matches("^\\uFFFD$", "\xF0\x80\x80\x81"));
+  EXPECT_TRUE(matches("^\\uFFFD$", "\xED\xA0\x80"));
+  EXPECT_TRUE(matches("^\\uFFFD$", "\xF4\x90\x80\x80"));
+  EXPECT_TRUE(matches("^.$", "\xF4\x8F\xBF\xBF"));
+}
+
+TEST(OascppRegexEngine, combines_surrogate_pair_escapes) {
+  EXPECT_TRUE(matches("^\\uD83D\\uDE00$", "\xF0\x9F\x98\x80"));
+  EXPECT_TRUE(matches("^[\\uD83D\\uDE00]$", "\xF0\x9F\x98\x80"));
+  EXPECT_TRUE(matches("^\\uD83D\\uDE00+$", "\xF0\x9F\x98\x80\xF0\x9F\x98\x80"));
+  EXPECT_EQ(compile("\\uD83D").status, RegexCompileStatus::unsupported);
+  EXPECT_EQ(compile("\\uDE00").status, RegexCompileStatus::unsupported);
+}
+
 TEST(OascppRegexEngine, rejects_oversized_programs) {
   const RegexCompileResult compiled = compile("(a{100}){100}");
   EXPECT_NE(compiled.status, RegexCompileStatus::ok);
   EXPECT_FALSE(compiled.program.valid);
   EXPECT_LE(compiled.program.code.size(), max_regex_instructions);
+}
+
+TEST(OascppRegexEngine, enforces_compiler_resource_budgets) {
+  const RegexCompileResult too_long = compile(std::string(max_regex_pattern_bytes + 1, 'a'));
+  EXPECT_EQ(too_long.status, RegexCompileStatus::unsupported);
+
+  const RegexCompileResult too_many_nodes = compile(std::string(max_regex_nodes + 1, 'a'));
+  EXPECT_EQ(too_many_nodes.status, RegexCompileStatus::unsupported);
+
+  std::string nested(max_regex_depth + 1, '(');
+  nested.push_back('a');
+  nested.append(max_regex_depth + 1, ')');
+  const RegexCompileResult too_deep = compile(nested);
+  EXPECT_EQ(too_deep.status, RegexCompileStatus::unsupported);
+
+  const std::string many_ranges = "[" + std::string(max_regex_class_ranges + 1, 'a') + "]";
+  const RegexCompileResult too_many_ranges = compile(many_ranges);
+  EXPECT_EQ(too_many_ranges.status, RegexCompileStatus::unsupported);
+}
+
+TEST(OascppRegexEngine, accepts_patterns_at_resource_budget_boundaries) {
+  const std::size_t longest_name = max_regex_pattern_bytes - 6;
+  const std::string largest_pattern = "(?<" + std::string(longest_name, 'a') + ">a)";
+  ASSERT_EQ(largest_pattern.size(), max_regex_pattern_bytes);
+  const RegexCompileResult largest = compile(largest_pattern);
+  EXPECT_EQ(largest.status, RegexCompileStatus::ok) << largest.reason;
+
+  std::string nested(max_regex_depth, '(');
+  nested.push_back('a');
+  nested.append(max_regex_depth, ')');
+  const RegexCompileResult deepest = compile(nested);
+  EXPECT_EQ(deepest.status, RegexCompileStatus::ok) << deepest.reason;
+
+  const std::string largest_class = "[" + std::string(max_regex_class_ranges, 'a') + "]";
+  const RegexCompileResult largest_ranges = compile(largest_class);
+  EXPECT_EQ(largest_ranges.status, RegexCompileStatus::ok) << largest_ranges.reason;
+}
+
+TEST(OascppRegexEngine, nested_empty_repeats_do_not_expand_quadratically) {
+  const auto start = std::chrono::steady_clock::now();
+  const RegexCompileResult compiled = compile("((?:){65535}){65535}");
+  const auto elapsed = std::chrono::steady_clock::now() - start;
+  ASSERT_EQ(compiled.status, RegexCompileStatus::ok) << compiled.reason;
+  EXPECT_LE(compiled.program.code.size(), max_regex_instructions);
+  EXPECT_TRUE(regex_search(compiled.program, ""));
+  EXPECT_LT(std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count(), 250);
 }
 
 TEST(OascppRegexEngine, pathological_patterns_stay_sub_millisecond_per_kilobyte) {

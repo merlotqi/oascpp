@@ -58,6 +58,30 @@ int hex_value(char character) noexcept {
   return -1;
 }
 
+/** @brief True when ECMA-262 unicode mode permits the character as an identity escape. */
+bool is_identity_escape_character(char character) noexcept {
+  switch (character) {
+    case '^':
+    case '$':
+    case '\\':
+    case '.':
+    case '*':
+    case '+':
+    case '?':
+    case '(':
+    case ')':
+    case '[':
+    case ']':
+    case '{':
+    case '}':
+    case '|':
+    case '/':
+      return true;
+    default:
+      return false;
+  }
+}
+
 /** @brief One shared UTF-8 decoder, used for literals and for class members. */
 std::uint32_t decode_utf8(std::string_view text, std::size_t& position) noexcept {
   const auto lead = static_cast<unsigned char>(text[position]);
@@ -67,14 +91,18 @@ std::uint32_t decode_utf8(std::string_view text, std::size_t& position) noexcept
   }
   std::size_t trailing = 0;
   std::uint32_t code_point = 0;
+  std::uint32_t minimum = 0;
   if ((lead & 0xE0) == 0xC0) {
     trailing = 1;
+    minimum = 0x80u;
     code_point = lead & 0x1Fu;
   } else if ((lead & 0xF0) == 0xE0) {
     trailing = 2;
+    minimum = 0x800u;
     code_point = lead & 0x0Fu;
   } else if ((lead & 0xF8) == 0xF0) {
     trailing = 3;
+    minimum = 0x10000u;
     code_point = lead & 0x07u;
   } else {
     ++position;
@@ -93,7 +121,7 @@ std::uint32_t decode_utf8(std::string_view text, std::size_t& position) noexcept
     code_point = (code_point << 6) | (byte & 0x3Fu);
   }
   position += trailing + 1;
-  if (code_point > max_code_point || (code_point >= 0xD800u && code_point <= 0xDFFFu)) {
+  if (code_point < minimum || code_point > max_code_point || (code_point >= 0xD800u && code_point <= 0xDFFFu)) {
     return 0xFFFDu;
   }
   return code_point;
@@ -203,6 +231,37 @@ class Parser {
     return position_ + ahead < pattern_.size() ? pattern_[position_ + ahead] : '\0';
   }
 
+  [[nodiscard]] bool looks_like_braced_quantifier() const noexcept {
+    if (peek() != '{') {
+      return false;
+    }
+    std::size_t cursor = position_ + 1;
+    std::size_t digits = 0;
+    while (cursor < pattern_.size() && is_ascii_digit(pattern_[cursor])) {
+      ++cursor;
+      ++digits;
+    }
+    if (digits == 0) {
+      return false;
+    }
+    if (cursor < pattern_.size() && pattern_[cursor] == '}') {
+      return true;
+    }
+    if (cursor >= pattern_.size() || pattern_[cursor] != ',') {
+      return false;
+    }
+    ++cursor;
+    if (cursor < pattern_.size() && pattern_[cursor] == '}') {
+      return true;
+    }
+    digits = 0;
+    while (cursor < pattern_.size() && is_ascii_digit(pattern_[cursor])) {
+      ++cursor;
+      ++digits;
+    }
+    return digits != 0 && cursor < pattern_.size() && pattern_[cursor] == '}';
+  }
+
   bool fail(std::size_t offset, const char* reason) {
     error_offset_ = offset;
     error_reason_ = reason;
@@ -214,22 +273,34 @@ class Parser {
     return fail(offset, reason);
   }
 
-  std::uint32_t make_node(NodeKind kind, std::vector<std::uint32_t> children = {}) {
+  bool make_node(NodeKind kind, std::uint32_t& out, std::vector<std::uint32_t> children = {}) {
+    if (nodes_.size() >= max_regex_nodes) {
+      return fail_unsupported(position_, "pattern exceeds the syntax-tree budget of the built-in engine");
+    }
     Node node;
     node.kind = kind;
     node.children = std::move(children);
     nodes_.push_back(std::move(node));
-    return static_cast<std::uint32_t>(nodes_.size() - 1);
+    out = static_cast<std::uint32_t>(nodes_.size() - 1);
+    return true;
   }
 
-  std::uint32_t make_class_node(RegexClass character_class) {
+  bool make_class_node(RegexClass character_class, std::uint32_t& out) {
     normalise_class(character_class);
     classes_.push_back(std::move(character_class));
-    Node node;
-    node.kind = NodeKind::character_class;
-    node.value = static_cast<std::uint32_t>(classes_.size() - 1);
-    nodes_.push_back(std::move(node));
-    return static_cast<std::uint32_t>(nodes_.size() - 1);
+    if (!make_node(NodeKind::character_class, out)) {
+      return false;
+    }
+    nodes_.back().value = static_cast<std::uint32_t>(classes_.size() - 1);
+    return true;
+  }
+
+  bool make_character_node(std::uint32_t code_point, std::uint32_t& out) {
+    if (!make_node(NodeKind::character, out)) {
+      return false;
+    }
+    nodes_.back().value = code_point;
+    return true;
   }
 
   bool parse_alternation(std::uint32_t& out) {
@@ -254,7 +325,9 @@ class Parser {
     // from right to left so every expression has the same executable shape.
     out = branches.back();
     for (std::size_t index = branches.size() - 1; index > 0; --index) {
-      out = make_node(NodeKind::alternate, {branches[index - 1], out});
+      if (!make_node(NodeKind::alternate, out, {branches[index - 1], out})) {
+        return false;
+      }
     }
     return true;
   }
@@ -263,29 +336,33 @@ class Parser {
     std::vector<std::uint32_t> terms;
     while (!at_end() && peek() != '|' && peek() != ')') {
       std::uint32_t atom = 0;
-      if (!parse_atom(atom)) {
+      bool quantifiable = false;
+      if (!parse_atom(atom, quantifiable)) {
         return false;
       }
       std::uint32_t quantified = 0;
-      if (!parse_quantifier(atom, quantified)) {
-        return false;
+      if (quantifiable) {
+        if (!parse_quantifier(atom, quantified)) {
+          return false;
+        }
+      } else {
+        quantified = atom;
       }
       terms.push_back(quantified);
     }
     if (terms.empty()) {
-      out = make_node(NodeKind::empty);
+      return make_node(NodeKind::empty, out);
     } else if (terms.size() == 1) {
       out = terms.front();
-    } else {
-      out = make_node(NodeKind::concat, std::move(terms));
     }
-    return true;
+    return terms.size() == 1 || make_node(NodeKind::concat, out, std::move(terms));
   }
 
-  bool parse_atom(std::uint32_t& out) {
+  bool parse_atom(std::uint32_t& out, bool& quantifiable) {
     if (at_end()) {
       return fail(position_, "unexpected end of pattern");
     }
+    quantifiable = true;
     const char character = peek();
     switch (character) {
       case '(':
@@ -294,22 +371,26 @@ class Parser {
         return parse_class(out);
       case '.':
         ++position_;
-        out = make_node(NodeKind::any);
-        return true;
+        return make_node(NodeKind::any, out);
       case '^':
         ++position_;
-        out = make_node(NodeKind::assert_begin);
-        return true;
+        quantifiable = false;
+        return make_node(NodeKind::assert_begin, out);
       case '$':
         ++position_;
-        out = make_node(NodeKind::assert_end);
-        return true;
+        quantifiable = false;
+        return make_node(NodeKind::assert_end, out);
       case '\\':
-        return parse_escape_atom(out);
+        return parse_escape_atom(out, quantifiable);
       case '*':
       case '+':
       case '?':
         return fail(position_, "nothing to repeat");
+      case '{':
+        if (looks_like_braced_quantifier()) {
+          return fail(position_, "nothing to repeat");
+        }
+        break;
       case ')':
         return fail(position_, "unmatched parenthesis");
       default:
@@ -317,15 +398,20 @@ class Parser {
     }
     // A brace or a bracket that does not open a construct is a literal, which is the
     // lenient reading ECMA-262 gives patterns written before it required escapes.
-    Node node;
-    node.kind = NodeKind::character;
-    node.value = decode_utf8(pattern_, position_);
-    nodes_.push_back(std::move(node));
-    out = static_cast<std::uint32_t>(nodes_.size() - 1);
-    return true;
+    return make_character_node(decode_utf8(pattern_, position_), out);
   }
 
   bool parse_group(std::uint32_t& out) {
+    if (group_depth_ >= max_regex_depth) {
+      return fail_unsupported(position_, "group nesting exceeds the built-in engine budget");
+    }
+    ++group_depth_;
+    const bool parsed = parse_group_contents(out);
+    --group_depth_;
+    return parsed;
+  }
+
+  bool parse_group_contents(std::uint32_t& out) {
     const std::size_t open = position_++;
     if (!at_end() && peek() == '?') {
       ++position_;
@@ -342,11 +428,36 @@ class Parser {
           return fail_unsupported(position_, "lookbehind is not supported by the built-in engine");
         }
         position_ += 1;
+        const std::size_t name_start = position_;
         while (!at_end() && peek() != '>') {
           ++position_;
         }
         if (at_end()) {
           return fail(open, "unterminated group name");
+        }
+        const std::string_view name = pattern_.substr(name_start, position_ - name_start);
+        if (name.empty()) {
+          return fail(name_start, "empty group name");
+        }
+        const auto first = static_cast<unsigned char>(name.front());
+        const bool first_is_ascii =
+            (first >= 'A' && first <= 'Z') || (first >= 'a' && first <= 'z') || first == '_' || first == '$';
+        if (first >= 0x80u || name.find('\\') != std::string_view::npos) {
+          return fail_unsupported(name_start, "Unicode group names are not supported by the built-in engine");
+        }
+        if (!first_is_ascii) {
+          return fail(name_start, "invalid group name");
+        }
+        for (std::size_t index = 1; index < name.size(); ++index) {
+          const auto character = static_cast<unsigned char>(name[index]);
+          const bool valid = (character >= 'A' && character <= 'Z') || (character >= 'a' && character <= 'z') ||
+                             (character >= '0' && character <= '9') || character == '_' || character == '$';
+          if (character >= 0x80u) {
+            return fail_unsupported(name_start, "Unicode group names are not supported by the built-in engine");
+          }
+          if (!valid) {
+            return fail(name_start, "invalid group name");
+          }
         }
         ++position_;
       } else {
@@ -385,13 +496,15 @@ class Parser {
       if (!parse_class_item(character_class)) {
         return false;
       }
+      if (character_class.ranges.size() > max_regex_class_ranges) {
+        return fail_unsupported(open, "character class exceeds the built-in engine budget");
+      }
     }
     if (negated) {
       normalise_class(character_class);
       complement_class(character_class);
     }
-    out = make_class_node(std::move(character_class));
-    return true;
+    return make_class_node(std::move(character_class), out);
   }
 
   bool parse_class_item(RegexClass& character_class) {
@@ -473,7 +586,19 @@ class Parser {
         is_single = false;
         return true;
       }
-      if (!parse_character_escape(code_point)) {
+      if (escape == 'b') {
+        ++position_;
+        code_point = 0x08u;
+        is_single = true;
+        return true;
+      }
+      if (escape == '-') {
+        ++position_;
+        code_point = static_cast<std::uint32_t>('-');
+        is_single = true;
+        return true;
+      }
+      if (!parse_character_escape(code_point, true)) {
         return false;
       }
       is_single = true;
@@ -516,7 +641,8 @@ class Parser {
     return true;
   }
 
-  bool parse_escape_atom(std::uint32_t& out) {
+  bool parse_escape_atom(std::uint32_t& out, bool& quantifiable) {
+    quantifiable = true;
     ++position_;
     if (at_end()) {
       return fail(position_, "trailing backslash");
@@ -524,13 +650,13 @@ class Parser {
     const char escape = peek();
     if (escape == 'b') {
       ++position_;
-      out = make_node(NodeKind::assert_word_boundary);
-      return true;
+      quantifiable = false;
+      return make_node(NodeKind::assert_word_boundary, out);
     }
     if (escape == 'B') {
       ++position_;
-      out = make_node(NodeKind::assert_not_word_boundary);
-      return true;
+      quantifiable = false;
+      return make_node(NodeKind::assert_not_word_boundary, out);
     }
     RegexClass set;
     if (escape == 'd' || escape == 'D') {
@@ -545,27 +671,23 @@ class Parser {
       if (!parse_property(escape == 'P', property)) {
         return false;
       }
-      out = make_class_node(std::move(property));
-      return true;
+      return make_class_node(std::move(property), out);
     } else {
       std::uint32_t code_point = 0;
-      if (!parse_character_escape(code_point)) {
+      if (!parse_character_escape(code_point, false)) {
         return false;
       }
-      out = make_node(NodeKind::character);
-      nodes_.back().value = code_point;
-      return true;
+      return make_character_node(code_point, out);
     }
     ++position_;
     normalise_class(set);
     if (escape == 'D' || escape == 'W' || escape == 'S') {
       complement_class(set);
     }
-    out = make_class_node(std::move(set));
-    return true;
+    return make_class_node(std::move(set), out);
   }
 
-  bool parse_character_escape(std::uint32_t& out) {
+  bool parse_character_escape(std::uint32_t& out, bool in_class) {
     if (at_end()) {
       return fail(position_, "trailing backslash");
     }
@@ -621,7 +743,34 @@ class Parser {
         if (!at_end() && peek() == '{') {
           return fail_unsupported(position_, "code point escapes are not supported by the built-in engine");
         }
-        return parse_hexadecimal(4, out);
+        {
+          std::uint32_t first = 0;
+          if (!parse_hexadecimal(4, first)) {
+            return false;
+          }
+          if (first >= 0xD800u && first <= 0xDBFFu) {
+            const std::size_t surrogate_end = position_;
+            if (peek() != '\\' || peek(1) != 'u') {
+              return fail_unsupported(surrogate_end, "isolated high surrogate is not supported by the built-in engine");
+            }
+            position_ += 2;
+            std::uint32_t second = 0;
+            if (!parse_hexadecimal(4, second)) {
+              return false;
+            }
+            if (second < 0xDC00u || second > 0xDFFFu) {
+              return fail_unsupported(surrogate_end,
+                                      "high surrogate must be followed by a low surrogate escape");
+            }
+            out = 0x10000u + ((first - 0xD800u) << 10) + (second - 0xDC00u);
+            return true;
+          }
+          if (first >= 0xDC00u && first <= 0xDFFFu) {
+            return fail_unsupported(position_ - 4, "isolated low surrogate is not supported by the built-in engine");
+          }
+          out = first;
+          return true;
+        }
       case 'k':
         return fail_unsupported(position_, "named backreferences are not supported by the built-in engine");
       default:
@@ -632,6 +781,9 @@ class Parser {
     }
     if (escape == '8' || escape == '9') {
       return fail(position_, "invalid escape");
+    }
+    if (!is_identity_escape_character(escape) && !(in_class && escape == '-')) {
+      return fail(position_, "invalid identity escape in unicode mode");
     }
     out = decode_utf8(pattern_, position_);
     return true;
@@ -719,13 +871,11 @@ class Parser {
     if (!at_end() && (peek() == '*' || peek() == '+' || peek() == '?' || peek() == '{')) {
       return fail(position_, "nothing to repeat");
     }
-    Node node;
-    node.kind = NodeKind::repeat;
-    node.children.push_back(atom);
-    node.min_repeat = minimum;
-    node.max_repeat = maximum;
-    nodes_.push_back(std::move(node));
-    out = static_cast<std::uint32_t>(nodes_.size() - 1);
+    if (!make_node(NodeKind::repeat, out, {atom})) {
+      return false;
+    }
+    nodes_.back().min_repeat = minimum;
+    nodes_.back().max_repeat = maximum;
     (void)start;
     return true;
   }
@@ -749,6 +899,7 @@ class Parser {
   std::vector<Node>& nodes_;
   std::vector<RegexClass>& classes_;
   std::size_t position_ = 0;
+  std::size_t group_depth_ = 0;
   std::size_t error_offset_ = 0;
   const char* error_reason_ = "";
   bool unsupported_ = false;
@@ -833,10 +984,16 @@ class Emitter {
 
   const std::vector<Node>& nodes_;
   RegexProgram& program_;
+  std::size_t compile_steps_ = 0;
   bool overflowed_ = false;
 };
 
 bool Emitter::emit_node(std::uint32_t index, Fragment& out) {
+  if (compile_steps_ >= max_regex_compile_steps) {
+    overflowed_ = true;
+    return false;
+  }
+  ++compile_steps_;
   const Node& node = nodes_[index];
   switch (node.kind) {
     case NodeKind::empty:
@@ -1033,7 +1190,11 @@ bool Emitter::emit_repeat(std::uint32_t index, Fragment& out) {
   const Node& node = nodes_[index];
   const std::uint32_t child = node.children.front();
   Fragment result;
+  bool child_is_empty = false;
   for (std::uint32_t copy = 0; copy < node.min_repeat; ++copy) {
+    if (copy != 0 && child_is_empty) {
+      break;
+    }
     Fragment piece;
     if (!emit_node(child, piece)) {
       return false;
@@ -1041,6 +1202,7 @@ bool Emitter::emit_repeat(std::uint32_t index, Fragment& out) {
     if (overflowed_) {
       return false;
     }
+    child_is_empty = piece.empty;
     if (piece.empty) {
       continue;
     }
@@ -1059,7 +1221,11 @@ bool Emitter::emit_repeat(std::uint32_t index, Fragment& out) {
     }
     merge(result, std::move(tail));
   } else {
+    child_is_empty = false;
     for (std::uint32_t copy = node.min_repeat; copy < node.max_repeat; ++copy) {
+      if (copy != node.min_repeat && child_is_empty) {
+        break;
+      }
       Fragment piece;
       if (!emit_optional(child, piece)) {
         return false;
@@ -1067,6 +1233,7 @@ bool Emitter::emit_repeat(std::uint32_t index, Fragment& out) {
       if (overflowed_) {
         return false;
       }
+      child_is_empty = piece.empty;
       if (piece.empty) {
         continue;
       }
@@ -1082,6 +1249,7 @@ bool Emitter::emit_repeat(std::uint32_t index, Fragment& out) {
 
 /** @brief Fewest code points a match of node can consume. */
 std::uint64_t minimum_length(const std::vector<Node>& nodes, std::uint32_t index) {
+  constexpr std::uint64_t cap = static_cast<std::uint64_t>(max_code_point) + 1u;
   const Node& node = nodes[index];
   switch (node.kind) {
     case NodeKind::character:
@@ -1097,7 +1265,8 @@ std::uint64_t minimum_length(const std::vector<Node>& nodes, std::uint32_t index
     case NodeKind::concat: {
       std::uint64_t total = 0;
       for (const std::uint32_t child : node.children) {
-        total += minimum_length(nodes, child);
+        const std::uint64_t child_length = minimum_length(nodes, child);
+        total = child_length >= cap - total ? cap : total + child_length;
       }
       return total;
     }
@@ -1109,7 +1278,14 @@ std::uint64_t minimum_length(const std::vector<Node>& nodes, std::uint32_t index
       return minimum == 0xFFFFFFFFFFFFFFFFull ? 0 : minimum;
     }
     case NodeKind::repeat:
-      return static_cast<std::uint64_t>(node.min_repeat) * minimum_length(nodes, node.children.front());
+    {
+      const std::uint64_t child_length = minimum_length(nodes, node.children.front());
+      if (child_length == 0) {
+        return 0;
+      }
+      const std::uint64_t copies = node.min_repeat;
+      return copies >= cap / child_length ? cap : copies * child_length;
+    }
   }
   return 0;
 }
@@ -1118,6 +1294,12 @@ std::uint64_t minimum_length(const std::vector<Node>& nodes, std::uint32_t index
 
 RegexCompileResult compile_regex(std::string_view pattern) {
   RegexCompileResult result;
+  if (pattern.size() > max_regex_pattern_bytes) {
+    result.status = RegexCompileStatus::unsupported;
+    result.error_offset = max_regex_pattern_bytes;
+    result.reason = "pattern exceeds the byte budget of the built-in engine";
+    return result;
+  }
   std::vector<Node> nodes;
   std::vector<RegexClass> classes;
   Parser parser(pattern, nodes, classes);
@@ -1134,7 +1316,7 @@ RegexCompileResult compile_regex(std::string_view pattern) {
   if (!emitter.emit(root, body)) {
     result.status = RegexCompileStatus::unsupported;
     result.error_offset = 0;
-    result.reason = "pattern needs more than the instruction budget of the built-in engine";
+    result.reason = "pattern exceeds the compilation budget of the built-in engine";
     return result;
   }
   const std::uint32_t match = static_cast<std::uint32_t>(program.code.size());

@@ -5843,6 +5843,7 @@ inline constexpr Entry kEntries[] = {
     {"Zl", {kZl, sizeof(kZl) / sizeof(RegexRange)}},
     {"Zp", {kZp, sizeof(kZp) / sizeof(RegexRange)}},
     {"Zs", {kZs, sizeof(kZs) / sizeof(RegexRange)}},
+    {"digit", {kNd, sizeof(kNd) / sizeof(RegexRange)}},
     {"punct", {kP, sizeof(kP) / sizeof(RegexRange)}},
 };
 

@@ -5,7 +5,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <oascpp/document_builder.hpp>
-#include <oascpp/schema/builtin_regex.hpp>
+#include <oascpp/schema/ecma_262_regex.hpp>
 #include <oascpp/schema/presets.hpp>
 #include <oascpp/schema/schema.hpp>
 #include <oascpp/schema/std_regex.hpp>
@@ -14,7 +14,7 @@
 #include <utility>
 #include <vector>
 
-// Compares the built-in linear-time engine against std::regex on the same schema, so the
+// Compares the ECMA-262 linear-time engine against std::regex on the same schema, so the
 // question "which matcher should the library default to" is answered by numbers on both
 // the direct matching cost and the whole-validation cost. The std::regex baselines are the
 // shapes the library already supports: make_std_regex_matcher() for the per-call hook and
@@ -23,11 +23,10 @@
 namespace {
 
 using oascpp::DocumentBuilder;
-using oascpp::schema::CompiledBuiltinRegexTable;
+using oascpp::schema::CompiledEcma262RegexTable;
 using oascpp::schema::CompiledStdRegexTable;
-using oascpp::schema::make_builtin_validation_options;
+using oascpp::schema::make_ecma_262_validation_options;
 using oascpp::schema::make_std_regex_matcher;
-using oascpp::schema::make_strict_validation_options;
 using oascpp::schema::Schema;
 using oascpp::schema::ValidationOptions;
 
@@ -89,11 +88,11 @@ struct RegexFixtures {
   oascpp::ParsedDocument instance;
   std::vector<std::string> patterns;
   CompiledStdRegexTable std_table;
-  CompiledBuiltinRegexTable builtin_table;
+  CompiledEcma262RegexTable ecma_262_table;
   ValidationOptions std_uncompiled;
   ValidationOptions std_precompiled;
-  ValidationOptions builtin_uncompiled;
-  ValidationOptions builtin_precompiled;
+  ValidationOptions ecma_262_uncompiled;
+  ValidationOptions ecma_262_precompiled;
 
   RegexFixtures() {
     auto compiled = Schema::compile(build_regex_schema_doc());
@@ -111,15 +110,15 @@ struct RegexFixtures {
     }
 
     std_table = CompiledStdRegexTable(views);
-    builtin_table = CompiledBuiltinRegexTable(views);
-    std_uncompiled = make_strict_validation_options();
-    std_precompiled = make_strict_validation_options(schema.compiled());
-    builtin_uncompiled = make_builtin_validation_options();
-    builtin_precompiled = make_builtin_validation_options(schema.compiled());
+    ecma_262_table = CompiledEcma262RegexTable(views);
+    std_uncompiled.pattern_matcher = make_std_regex_matcher();
+    std_precompiled.pattern_matcher = make_std_regex_matcher(schema.compiled());
+    ecma_262_uncompiled = make_ecma_262_validation_options();
+    ecma_262_precompiled = make_ecma_262_validation_options(schema.compiled());
 
     require(schema.validate(instance.root(), std_precompiled).ok(), "std precompiled validate");
-    require(schema.validate(instance.root(), builtin_uncompiled).ok(), "builtin per-call validate");
-    require(schema.validate(instance.root(), builtin_precompiled).ok(), "builtin precompiled validate");
+    require(schema.validate(instance.root(), ecma_262_uncompiled).ok(), "ECMA-262 per-call validate");
+    require(schema.validate(instance.root(), ecma_262_precompiled).ok(), "ECMA-262 precompiled validate");
   }
 };
 
@@ -128,19 +127,19 @@ const RegexFixtures& fixtures() {
   return value;
 }
 
-void BM_BuiltinTableMatch(benchmark::State& state) {
+void BM_Ecma262TableMatch(benchmark::State& state) {
   const auto& f = fixtures();
   const std::string_view candidate = "ORD-2026";
   for (auto _ : state) {
     for (const std::string& pattern : f.patterns) {
-      benchmark::DoNotOptimize(f.builtin_table.match(pattern, candidate));
+      benchmark::DoNotOptimize(f.ecma_262_table.match(pattern, candidate));
     }
   }
 }
 
-void BM_BuiltinPerCallMatch(benchmark::State& state) {
+void BM_Ecma262PerCallMatch(benchmark::State& state) {
   const auto& f = fixtures();
-  const auto matcher = oascpp::schema::make_builtin_regex_matcher();
+  const auto matcher = oascpp::schema::make_ecma_262_regex_matcher();
   const std::string_view candidate = "ORD-2026";
   for (auto _ : state) {
     for (const std::string& pattern : f.patterns) {
@@ -187,22 +186,22 @@ void BM_ValidateStdPrecompiled(benchmark::State& state) {
   validate_repeatedly(state, f.schema, f.instance.root(), f.std_precompiled);
 }
 
-void BM_ValidateBuiltinUncompiled(benchmark::State& state) {
+void BM_ValidateEcma262Uncompiled(benchmark::State& state) {
   const auto& f = fixtures();
-  validate_repeatedly(state, f.schema, f.instance.root(), f.builtin_uncompiled);
+  validate_repeatedly(state, f.schema, f.instance.root(), f.ecma_262_uncompiled);
 }
 
-void BM_ValidateBuiltinPrecompiled(benchmark::State& state) {
+void BM_ValidateEcma262Precompiled(benchmark::State& state) {
   const auto& f = fixtures();
-  validate_repeatedly(state, f.schema, f.instance.root(), f.builtin_precompiled);
+  validate_repeatedly(state, f.schema, f.instance.root(), f.ecma_262_precompiled);
 }
 
 // Hostile patterns: a backtracking engine's cost follows the pattern and the subject, so
 // these two shapes are where the engines differ by orders of magnitude rather than by a
 // constant factor. Kept small for std::regex so the benchmark terminates.
-void BM_BuiltinCatastrophicBacktracking(benchmark::State& state) {
+void BM_Ecma262CatastrophicBacktracking(benchmark::State& state) {
   const std::vector<std::string_view> patterns = {"(a+)+$", "(a|aa)+$", "^(a*)*$"};
-  const CompiledBuiltinRegexTable table(patterns);
+  const CompiledEcma262RegexTable table(patterns);
   const std::string candidate = build_tail_failure(static_cast<std::size_t>(state.range(0)));
   for (auto _ : state) {
     for (const std::string_view pattern : patterns) {
@@ -222,9 +221,9 @@ void BM_StdCatastrophicBacktracking(benchmark::State& state) {
   }
 }
 
-void BM_BuiltinUnanchoredFailure(benchmark::State& state) {
+void BM_Ecma262UnanchoredFailure(benchmark::State& state) {
   const std::vector<std::string_view> patterns = {"a+$"};
-  const CompiledBuiltinRegexTable table(patterns);
+  const CompiledEcma262RegexTable table(patterns);
   const std::string candidate = build_tail_failure(static_cast<std::size_t>(state.range(0)));
   for (auto _ : state) {
     benchmark::DoNotOptimize(table.match("a+$", candidate));
@@ -242,15 +241,15 @@ void BM_StdUnanchoredFailure(benchmark::State& state) {
 
 }  // namespace
 
-BENCHMARK(BM_BuiltinTableMatch);
-BENCHMARK(BM_BuiltinPerCallMatch);
+BENCHMARK(BM_Ecma262TableMatch);
+BENCHMARK(BM_Ecma262PerCallMatch);
 BENCHMARK(BM_StdTableMatch);
 BENCHMARK(BM_StdPerCallMatch);
 BENCHMARK(BM_ValidateStdUncompiled);
 BENCHMARK(BM_ValidateStdPrecompiled);
-BENCHMARK(BM_ValidateBuiltinUncompiled);
-BENCHMARK(BM_ValidateBuiltinPrecompiled);
-BENCHMARK(BM_BuiltinCatastrophicBacktracking)->Arg(1 << 10)->Arg(1 << 16);
+BENCHMARK(BM_ValidateEcma262Uncompiled);
+BENCHMARK(BM_ValidateEcma262Precompiled);
+BENCHMARK(BM_Ecma262CatastrophicBacktracking)->Arg(1 << 10)->Arg(1 << 16);
 BENCHMARK(BM_StdCatastrophicBacktracking)->Arg(8)->Arg(12)->Arg(16);
-BENCHMARK(BM_BuiltinUnanchoredFailure)->Arg(1 << 12)->Arg(1 << 16);
+BENCHMARK(BM_Ecma262UnanchoredFailure)->Arg(1 << 12)->Arg(1 << 16);
 BENCHMARK(BM_StdUnanchoredFailure)->Arg(1 << 12);

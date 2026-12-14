@@ -7,7 +7,7 @@
 #include <cstdlib>
 #include <new>
 #include <oascpp/document_builder.hpp>
-#include <oascpp/schema/builtin_regex.hpp>
+#include <oascpp/schema/ecma_262_regex.hpp>
 #include <oascpp/schema/presets.hpp>
 #include <oascpp/schema/schema.hpp>
 #include <oascpp/schema/std_regex.hpp>
@@ -17,7 +17,7 @@
 #include <utility>
 #include <vector>
 
-// Standalone regex benchmark: the built-in linear-time engine against std::regex, split by
+// Standalone regex benchmark: the ECMA-262 linear-time engine against std::regex, split by
 // the costs that decide a default matcher -- compile, match, and whole-schema validation --
 // plus the two shapes where the engines differ in kind rather than degree: catastrophic
 // backtracking and Unicode property classes. Rows name the engine, the compile strategy
@@ -100,7 +100,7 @@ std::uint32_t add_string_schema(oascpp::DocumentBuilder& b, const char* pattern)
 
 // One schema holds the ASCII patterns, one the Unicode property classes. The ASCII schema is
 // the validation fixture; the Unicode schema exists because std::regex cannot express
-// \p{...} at all, so it can only be measured on the built-in engine.
+// \p{...} at all, so it can only be measured on the ECMA-262 engine.
 oascpp::ParsedDocument build_ascii_schema_doc() {
   oascpp::DocumentBuilder b;
   const auto root = b.make_object();
@@ -183,14 +183,14 @@ struct RegexFixtures {
   oascpp::ParsedDocument unicode_instance;
   std::vector<std::string> ascii_patterns;
   std::vector<std::string> unicode_patterns;
-  std::optional<oascpp::schema::CompiledBuiltinRegexTable> builtin_ascii;
+  std::optional<oascpp::schema::CompiledEcma262RegexTable> ecma_262_ascii;
   std::optional<oascpp::schema::CompiledStdRegexTable> std_ascii;
-  std::optional<oascpp::schema::CompiledBuiltinRegexTable> builtin_unicode;
+  std::optional<oascpp::schema::CompiledEcma262RegexTable> ecma_262_unicode;
   oascpp::schema::ValidationOptions std_uncompiled;
   oascpp::schema::ValidationOptions std_precompiled;
-  oascpp::schema::ValidationOptions builtin_uncompiled;
-  oascpp::schema::ValidationOptions builtin_precompiled;
-  oascpp::schema::ValidationOptions builtin_unicode_precompiled;
+  oascpp::schema::ValidationOptions ecma_262_uncompiled;
+  oascpp::schema::ValidationOptions ecma_262_precompiled;
+  oascpp::schema::ValidationOptions ecma_262_unicode_precompiled;
 
   RegexFixtures() {
     auto ascii_res = oascpp::schema::Schema::compile(build_ascii_schema_doc());
@@ -198,13 +198,13 @@ struct RegexFixtures {
     ascii_schema = std::move(ascii_res).value();
     ascii_instance = build_ascii_instance_doc();
 
-    builtin_uncompiled = oascpp::schema::make_builtin_validation_options();
-    require(ascii_schema.validate(ascii_instance.root(), builtin_uncompiled).ok(),
-            "validate ascii instance with the built-in engine");
+    ecma_262_uncompiled = oascpp::schema::make_ecma_262_validation_options();
+    require(ascii_schema.validate(ascii_instance.root(), ecma_262_uncompiled).ok(),
+            "validate ascii instance with the ECMA-262 engine");
 
-    std_uncompiled = oascpp::schema::make_strict_validation_options();
-    std_precompiled = oascpp::schema::make_strict_validation_options(ascii_schema.compiled());
-    builtin_precompiled = oascpp::schema::make_builtin_validation_options(ascii_schema.compiled());
+    std_uncompiled.pattern_matcher = oascpp::schema::make_std_regex_matcher();
+    std_precompiled.pattern_matcher = oascpp::schema::make_std_regex_matcher(ascii_schema.compiled());
+    ecma_262_precompiled = oascpp::schema::make_ecma_262_validation_options(ascii_schema.compiled());
     require(ascii_schema.validate(ascii_instance.root(), std_uncompiled).ok(),
             "validate ascii instance with std::regex, per call");
     require(ascii_schema.validate(ascii_instance.root(), std_precompiled).ok(),
@@ -213,24 +213,24 @@ struct RegexFixtures {
     for (const auto pattern : ascii_schema.compiled().patterns()) {
       ascii_patterns.emplace_back(pattern);
     }
-    builtin_ascii.emplace(ascii_schema.compiled());
+    ecma_262_ascii.emplace(ascii_schema.compiled());
     std_ascii.emplace(ascii_schema.compiled());
-    require(builtin_ascii->size() == ascii_patterns.size(), "builtin ascii table size");
+    require(ecma_262_ascii->size() == ascii_patterns.size(), "ECMA-262 ascii table size");
     require(std_ascii->size() == ascii_patterns.size(), "std ascii table size");
 
     auto unicode_res = oascpp::schema::Schema::compile(build_unicode_schema_doc());
     require(unicode_res.has_value(), "compile unicode regex schema");
     unicode_schema = std::move(unicode_res).value();
     unicode_instance = build_unicode_instance_doc();
-    builtin_unicode_precompiled = oascpp::schema::make_builtin_validation_options(unicode_schema.compiled());
-    require(unicode_schema.validate(unicode_instance.root(), builtin_unicode_precompiled).ok(),
-            "validate unicode instance with the built-in engine");
+    ecma_262_unicode_precompiled = oascpp::schema::make_ecma_262_validation_options(unicode_schema.compiled());
+    require(unicode_schema.validate(unicode_instance.root(), ecma_262_unicode_precompiled).ok(),
+            "validate unicode instance with the ECMA-262 engine");
 
     for (const auto pattern : unicode_schema.compiled().patterns()) {
       unicode_patterns.emplace_back(pattern);
     }
-    builtin_unicode.emplace(unicode_schema.compiled());
-    require(builtin_unicode->size() == unicode_patterns.size(), "builtin unicode table size");
+    ecma_262_unicode.emplace(unicode_schema.compiled());
+    require(ecma_262_unicode->size() == unicode_patterns.size(), "ECMA-262 unicode table size");
   }
 };
 
@@ -241,11 +241,11 @@ const RegexFixtures& fixtures() {
 
 // --- compile cost ------------------------------------------------------------------
 
-void BM_BuiltinCompileTable(benchmark::State& state) {
+void BM_Ecma262CompileTable(benchmark::State& state) {
   const auto& f = fixtures();
   const auto pattern_views = views(f.ascii_patterns);
   run_counted(state, [&] {
-    oascpp::schema::CompiledBuiltinRegexTable table(pattern_views);
+    oascpp::schema::CompiledEcma262RegexTable table(pattern_views);
     benchmark::DoNotOptimize(table.size());
   });
 }
@@ -259,12 +259,12 @@ void BM_StdCompileTable(benchmark::State& state) {
   });
 }
 
-void BM_BuiltinPerCallCompileAndMatch(benchmark::State& state) {
+void BM_Ecma262PerCallCompileAndMatch(benchmark::State& state) {
   const auto& f = fixtures();
   const std::string_view pattern = f.ascii_patterns[0];
   const std::string_view candidate = "ORD-2026";
   run_counted(state, [&] {
-    const auto matcher = oascpp::schema::make_builtin_regex_matcher();
+    const auto matcher = oascpp::schema::make_ecma_262_regex_matcher();
     benchmark::DoNotOptimize(matcher(pattern, candidate));
   });
 }
@@ -281,9 +281,9 @@ void BM_StdPerCallCompileAndMatch(benchmark::State& state) {
 
 // --- match cost --------------------------------------------------------------------
 
-void BM_BuiltinTableMatch(benchmark::State& state) {
+void BM_Ecma262TableMatch(benchmark::State& state) {
   const auto& f = fixtures();
-  const auto& table = *f.builtin_ascii;
+  const auto& table = *f.ecma_262_ascii;
   for (auto _ : state) {
     std::size_t hits = 0;
     for (const auto& pattern : f.ascii_patterns) {
@@ -307,9 +307,9 @@ void BM_StdTableMatch(benchmark::State& state) {
   state.SetLabel(std::to_string(f.ascii_patterns.size()) + " patterns");
 }
 
-void BM_BuiltinUnicodePropertyMatch(benchmark::State& state) {
+void BM_Ecma262UnicodePropertyMatch(benchmark::State& state) {
   const auto& f = fixtures();
-  const auto& table = *f.builtin_unicode;
+  const auto& table = *f.ecma_262_unicode;
   for (auto _ : state) {
     std::size_t hits = 0;
     hits += table.match(f.unicode_patterns[0], "\xCE\x95\xCE\xBB\xCE\xBB\xCE\xB7\xCE\xBD\xCE\xB9\xCE\xBA\xCE\xAC") ? 1u
@@ -321,9 +321,9 @@ void BM_BuiltinUnicodePropertyMatch(benchmark::State& state) {
   state.SetLabel("\\p{L}, \\p{Nd}, \\p{Lu}\\p{Ll}* on matching input");
 }
 
-void BM_BuiltinUnicodePropertyReject(benchmark::State& state) {
+void BM_Ecma262UnicodePropertyReject(benchmark::State& state) {
   const auto& f = fixtures();
-  const auto& table = *f.builtin_unicode;
+  const auto& table = *f.ecma_262_unicode;
   for (auto _ : state) {
     std::size_t hits = 0;
     hits += table.match(f.unicode_patterns[0], "abc123") ? 1u : 0u;
@@ -335,9 +335,9 @@ void BM_BuiltinUnicodePropertyReject(benchmark::State& state) {
 
 // Byte-wise class as the control row: this is what std::regex users write today for the
 // same validation, and what the property tables are being paid for.
-void BM_BuiltinByteClassMatch(benchmark::State& state) {
+void BM_Ecma262ByteClassMatch(benchmark::State& state) {
   static const std::vector<std::string_view> k_patterns{"^[A-Za-z][A-Za-z ]*$", "^[0-9]+$", "^[A-Z][a-z]*$"};
-  const oascpp::schema::CompiledBuiltinRegexTable table(k_patterns);
+  const oascpp::schema::CompiledEcma262RegexTable table(k_patterns);
   for (auto _ : state) {
     std::size_t hits = 0;
     hits += table.match(k_patterns[0], "\xCE\x95\xCE\xBB\xCE\xBB\xCE\xB7\xCE\xBD\xCE\xB9\xCE\xBA\xCE\xAC") ? 1u : 0u;
@@ -375,22 +375,22 @@ void BM_ValidateStdPrecompiled(benchmark::State& state) {
   run_counted(state, [&] { benchmark::DoNotOptimize(f.ascii_schema.validate(root, f.std_precompiled)); });
 }
 
-void BM_ValidateBuiltinUncompiled(benchmark::State& state) {
+void BM_ValidateEcma262Uncompiled(benchmark::State& state) {
   const auto& f = fixtures();
   const auto root = f.ascii_instance.root();
-  run_counted(state, [&] { benchmark::DoNotOptimize(f.ascii_schema.validate(root, f.builtin_uncompiled)); });
+  run_counted(state, [&] { benchmark::DoNotOptimize(f.ascii_schema.validate(root, f.ecma_262_uncompiled)); });
 }
 
-void BM_ValidateBuiltinPrecompiled(benchmark::State& state) {
+void BM_ValidateEcma262Precompiled(benchmark::State& state) {
   const auto& f = fixtures();
   const auto root = f.ascii_instance.root();
-  run_counted(state, [&] { benchmark::DoNotOptimize(f.ascii_schema.validate(root, f.builtin_precompiled)); });
+  run_counted(state, [&] { benchmark::DoNotOptimize(f.ascii_schema.validate(root, f.ecma_262_precompiled)); });
 }
 
-void BM_ValidateBuiltinUnicodePrecompiled(benchmark::State& state) {
+void BM_ValidateEcma262UnicodePrecompiled(benchmark::State& state) {
   const auto& f = fixtures();
   const auto root = f.unicode_instance.root();
-  run_counted(state, [&] { benchmark::DoNotOptimize(f.unicode_schema.validate(root, f.builtin_unicode_precompiled)); });
+  run_counted(state, [&] { benchmark::DoNotOptimize(f.unicode_schema.validate(root, f.ecma_262_unicode_precompiled)); });
 }
 
 struct ThreadedRegistrar {
@@ -399,7 +399,7 @@ struct ThreadedRegistrar {
       benchmark::RegisterBenchmark("BM_ValidateStdPrecompiledThreads", BM_ValidateStdPrecompiled)
           ->Threads(threads)
           ->Arg(threads);
-      benchmark::RegisterBenchmark("BM_ValidateBuiltinPrecompiledThreads", BM_ValidateBuiltinPrecompiled)
+      benchmark::RegisterBenchmark("BM_ValidateEcma262PrecompiledThreads", BM_ValidateEcma262Precompiled)
           ->Threads(threads)
           ->Arg(threads);
     }
@@ -414,10 +414,10 @@ const ThreadedRegistrar g_threaded_registrar;
 // because std::regex does not survive larger inputs.
 const std::vector<std::string> k_fair_patterns{"(a+)+$", "(a|aa)+$"};
 
-void BM_BuiltinCatastrophicFair(benchmark::State& state) {
+void BM_Ecma262CatastrophicFair(benchmark::State& state) {
   const std::string candidate(static_cast<std::size_t>(state.range(0)), 'a');
   const std::string input = candidate + "!";
-  const oascpp::schema::CompiledBuiltinRegexTable table(views(k_fair_patterns));
+  const oascpp::schema::CompiledEcma262RegexTable table(views(k_fair_patterns));
   for (auto _ : state) {
     std::size_t hits = 0;
     for (const auto& pattern : k_fair_patterns) {
@@ -443,13 +443,13 @@ void BM_StdCatastrophicFair(benchmark::State& state) {
 }
 
 // Harsh set: patterns that make a backtracking engine explode, including nested nullable
-// stars. std::regex cannot be run on these at all, so only the built-in engine is measured.
+// stars. std::regex cannot be run on these at all, so only the ECMA-262 engine is measured.
 const std::vector<std::string> k_harsh_patterns{"(a+)+$", "(a|aa)+$", "^(a*)*$", "^(a|aa)*$"};
 
-void BM_BuiltinCatastrophicHarsh(benchmark::State& state) {
+void BM_Ecma262CatastrophicHarsh(benchmark::State& state) {
   const std::string candidate(static_cast<std::size_t>(state.range(0)), 'a');
   const std::string input = candidate + "!";
-  const oascpp::schema::CompiledBuiltinRegexTable table(views(k_harsh_patterns));
+  const oascpp::schema::CompiledEcma262RegexTable table(views(k_harsh_patterns));
   for (auto _ : state) {
     std::size_t hits = 0;
     for (const auto& pattern : k_harsh_patterns) {
@@ -462,10 +462,10 @@ void BM_BuiltinCatastrophicHarsh(benchmark::State& state) {
 
 // --- unanchored search -------------------------------------------------------------
 
-void BM_BuiltinUnanchoredFailure(benchmark::State& state) {
+void BM_Ecma262UnanchoredFailure(benchmark::State& state) {
   const std::string candidate(static_cast<std::size_t>(state.range(0)), 'a');
   const std::string input = candidate + "!";
-  const oascpp::schema::CompiledBuiltinRegexTable table(std::vector<std::string_view>{"a+$"});
+  const oascpp::schema::CompiledEcma262RegexTable table(std::vector<std::string_view>{"a+$"});
   for (auto _ : state) {
     benchmark::DoNotOptimize(table.match("a+$", input));
   }
@@ -482,23 +482,23 @@ void BM_StdUnanchoredFailure(benchmark::State& state) {
 
 }  // namespace
 
-BENCHMARK(BM_BuiltinCompileTable);
+BENCHMARK(BM_Ecma262CompileTable);
 BENCHMARK(BM_StdCompileTable);
-BENCHMARK(BM_BuiltinPerCallCompileAndMatch);
+BENCHMARK(BM_Ecma262PerCallCompileAndMatch);
 BENCHMARK(BM_StdPerCallCompileAndMatch);
-BENCHMARK(BM_BuiltinTableMatch);
+BENCHMARK(BM_Ecma262TableMatch);
 BENCHMARK(BM_StdTableMatch);
-BENCHMARK(BM_BuiltinUnicodePropertyMatch);
-BENCHMARK(BM_BuiltinUnicodePropertyReject);
-BENCHMARK(BM_BuiltinByteClassMatch);
+BENCHMARK(BM_Ecma262UnicodePropertyMatch);
+BENCHMARK(BM_Ecma262UnicodePropertyReject);
+BENCHMARK(BM_Ecma262ByteClassMatch);
 BENCHMARK(BM_StdByteClassMatch);
 BENCHMARK(BM_ValidateStdUncompiled);
 BENCHMARK(BM_ValidateStdPrecompiled);
-BENCHMARK(BM_ValidateBuiltinUncompiled);
-BENCHMARK(BM_ValidateBuiltinPrecompiled);
-BENCHMARK(BM_ValidateBuiltinUnicodePrecompiled);
-BENCHMARK(BM_BuiltinCatastrophicFair)->Arg(8)->Arg(12)->Arg(16)->Unit(benchmark::kMicrosecond);
+BENCHMARK(BM_ValidateEcma262Uncompiled);
+BENCHMARK(BM_ValidateEcma262Precompiled);
+BENCHMARK(BM_ValidateEcma262UnicodePrecompiled);
+BENCHMARK(BM_Ecma262CatastrophicFair)->Arg(8)->Arg(12)->Arg(16)->Unit(benchmark::kMicrosecond);
 BENCHMARK(BM_StdCatastrophicFair)->Arg(8)->Arg(12)->Arg(16)->Unit(benchmark::kMicrosecond);
-BENCHMARK(BM_BuiltinCatastrophicHarsh)->Arg(1024)->Arg(8192)->Arg(65536)->Unit(benchmark::kMicrosecond);
-BENCHMARK(BM_BuiltinUnanchoredFailure)->Arg(4096)->Arg(16384)->Arg(65536)->Unit(benchmark::kMicrosecond);
+BENCHMARK(BM_Ecma262CatastrophicHarsh)->Arg(1024)->Arg(8192)->Arg(65536)->Unit(benchmark::kMicrosecond);
+BENCHMARK(BM_Ecma262UnanchoredFailure)->Arg(4096)->Arg(16384)->Arg(65536)->Unit(benchmark::kMicrosecond);
 BENCHMARK(BM_StdUnanchoredFailure)->Arg(2048)->Arg(4096)->Unit(benchmark::kMicrosecond);

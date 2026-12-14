@@ -31,6 +31,21 @@ inline constexpr RegexId invalid_regex_id = static_cast<RegexId>(-1);
 /** @brief Largest Unicode scalar value; the domain of every character class. */
 inline constexpr std::uint32_t max_code_point = 0x10FFFFu;
 
+/** @brief Largest pattern accepted by the built-in compiler, in UTF-8 bytes. */
+inline constexpr std::size_t max_regex_pattern_bytes = 65536;
+
+/** @brief Upper bound on syntax-tree nodes produced for one pattern. */
+inline constexpr std::size_t max_regex_nodes = 16384;
+
+/** @brief Upper bound on nested parenthesized expressions. */
+inline constexpr std::size_t max_regex_depth = 128;
+
+/** @brief Upper bound on intervals collected for one character class. */
+inline constexpr std::size_t max_regex_class_ranges = 16384;
+
+/** @brief Upper bound on syntax-tree visits performed while emitting bytecode. */
+inline constexpr std::size_t max_regex_compile_steps = 100000;
+
 /**
  * @brief Upper bound on emitted instructions.
  *

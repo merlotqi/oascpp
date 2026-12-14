@@ -22,6 +22,7 @@
 
 #include <cmath>
 #include <oascpp/json_pointer.hpp>
+#include <oascpp/schema/detail/compiled_regex_table.hpp>
 #include <oascpp/schema/validator.hpp>
 #include <string>
 #include <utility>
@@ -316,13 +317,33 @@ bool ValidationRun::check_node(const SchemaNode& node, ValueView instance, bool 
   ok = check_number(node, instance, record_errors) && ok;
   ok = check_string(node, instance, record_errors) && ok;
   ok = check_array(node, instance, record_errors) && ok;
-  ok = check_object(node, instance, record_errors) && ok;
+  bool pattern_properties_unavailable = false;
+  ok = check_object(node, instance, record_errors, pattern_properties_unavailable) && ok;
   ok = check_composition(node, instance, record_errors) && ok;
   ok = check_values(node, instance, record_errors) && ok;
   // Must run last: unevaluated* needs every annotation this node's other
   // applicators produced, including successful composition branches.
-  ok = check_unevaluated(node, instance, record_errors, node_checkpoint) && ok;
+  ok = check_unevaluated(node, instance, record_errors, node_checkpoint, pattern_properties_unavailable) && ok;
   return ok;
+}
+
+PatternMatchResult ValidationRun::evaluate_pattern(std::string_view pattern, std::string_view candidate) const {
+  if (options_.pattern_evaluator) {
+    return options_.pattern_evaluator(pattern, candidate);
+  }
+  if (options_.pattern_matcher) {
+    return options_.pattern_matcher(pattern, candidate) ? PatternMatchResult::matched
+                                                         : PatternMatchResult::not_matched;
+  }
+  const std::shared_ptr<const CompiledRegexTable> table = schema_.compiled_regex_table();
+  if (!table) {
+    return PatternMatchResult::unavailable;
+  }
+  const RegexId id = table->find(pattern);
+  if (id == invalid_regex_id || table->status(id) != RegexCompileStatus::ok) {
+    return PatternMatchResult::unavailable;
+  }
+  return table->matches(id, candidate) ? PatternMatchResult::matched : PatternMatchResult::not_matched;
 }
 
 // `integer` is a subset of `number` in JSON Schema, so an integer instance
