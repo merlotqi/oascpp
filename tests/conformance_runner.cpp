@@ -286,12 +286,12 @@ void load_directory(const fs::path& directory, SuiteType type, std::vector<Case>
       // Host names are only checked at the ASCII/LDH level here; the IDNA
       // punycode label rules need a Unicode database.
       "hostname",
-      // Full RFC 3986 authority grammar (userinfo, ports, IP-literals) is a
-      // separate piece of work; the current check is a character-level gate.
-      "uri",
-      "uri-reference",
       // RFC 6570 URI Template validation is a separate grammar.
       "uri-template",
+      // This suite revision expects unknown formats to be ignored even when
+      // format assertions are enabled. JSON Schema 2020-12 requires an unknown
+      // asserted format to fail, which the unit tests cover directly.
+      "unknown",
   };
   return kOutOfScope.count(test_case.file) != 0;
 }

@@ -83,6 +83,10 @@ version headings mark development milestones rather than tagged releases.
   means real fuzzing happened; a `no-rtti` job builds the library with
   `-fno-rtti` and compiles the public headers under `-fno-rtti` and
   `-fno-rtti -fno-exceptions` with `-Werror`.
+- **Strict JSON Pointer API** — `parse_json_pointer()` and
+  `resolve_json_pointer()` provide an evaluated RFC 6901 surface with strict
+  `~` escape validation and canonical array indices, while diagnostic rendering
+  retains the lenient token helper.
 
 ### Changed
 

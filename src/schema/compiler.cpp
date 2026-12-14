@@ -21,6 +21,7 @@
  */
 
 #include <memory>
+#include <oascpp/json_pointer.hpp>
 #include <oascpp/regex/detail/compiled_table.hpp>
 #include <string>
 #include <utility>

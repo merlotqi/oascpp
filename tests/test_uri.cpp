@@ -43,6 +43,13 @@ TEST(OascppUri, strips_fragment_for_canonical_uri) {
   EXPECT_EQ(canonical_uri("https://example.com/root.json#/$defs/foo"), "https://example.com/root.json");
 }
 
+TEST(OascppUri, canonical_uri_folds_scheme_and_host_and_removes_default_ports) {
+  EXPECT_EQ(canonical_uri("HTTPS://Example.COM:443/root.json#value"), "https://example.com/root.json");
+  EXPECT_EQ(canonical_uri("http://User@Example.COM:80/a"), "http://User@example.com/a");
+  EXPECT_EQ(canonical_uri("https://example.com:8443/a"), "https://example.com:8443/a");
+  EXPECT_EQ(canonical_uri("HTTP://[2001:DB8::1]:80/"), "http://[2001:db8::1]/");
+}
+
 TEST(OascppUri, percent_decodes_json_pointer_tokens) {
   EXPECT_EQ(percent_decode("hello%20world%25%2F"), "hello world%/");
   EXPECT_EQ(percent_decode("%7E0"), "~0");
