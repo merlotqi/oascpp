@@ -97,6 +97,10 @@ version headings mark development milestones rather than tagged releases.
 
 ### Changed
 
+- **Output-format claims are now explicit** — `OutputFormat::detailed` remains
+  oascpp's shallow diagnostic tree and is not presented as the JSON Schema 2020-12
+  Standard Output Format's hierarchical detailed representation. Verbose output
+  is not currently supported.
 - **Pattern validation now uses the built-in ECMA-262 engine by default** —
   `CompiledSchema` compiles and owns an immutable regex table at schema compile
   time, so `schema.validate(root)` checks `pattern` / `patternProperties` with no

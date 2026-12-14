@@ -62,7 +62,9 @@ Pre-alpha, library version **0.9.0**.
 - Per-resource dialect and vocabulary selection, extension vocabularies, and
   static type introspection for code generators.
 - Transactional annotation log backing `unevaluatedProperties` and
-  `unevaluatedItems`; `flag`, `basic`, and `detailed` output modes.
+  `unevaluatedItems`; `flag`, `basic`, and `detailed` output modes. `detailed`
+  is oascpp's shallow diagnostic tree, and the Standard Output Format's
+  hierarchical detailed and verbose forms are not currently supported.
 - Standalone [`oascpp/regex`](include/oascpp/regex) module: engine-independent
   `MatchResult` / `Matcher` / `Evaluator` in
   [`oascpp/regex/match.hpp`](include/oascpp/regex/match.hpp), a linear-time
