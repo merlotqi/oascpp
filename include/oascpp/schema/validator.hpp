@@ -32,8 +32,23 @@ using PatternMatchResult = regex::MatchResult;
  * pattern into a false assertion.
  */
 using PatternEvaluator = regex::Evaluator;
-/** @brief Called as (format, value); false means the string failed the format. */
+/** @brief Result of evaluating one format against one instance value. */
+enum class FormatResult : std::uint8_t {
+  valid = 0,
+  invalid,
+  unsupported,
+};
+
+/** @brief Legacy string-only format callback; false means the string failed the format. */
 using FormatChecker = std::function<bool(std::string_view, std::string_view)>;
+
+/**
+ * @brief Tri-state format callback called as (format, value).
+ *
+ * The ValueView lets evaluators handle string formats and OpenAPI numeric
+ * formats such as int32 and int64. unsupported marks validation incomplete.
+ */
+using FormatEvaluator = std::function<FormatResult(std::string_view, ValueView)>;
 
 // Which side of an operation an instance represents. OpenAPI's readOnly means
 // "responses only" and writeOnly "requests only"; `none` treats both as plain
@@ -49,7 +64,8 @@ enum class AccessMode : std::uint8_t {
  * @brief Per-run options controlling output, optional callbacks and access direction.
  * @note Without pattern_matcher or pattern_evaluator, patterns use the ECMA-262 engine
  *       compiled with the schema. A pattern that engine cannot evaluate leaves the result
- *       incomplete. The same holds for an asserted format without format_checker.
+ *       incomplete. The same holds for an asserted format without format_evaluator
+ *       or the legacy format_checker. format_evaluator takes precedence.
  *       max_errors caps stored diagnostics but never turns a failure into a pass.
  */
 struct ValidationOptions {
@@ -60,7 +76,10 @@ struct ValidationOptions {
   PatternMatcher pattern_matcher;
   /** @brief Preferred pattern callback that can distinguish unavailable evaluation. */
   PatternEvaluator pattern_evaluator;
+  /** @brief Legacy string-only format callback, used when format_evaluator is empty. */
   FormatChecker format_checker;
+  /** @brief Preferred format callback that can evaluate string and numeric values. */
+  FormatEvaluator format_evaluator;
   // Which output to build. `flag` keeps the hot path free of annotation
   // bookkeeping unless the schema uses unevaluated* keywords.
   OutputFormat output_format = OutputFormat::flag;

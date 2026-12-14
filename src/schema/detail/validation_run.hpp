@@ -56,6 +56,7 @@ class ValidationRun {
   bool type_matches(std::uint8_t types, ValueView instance) const;
   bool check_number(const SchemaNode& node, ValueView instance, bool record_errors);
   bool check_string(const SchemaNode& node, ValueView instance, bool record_errors);
+  bool check_format(const SchemaNode& node, ValueView instance, bool record_errors);
   bool check_array(const SchemaNode& node, ValueView instance, bool record_errors);
   bool check_object(const SchemaNode& node, ValueView instance, bool record_errors,
                     bool& pattern_properties_unavailable);

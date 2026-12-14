@@ -117,7 +117,7 @@ class CompiledEcma262RegexTable {
   ValidationOptions options;
   options.pattern_matcher = make_ecma_262_regex_matcher();
   options.pattern_evaluator = make_ecma_262_regex_evaluator();
-  options.format_checker = make_default_format_checker(regex::is_valid_ecma_262);
+  options.format_evaluator = make_default_format_evaluator(regex::is_valid_ecma_262);
   options.format_assertion = true;
   return options;
 }
@@ -129,7 +129,7 @@ class CompiledEcma262RegexTable {
   Ecma262RegexCallbacks callbacks = CompiledEcma262RegexTable(schema).into_callbacks(std::move(fallback));
   options.pattern_matcher = std::move(callbacks.matcher);
   options.pattern_evaluator = std::move(callbacks.evaluator);
-  options.format_checker = make_default_format_checker(regex::is_valid_ecma_262);
+  options.format_evaluator = make_default_format_evaluator(regex::is_valid_ecma_262);
   options.format_assertion = true;
   return options;
 }

@@ -4,9 +4,9 @@
 #include <oascpp/error.hpp>
 #include <oascpp/regex/std.hpp>
 #include <oascpp/schema/formats.hpp>
+#include <oascpp/schema/pattern.hpp>
 #include <oascpp/schema/presets.hpp>
 #include <oascpp/schema/schema.hpp>
-#include <oascpp/schema/pattern.hpp>
 #include <thread>
 #include <vector>
 
@@ -53,14 +53,60 @@ TEST(OascppFormatsRegex, default_format_checker_validates_standard_formats) {
   EXPECT_TRUE(checker("uuid", "550e8400-e29b-41d4-a716-446655440000"));
   EXPECT_FALSE(checker("uuid", "not-a-uuid"));
   EXPECT_TRUE(checker("uri", "https://example.com/a/b?c=1#d"));
+  EXPECT_TRUE(checker("uri", "https://[::1]/a"));
   EXPECT_FALSE(checker("uri", "/relative/path"));
+  EXPECT_FALSE(checker("uri", "https://[::1"));
+  EXPECT_FALSE(checker("uri", "https://example.com/###"));
+  EXPECT_FALSE(checker("uri", "https://example.com/%zz"));
   EXPECT_TRUE(checker("uri-reference", "/relative/path"));
   EXPECT_TRUE(checker("json-pointer", "/foo/0/~1bar"));
   EXPECT_FALSE(checker("json-pointer", "no-leading-slash"));
   EXPECT_TRUE(checker("relative-json-pointer", "1/foo/0"));
   EXPECT_TRUE(checker("relative-json-pointer", "0#"));
   EXPECT_FALSE(checker("relative-json-pointer", "/foo"));
-  EXPECT_TRUE(checker("unknown-custom-format", "anything"));
+  EXPECT_FALSE(checker("unknown-custom-format", "anything"));
+}
+
+TEST(OascppFormatsRegex, default_format_evaluator_preserves_unsupported_formats) {
+  const auto evaluator = js::make_default_format_evaluator();
+  EXPECT_EQ(evaluator("email", make_document(Json("user@example.com")).root()), js::FormatResult::valid);
+  EXPECT_EQ(evaluator("email", make_document(Json("not-an-email")).root()), js::FormatResult::invalid);
+  EXPECT_EQ(evaluator("idn-hostname", make_document(Json("münchen.de")).root()), js::FormatResult::unsupported);
+  EXPECT_EQ(evaluator("iri", make_document(Json("https://münchen.de")).root()), js::FormatResult::unsupported);
+  EXPECT_EQ(evaluator("unknown-custom-format", make_document(Json("anything")).root()), js::FormatResult::invalid);
+  EXPECT_EQ(evaluator("int32", make_document(Json(2147483647LL)).root()), js::FormatResult::valid);
+  EXPECT_EQ(evaluator("int32", make_document(Json(2147483648LL)).root()), js::FormatResult::invalid);
+  oascpp::DocumentBuilder unsigned_builder;
+  static_cast<void>(unsigned_builder.make_unsigned(42));
+  const oascpp::ParsedDocument unsigned_document = unsigned_builder.finish();
+  EXPECT_EQ(evaluator("int32", unsigned_document.root()), js::FormatResult::valid);
+  EXPECT_EQ(evaluator("int64", unsigned_document.root()), js::FormatResult::valid);
+  EXPECT_EQ(evaluator("double", make_document(Json(1.5)).root()), js::FormatResult::valid);
+}
+
+TEST(OascppFormatsRegex, format_assertion_rejects_unknown_and_marks_idn_incomplete) {
+  const auto unknown_schema = compile_or_fail(Json::object({{"type", "string"}, {"format", "custom"}}));
+  const auto unknown_result =
+      unknown_schema.validate(make_document(Json("anything")).root(), js::make_format_validation_options());
+  EXPECT_FALSE(unknown_result.ok());
+  EXPECT_EQ(unknown_result.status(), ValidationStatus::invalid);
+  EXPECT_EQ(unknown_result.first_error_code(), oascpp::schema::SchemaError::string_format);
+
+  const auto idn_schema = compile_or_fail(Json::object({{"type", "string"}, {"format", "idn-hostname"}}));
+  const auto idn_result =
+      idn_schema.validate(make_document(Json("münchen.de")).root(), js::make_format_validation_options());
+  EXPECT_FALSE(idn_result.ok());
+  EXPECT_EQ(idn_result.status(), ValidationStatus::incomplete);
+}
+
+TEST(OascppFormatsRegex, format_assertion_validates_openapi_numeric_formats) {
+  const auto schema = compile_or_fail(Json::object({{"type", "integer"}, {"format", "int32"}}));
+  const auto opts = js::make_format_validation_options();
+
+  EXPECT_TRUE(schema.validate(make_document(Json(2147483647LL)).root(), opts).ok());
+  const auto too_large = schema.validate(make_document(Json(2147483648LL)).root(), opts);
+  EXPECT_FALSE(too_large.ok());
+  EXPECT_EQ(too_large.first_error_code(), oascpp::schema::SchemaError::string_format);
 }
 
 TEST(OascppFormatsRegex, strict_validation_options_enforces_format_and_pattern) {

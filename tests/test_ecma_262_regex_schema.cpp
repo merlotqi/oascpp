@@ -320,8 +320,7 @@ TEST(OascppEcma262Regex, fallback_evaluator_resolves_unsupported_patterns) {
       {"type", "string"},
       {"pattern", "^(?=a)a$"},
   }));
-  const auto options =
-      js::make_ecma_262_validation_options(schema.compiled(), re::make_std_matcher());
+  const auto options = js::make_ecma_262_validation_options(schema.compiled(), re::make_std_matcher());
 
   const auto matching_doc = make_document(Json("a"));
   const auto matching = schema.validate(matching_doc.root(), options);
@@ -336,8 +335,7 @@ TEST(OascppEcma262Regex, fallback_evaluator_resolves_unsupported_patterns) {
 }
 
 TEST(OascppEcma262Regex, table_preserves_unavailable_as_a_third_result) {
-  const re::CompiledEcma262Table table(
-      std::vector<std::string_view>{"^(?=a)a$", "^[a-z]+$"});
+  const re::CompiledEcma262Table table(std::vector<std::string_view>{"^(?=a)a$", "^[a-z]+$"});
   EXPECT_EQ(table.match_result("^(?=a)a$", "a"), re::MatchResult::unavailable);
   EXPECT_EQ(table.match_result("^[a-z]+$", "abc"), re::MatchResult::matched);
   EXPECT_EQ(table.match_result("^[a-z]+$", "123"), re::MatchResult::not_matched);
@@ -401,11 +399,10 @@ TEST(OascppEcma262Regex, evaluator_takes_precedence_over_legacy_matcher) {
 TEST(OascppEcma262Regex, unavailable_pattern_does_not_stop_other_pattern_properties) {
   const js::Schema schema = compile_or_fail(Json::object({
       {"type", "object"},
-      {"patternProperties",
-       Json::object({
-           {"^(?=x)x+$", Json::object({{"type", "integer"}})},
-           {"^x", Json::object({{"type", "string"}})},
-       })},
+      {"patternProperties", Json::object({
+                                {"^(?=x)x+$", Json::object({{"type", "integer"}})},
+                                {"^x", Json::object({{"type", "string"}})},
+                            })},
       {"additionalProperties", false},
   }));
   const auto options = js::make_ecma_262_validation_options(schema.compiled());

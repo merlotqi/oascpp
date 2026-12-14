@@ -87,6 +87,10 @@ version headings mark development milestones rather than tagged releases.
   `resolve_json_pointer()` provide an evaluated RFC 6901 surface with strict
   `~` escape validation and canonical array indices, while diagnostic rendering
   retains the lenient token helper.
+- **Tri-state format evaluation** — `FormatEvaluator` can validate both string
+  and numeric instance values. The default evaluator covers OpenAPI
+  `int32`/`int64`/`float`/`double`, performs RFC 3986 syntax checks for URI
+  formats, rejects unknown asserted formats, and reports IDN/IRI as unsupported.
 
 ### Changed
 

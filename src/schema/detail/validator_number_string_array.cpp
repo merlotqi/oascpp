@@ -132,6 +132,37 @@ struct UniqueItemEqual {
 
 }  // namespace
 
+bool ValidationRun::check_format(const SchemaNode& node, ValueView instance, bool record_errors) {
+  if (!has_keyword(node.present, Keyword::format)) {
+    return true;
+  }
+  const bool assert_format =
+      options_.format_assertion || (schema_.resource_vocabularies(node.resource_id) & vocab_format_assertion) != 0;
+  if (!assert_format) {
+    return true;
+  }
+
+  const std::string_view format = schema_.text(node.format_off, node.format_len);
+  FormatResult result = FormatResult::unsupported;
+  if (options_.format_evaluator) {
+    result = options_.format_evaluator(format, instance);
+  } else if (options_.format_checker && instance.is_string()) {
+    result = options_.format_checker(format, instance.as_string()) ? FormatResult::valid : FormatResult::invalid;
+  } else {
+    oascpp::detail::ValidationResultAccess::mark_incomplete(result_);
+    return true;
+  }
+
+  if (result == FormatResult::invalid) {
+    add(record_errors, oascpp::schema::SchemaError::string_format, "value does not match the format");
+    return false;
+  }
+  if (result == FormatResult::unsupported) {
+    oascpp::detail::ValidationResultAccess::mark_incomplete(result_);
+  }
+  return true;
+}
+
 bool ValidationRun::check_number(const SchemaNode& node, ValueView instance, bool record_errors) {
   if (!instance.is_number()) {
     return true;
@@ -142,7 +173,7 @@ bool ValidationRun::check_number(const SchemaNode& node, ValueView instance, boo
   // definite pass. A NaN (reachable only from a host value, never from JSON)
   // therefore fails every exclusive bound and passes every inclusive one.
   const auto compare = [&value](const NumberView& bound) { return oascpp::detail::compare_numbers(value, bound); };
-  bool ok = true;
+  bool ok = check_format(node, instance, record_errors);
   if (has_keyword(node.present, Keyword::minimum) && compare(node.minimum) == oascpp::detail::NumberOrder::less) {
     if (record_errors) {
       add(true, oascpp::schema::SchemaError::numeric_minimum, "value is below the minimum",
@@ -188,7 +219,7 @@ bool ValidationRun::check_string(const SchemaNode& node, ValueView instance, boo
     return true;
   }
   const std::string_view value = instance.as_string();
-  bool ok = true;
+  bool ok = check_format(node, instance, record_errors);
   if (has_keyword(node.present, Keyword::min_length) || has_keyword(node.present, Keyword::max_length)) {
     const std::size_t length = utf8_length(value);
     if (has_keyword(node.present, Keyword::min_length) && length < node.min_length) {
@@ -216,24 +247,8 @@ bool ValidationRun::check_string(const SchemaNode& node, ValueView instance, boo
       oascpp::detail::ValidationResultAccess::mark_incomplete(result_);
     }
   }
-  if (has_keyword(node.present, Keyword::format)) {
-    // 2020-12 makes `format` an annotation unless the dialect enables the
-    // format-assertion vocabulary or the caller asks for assertions.
-    const bool assert_format =
-        options_.format_assertion || (schema_.resource_vocabularies(node.resource_id) & vocab_format_assertion) != 0;
-    if (assert_format) {
-      if (options_.format_checker) {
-        if (!options_.format_checker(schema_.text(node.format_off, node.format_len), value)) {
-          add(record_errors, oascpp::schema::SchemaError::string_format, "string does not match the format");
-          ok = false;
-        }
-      } else {
-        oascpp::detail::ValidationResultAccess::mark_incomplete(result_);
-      }
-    }
-    if (collect_annotations()) {
-      emit("format", instance, AnnotationValue(true));
-    }
+  if (has_keyword(node.present, Keyword::format) && collect_annotations()) {
+    emit("format", instance, AnnotationValue(true));
   }
   return ok;
 }
