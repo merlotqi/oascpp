@@ -66,7 +66,8 @@ different option sets.
 | `oascpp_example_user_registration` | Validate-and-decode example runner |
 | `oascpp_example_runtime_bindings` | One struct decoded through two runtime `Bindings` field maps |
 | `oascpp_conformance_tests` | Optional official `draft2020-12` runner |
-| `oascpp_benchmarks` | Optional micro-benchmark executable |
+| `oascpp_benchmarks` | Optional validation/decode micro-benchmark executable |
+| `oascpp_regex_benchmarks` | Optional regex-engine benchmark executable |
 
 Example tests are registered only when both `OASCPP_BUILD_EXAMPLES=ON` and
 `OASCPP_BUILD_TESTS=ON`.
@@ -132,8 +133,10 @@ cmake -S . -B build-conformance \
 
 The runner pins the last upstream revision that still ships the classic
 `tests/draft2020-12/` layout. Every required file must pass with no skips.
-Optional suites also run; out-of-scope cases are listed as explicit, documented
-`GTEST_SKIP` entries. Individual cases can be isolated with GoogleTest filters:
+Optional suites also run, including `ecmascript-regex` and `non-bmp-regex`,
+which exercise the built-in ECMA-262 engine. Out-of-scope cases are listed as
+explicit, documented `GTEST_SKIP` entries. Individual cases can be isolated with
+GoogleTest filters:
 
 ```sh
 ./build-conformance/tests/oascpp_conformance_tests \
@@ -142,9 +145,14 @@ Optional suites also run; out-of-scope cases are listed as explicit, documented
 
 ## Benchmarks
 
-The optional Google Benchmark suite measures validation and decode hot paths,
-including flag-mode validation, large-object property lookup, runtime
+Two optional Google Benchmark executables are built when
+`OASCPP_BUILD_BENCHMARKS=ON`. `oascpp_benchmarks` measures validation and decode
+hot paths, including flag-mode validation, large-object property lookup, runtime
 `Bindings` vs. compile-time `oascpp::decode<T>`, and OpenAPI validate-and-decode.
+`oascpp_regex_benchmarks` isolates regex costs — table construction, direct
+matching, whole-schema validation, threaded validation, Unicode property
+classes, and pathological patterns — and compares the built-in ECMA-262 engine
+with the opt-in `std::regex` path where both can express the pattern.
 
 ```sh
 cmake -S . -B build-release \
@@ -152,8 +160,9 @@ cmake -S . -B build-release \
   -DOASCPP_BUILD_TESTS=OFF \
   -DOASCPP_BUILD_EXAMPLES=OFF \
   -DOASCPP_BUILD_BENCHMARKS=ON
-cmake --build build-release --target oascpp_benchmarks -j4
+cmake --build build-release --target oascpp_benchmarks oascpp_regex_benchmarks -j4
 ./build-release/benchmarks/oascpp_benchmarks
+./build-release/benchmarks/oascpp_regex_benchmarks
 ```
 
 CMake uses an installed `benchmark` package when available; otherwise it fetches
@@ -162,8 +171,12 @@ example:
 
 ```sh
 ./build-release/benchmarks/oascpp_benchmarks --benchmark_filter=BM_Decode
-./build-release/benchmarks/oascpp_benchmarks --benchmark_format=json
+./build-release/benchmarks/oascpp_regex_benchmarks --benchmark_filter=BM_ValidateStdPrecompiledThreads
+./build-release/benchmarks/oascpp_regex_benchmarks --benchmark_format=json
 ```
+
+Counterparts that name both engines can be filtered together, e.g.
+`--benchmark_filter='BM_.*CatastrophicFair'`.
 
 ## Fuzzing
 

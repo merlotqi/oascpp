@@ -7,6 +7,28 @@ version headings mark development milestones rather than tagged releases.
 
 ### Added
 
+- **Built-in ECMA-262 regex engine (`oascpp/schema/ecma_262_regex.hpp`,
+  `include/oascpp/schema/detail/{regex_program,regex_compiler,regex_matcher,compiled_regex_table,unicode_properties}.hpp`)** —
+  a linear-time NFA matcher for the ECMA-262 subset used by JSON Schema patterns:
+  code-point semantics (not byte semantics), character classes and shorthands,
+  anchors and word boundaries, alternation, groups, greedy/lazy quantifiers, and
+  Unicode general-category escapes generated from Unicode 16.0.0. Backreferences,
+  lookaround, `\u{...}`, and script-property escapes are reported as unsupported
+  instead of silently failing. Compiler budgets bound pattern size, syntax-tree
+  nodes, nesting depth, class ranges, compile steps, and emitted instructions so a
+  hostile schema cannot exhaust memory or compile time.
+- **Tri-state pattern evaluation (`oascpp/schema/validator.hpp`)** —
+  `PatternMatchResult { matched, not_matched, unavailable }` and the
+  `PatternEvaluator` callback. `unavailable` marks validation `incomplete` rather
+  than emitting a false `string_pattern` error, and patternProperties that cannot
+  be evaluated no longer trigger false `additionalProperties` /
+  `unevaluatedProperties` errors. `pattern_evaluator` takes precedence over a
+  legacy `pattern_matcher` when both are set.
+- **Regex benchmark executable (`benchmarks/bench_regex.cpp`,
+  `oascpp_regex_benchmarks`)** — separate suite covering compile cost, direct
+  matching, whole-schema validation, 1/2/4/8-thread validation, Unicode property
+  classes, and pathological patterns, with allocation counters on single-thread
+  rows.
 - **Quickstart examples (`examples/quickstart`, `examples/quickstart_schema_only`)** —
   minimal end-to-end examples for the two supported entry paths: resolve a
   request `Target` from an OpenAPI operation, or resolve a component schema
@@ -54,6 +76,19 @@ version headings mark development milestones rather than tagged releases.
 
 ### Changed
 
+- **Pattern validation now uses the built-in ECMA-262 engine by default** —
+  `CompiledSchema` compiles and owns an immutable regex table at schema compile
+  time, so `schema.validate(root)` checks `pattern` / `patternProperties` with no
+  `ValidationOptions`. `make_strict_validation_options()` no longer includes
+  `<regex>` and delegates to `make_ecma_262_validation_options()`; the core,
+  presets, conformance runner, and benchmarks no longer pull in `std::regex`
+  unless explicitly requested. This is source- and behaviour-breaking for callers
+  that relied on patterns being skipped (result `incomplete`) when no matcher was
+  supplied. Pass a fallback matcher to
+  `make_ecma_262_validation_options(schema, fallback)` for full ECMA-262 coverage.
+- **Conformance runner enables the regex suites** — `ecmascript-regex` and
+  `non-bmp-regex` are no longer skipped; the runner validates with the built-in
+  engine via `make_ecma_262_validation_options()`.
 - **License is now MIT** (previously GPLv3).
 - **The OpenAPI layer no longer requires RTTI** — `openapi/document.hpp` includes
   only `binding/types.hpp`, and `Target`'s runtime-`Bindings` `decode<T>()`
@@ -88,12 +123,31 @@ version headings mark development milestones rather than tagged releases.
 
 ### Fixed
 
+- **ECMA-262 parser edge cases** — alternations with more than two branches now
+  fold into the binary `alternate` node the emitter expects; assertions (`^`, `$`,
+  `\b`, `\B`) can no longer be quantified directly; named group names and brace
+  quantifiers follow ECMA-262 rules; overlong UTF-8 encodings are rejected in
+  both the compiler and matcher; UTF-16 surrogate-pair escapes are combined into
+  one code point, and isolated surrogates are reported as unsupported; unknown
+  Unicode properties are classified as invalid patterns.
 - **Wide `required` lists validated in quadratic time** — schemas with more than
   64 required properties fell off the 64-bit presence mask onto one linear
   `instance.contains()` scan per name. Presence is now tracked in a bitset that
   stays on the stack for up to 256 names, so a wide object validates in linear
   time: a 128-property object dropped from 34 µs to 19 µs per call in a Release
   build, and doubling 64 → 128 properties now costs 2.2x instead of 4.0x.
+
+### Tests
+
+- Added `OascppRegexEngine` (`tests/test_regex_engine.cpp`) covering compilation,
+  malformed patterns, unsupported constructs, quantifiers, Unicode properties,
+  code-point semantics, malformed UTF-8, resource budgets, and catastrophic
+  patterns.
+- Added `OascppEcma262Regex` (`tests/test_ecma_262_regex_schema.cpp`, replacing
+  `test_builtin_regex_schema.cpp`) covering schema integration, tri-state
+  evaluation, fallback delegation, patternProperties / unevaluatedProperties
+  interaction, thread safety, and agreement with `std::regex` on a differential
+  corpus.
 
 ## [0.9.0] - 2026-12-12
 

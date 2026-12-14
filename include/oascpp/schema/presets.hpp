@@ -18,9 +18,7 @@ namespace oascpp::schema {
  * @note Prefer make_strict_validation_options(const CompiledSchema&) in production hot paths
  *       so regex patterns are compiled once instead of on every match.
  */
-[[nodiscard]] inline ValidationOptions make_strict_validation_options() {
-  return make_ecma_262_validation_options();
-}
+[[nodiscard]] inline ValidationOptions make_strict_validation_options() { return make_ecma_262_validation_options(); }
 
 /**
  * @brief Returns ValidationOptions with all regex patterns in @p schema pre-compiled

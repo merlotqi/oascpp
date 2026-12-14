@@ -14,8 +14,8 @@
 
 #pragma once
 
-#include <string_view>
 #include <oascpp/schema/detail/regex_program.hpp>
+#include <string_view>
 
 namespace oascpp::schema::detail {
 

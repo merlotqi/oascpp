@@ -16,7 +16,6 @@
 #include <oascpp/schema/detail/regex_program.hpp>
 #include <string>
 #include <string_view>
-#include <utility>
 #include <vector>
 
 namespace oascpp::schema::detail {

@@ -66,7 +66,7 @@ namespace oascpp::schema {
       return PatternMatchResult::unavailable;
     }
     return detail::regex_search(compiled.program, candidate) ? PatternMatchResult::matched
-                                                              : PatternMatchResult::not_matched;
+                                                             : PatternMatchResult::not_matched;
   };
 }
 
@@ -86,12 +86,10 @@ struct Ecma262RegexCallbacks {
  */
 class CompiledEcma262RegexTable {
  public:
-  CompiledEcma262RegexTable()
-      : table_(std::make_shared<const detail::CompiledRegexTable>()) {}
+  CompiledEcma262RegexTable() : table_(std::make_shared<const detail::CompiledRegexTable>()) {}
 
   /** @brief Reuses the immutable regex table compiled with @p schema. */
-  explicit CompiledEcma262RegexTable(const CompiledSchema& schema)
-      : table_(schema.compiled_regex_table()) {}
+  explicit CompiledEcma262RegexTable(const CompiledSchema& schema) : table_(schema.compiled_regex_table()) {}
 
   /** @brief Compiles an explicit list of patterns, skipping duplicates. */
   explicit CompiledEcma262RegexTable(const std::vector<std::string_view>& patterns)
@@ -184,11 +182,10 @@ class CompiledEcma262RegexTable {
     PatternMatcher matcher = [table = shared, fallback](std::string_view pattern, std::string_view candidate) {
       return table->match_with(pattern, candidate, fallback);
     };
-    PatternEvaluator evaluator =
-        [table = std::move(shared), fallback = std::move(fallback)](std::string_view pattern,
-                                                                    std::string_view candidate) {
-          return table->match_result_with(pattern, candidate, fallback);
-        };
+    PatternEvaluator evaluator = [table = std::move(shared), fallback = std::move(fallback)](
+                                     std::string_view pattern, std::string_view candidate) {
+      return table->match_result_with(pattern, candidate, fallback);
+    };
     return Ecma262RegexCallbacks{std::move(matcher), std::move(evaluator)};
   }
 
@@ -221,13 +218,13 @@ class CompiledEcma262RegexTable {
 
 /** @brief Pre-compiles a schema into a tri-state PatternEvaluator. */
 [[nodiscard]] inline PatternEvaluator make_ecma_262_regex_evaluator(const CompiledSchema& schema,
-                                                                   PatternMatcher fallback = PatternMatcher()) {
+                                                                    PatternMatcher fallback = PatternMatcher()) {
   return CompiledEcma262RegexTable(schema).into_evaluator(std::move(fallback));
 }
 
 /** @brief Pre-compiles an explicit pattern list into a tri-state PatternEvaluator. */
-[[nodiscard]] inline PatternEvaluator make_ecma_262_regex_evaluator(
-    const std::vector<std::string_view>& patterns, PatternMatcher fallback = PatternMatcher()) {
+[[nodiscard]] inline PatternEvaluator make_ecma_262_regex_evaluator(const std::vector<std::string_view>& patterns,
+                                                                    PatternMatcher fallback = PatternMatcher()) {
   return CompiledEcma262RegexTable(patterns).into_evaluator(std::move(fallback));
 }
 
@@ -248,11 +245,10 @@ class CompiledEcma262RegexTable {
 }
 
 /** @brief As make_ecma_262_validation_options(), with the schema's regex table reused. */
-[[nodiscard]] inline ValidationOptions make_ecma_262_validation_options(
-    const CompiledSchema& schema, PatternMatcher fallback = PatternMatcher()) {
+[[nodiscard]] inline ValidationOptions make_ecma_262_validation_options(const CompiledSchema& schema,
+                                                                        PatternMatcher fallback = PatternMatcher()) {
   ValidationOptions options;
-  Ecma262RegexCallbacks callbacks =
-      CompiledEcma262RegexTable(schema).into_callbacks(std::move(fallback));
+  Ecma262RegexCallbacks callbacks = CompiledEcma262RegexTable(schema).into_callbacks(std::move(fallback));
   options.pattern_matcher = std::move(callbacks.matcher);
   options.pattern_evaluator = std::move(callbacks.evaluator);
   options.format_checker = make_default_format_checker(is_valid_ecma_262_regex);

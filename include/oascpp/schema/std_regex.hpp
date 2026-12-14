@@ -2,11 +2,19 @@
  * @file std_regex.hpp
  * @brief Opt-in std::regex based PatternMatcher.
  *
+ * @deprecated Include <oascpp/schema/ecma_262_regex.hpp> instead. The built-in
+ * engine is linear-time, code-point correct, and used by default without pulling
+ * <regex> into the build. This header remains only as a fallback for constructs
+ * the built-in engine does not implement (lookaround, backreferences, ...) and
+ * for differential testing against std::regex.
+ *
  * This header is deliberately not compiled into the library: including it
  * pulls in <regex> and its code bloat, which the core avoids on purpose.
  */
 
 #pragma once
+
+#pragma message("oascpp/schema/std_regex.hpp is deprecated; include oascpp/schema/ecma_262_regex.hpp instead")
 
 #include <algorithm>
 #include <cstddef>
@@ -74,10 +82,12 @@ namespace std_regex_detail {
 
 // JSON Schema `pattern` is unanchored, so this uses regex_search rather than
 // regex_match. An uncompilable pattern matches nothing instead of throwing.
-// NOTE: This overload compiles the pattern on every call. In production or
-// hot paths, prefer make_std_regex_matcher(const CompiledSchema&) so every
-// pattern in the graph is compiled once into an immutable lock-free table.
-[[nodiscard]] inline PatternMatcher make_std_regex_matcher() {
+// NOTE: This overload compiles the pattern on every call.
+[[nodiscard]] [[deprecated(
+    "Use make_ecma_262_regex_matcher() from ecma_262_regex.hpp, or "
+    "make_ecma_262_validation_options(); std::regex is byte-oriented, "
+    "backtracks, and lacks Unicode property support.")]]
+inline PatternMatcher make_std_regex_matcher() {
   return [](std::string_view pattern, std::string_view candidate) {
     try {
       const std::regex expression(std_regex_detail::translate_unicode_classes(pattern),
@@ -190,7 +200,11 @@ class CompiledStdRegexTable {
  * @brief Pre-compiles every `pattern` and `patternProperties` regex in @p schema
  *        into an immutable, lock-free PatternMatcher.
  */
-[[nodiscard]] inline PatternMatcher make_std_regex_matcher(const CompiledSchema& schema) {
+[[nodiscard]] [[deprecated(
+    "Use make_ecma_262_regex_matcher(schema) from ecma_262_regex.hpp, or "
+    "make_ecma_262_validation_options(schema); std::regex is byte-oriented, "
+    "backtracks, and lacks Unicode property support.")]]
+inline PatternMatcher make_std_regex_matcher(const CompiledSchema& schema) {
   return CompiledStdRegexTable(schema).into_matcher();
 }
 
@@ -198,7 +212,10 @@ class CompiledStdRegexTable {
  * @brief Pre-compiles an explicit list of regex patterns into an immutable,
  *        lock-free PatternMatcher.
  */
-[[nodiscard]] inline PatternMatcher make_std_regex_matcher(const std::vector<std::string_view>& patterns) {
+[[nodiscard]] [[deprecated(
+    "Use make_ecma_262_regex_matcher(patterns) from ecma_262_regex.hpp; "
+    "std::regex is byte-oriented, backtracks, and lacks Unicode property support.")]]
+inline PatternMatcher make_std_regex_matcher(const std::vector<std::string_view>& patterns) {
   return CompiledStdRegexTable(patterns).into_matcher();
 }
 
