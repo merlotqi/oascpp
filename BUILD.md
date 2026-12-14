@@ -151,8 +151,9 @@ hot paths, including flag-mode validation, large-object property lookup, runtime
 `Bindings` vs. compile-time `oascpp::decode<T>`, and OpenAPI validate-and-decode.
 `oascpp_regex_benchmarks` isolates regex costs — table construction, direct
 matching, whole-schema validation, threaded validation, Unicode property
-classes, and pathological patterns — and compares the built-in ECMA-262 engine
-with the opt-in `std::regex` path where both can express the pattern.
+classes, and pathological patterns — and pairs `BM_Ecma262*` rows with `BM_Std*`
+rows wherever both engines can express the pattern. The `std::regex` rows are
+baselines only; that engine is opt-in and deprecated for new code.
 
 ```sh
 cmake -S . -B build-release \
@@ -171,7 +172,7 @@ example:
 
 ```sh
 ./build-release/benchmarks/oascpp_benchmarks --benchmark_filter=BM_Decode
-./build-release/benchmarks/oascpp_regex_benchmarks --benchmark_filter=BM_ValidateStdPrecompiledThreads
+./build-release/benchmarks/oascpp_regex_benchmarks --benchmark_filter=BM_Ecma262PrecompiledThreads
 ./build-release/benchmarks/oascpp_regex_benchmarks --benchmark_format=json
 ```
 

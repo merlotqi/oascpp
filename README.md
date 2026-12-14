@@ -63,19 +63,28 @@ Pre-alpha, library version **0.9.0**.
   static type introspection for code generators.
 - Transactional annotation log backing `unevaluatedProperties` and
   `unevaluatedItems`; `flag`, `basic`, and `detailed` output modes.
-- Built-in linear-time ECMA-262 regex engine for `pattern` and `patternProperties`:
+- Standalone [`oascpp/regex`](include/oascpp/regex) module: engine-independent
+  `MatchResult` / `Matcher` / `Evaluator` in
+  [`oascpp/regex/match.hpp`](include/oascpp/regex/match.hpp), a linear-time
+  ECMA-262 engine in [`oascpp/regex/ecma_262.hpp`](include/oascpp/regex/ecma_262.hpp),
+  and an opt-in `std::regex` engine in
+  [`oascpp/regex/std.hpp`](include/oascpp/regex/std.hpp). Both expose immutable,
+  shareable compiled tables. The `std::regex` helpers are deprecated and remain
+  for differential testing and for delegating constructs the built-in engine
+  cannot run.
+- JSON Schema `pattern` and `patternProperties` are built on that module:
   code-point semantics, Unicode general-category escapes (`\p{L}`, `\p{Nd}`, ...),
   no backtracking, and a compiled pattern table owned by each `CompiledSchema`.
-  Standalone schemas validate patterns with no options at all; the
-  `make_strict_validation_options()` preset in
+  [`oascpp/schema/pattern.hpp`](include/oascpp/schema/pattern.hpp) adapts the
+  regex callbacks to `ValidationOptions`; a plain `schema.validate(root)` checks
+  patterns with no options, and the `make_strict_validation_options()` preset in
   [`oascpp/schema/presets.hpp`](include/oascpp/schema/presets.hpp) adds strict
   format assertions. Patterns the engine cannot evaluate (lookaround,
   backreferences, `\u{...}`, ...) return a distinct `unavailable` result and mark
   validation `incomplete` rather than producing a false failure; pass a fallback
   matcher through `make_ecma_262_validation_options(schema, fallback)` when full
-  ECMA-262 coverage is required. `std::regex` remains available as an opt-in
-  matcher in [`oascpp/regex/std.hpp`](include/oascpp/regex/std.hpp).
-  The core stays free of `<regex>`, `<iostream>`, `<sstream>`, and third-party headers.
+  ECMA-262 coverage is required. The core stays free of `<regex>`, `<iostream>`,
+  `<sstream>`, and third-party headers.
 - `readOnly` / `writeOnly` assertions driven by request/response access mode.
 
 ### OpenAPI
@@ -240,13 +249,17 @@ owns its pattern table, and a plain `schema.validate(root)` checks them.
 
 ```cpp
 #include <oascpp/schema/pattern.hpp>
-#include <oascpp/regex/std.hpp>
+#include <oascpp/regex/std.hpp>  // opt-in fallback only
 
 // Full ECMA-262 coverage: delegate constructs the built-in engine cannot run.
-auto options = oascpp::schema::make_ecma_262_validation_options(
-    schema.compiled(), oascpp::regex::make_std_matcher());
+// CompiledStdTable is the non-deprecated way to build a std::regex fallback.
+auto fallback = oascpp::regex::CompiledStdTable(schema.compiled().patterns()).into_matcher();
+auto options = oascpp::schema::make_ecma_262_validation_options(schema.compiled(), fallback);
 const auto result = schema.validate(instance.root(), options);
 ```
+
+The `make_std_matcher()` helpers in `oascpp/regex/std.hpp` still work but are
+deprecated in favour of the ECMA-262 engine.
 
 Without a fallback, an unsupported pattern leaves the result `incomplete` with
 no `string_pattern` error — the validator reports that it could not decide the

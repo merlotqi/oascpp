@@ -7,23 +7,33 @@ version headings mark development milestones rather than tagged releases.
 
 ### Added
 
-- **Built-in ECMA-262 regex engine (`oascpp/schema/ecma_262_regex.hpp`,
-  `include/oascpp/schema/detail/{regex_program,regex_compiler,regex_matcher,compiled_regex_table,unicode_properties}.hpp`)** —
-  a linear-time NFA matcher for the ECMA-262 subset used by JSON Schema patterns:
-  code-point semantics (not byte semantics), character classes and shorthands,
-  anchors and word boundaries, alternation, groups, greedy/lazy quantifiers, and
-  Unicode general-category escapes generated from Unicode 16.0.0. Backreferences,
-  lookaround, `\u{...}`, and script-property escapes are reported as unsupported
-  instead of silently failing. Compiler budgets bound pattern size, syntax-tree
-  nodes, nesting depth, class ranges, compile steps, and emitted instructions so a
-  hostile schema cannot exhaust memory or compile time.
-- **Tri-state pattern evaluation (`oascpp/schema/validator.hpp`)** —
-  `PatternMatchResult { matched, not_matched, unavailable }` and the
-  `PatternEvaluator` callback. `unavailable` marks validation `incomplete` rather
-  than emitting a false `string_pattern` error, and patternProperties that cannot
-  be evaluated no longer trigger false `additionalProperties` /
-  `unevaluatedProperties` errors. `pattern_evaluator` takes precedence over a
-  legacy `pattern_matcher` when both are set.
+- **Standalone regex module (`oascpp/regex/`)** — a dependency-free engine layer
+  separate from JSON Schema:
+  - [`oascpp/regex/match.hpp`](include/oascpp/regex/match.hpp) — engine-independent
+    `MatchResult { matched, not_matched, unavailable }`, `Matcher`, and `Evaluator`.
+  - [`oascpp/regex/ecma_262.hpp`](include/oascpp/regex/ecma_262.hpp) — linear-time
+    NFA engine for the ECMA-262 subset used by JSON Schema patterns: code-point
+    semantics (not byte semantics), character classes and shorthands, anchors and
+    word boundaries, alternation, groups, greedy/lazy quantifiers, and Unicode
+    general-category escapes generated from Unicode 16.0.0. Immutable compiled
+    tables are shareable across threads and allocation-free on resident matches.
+  - [`oascpp/regex/std.hpp`](include/oascpp/regex/std.hpp) — opt-in `std::regex`
+    engine for differential testing and fallback; its `make_std_matcher()`
+    helpers are deprecated (the header itself is marked deprecated).
+  - Compiler budgets bound pattern size, syntax-tree nodes, nesting depth, class
+    ranges, compile steps, and emitted instructions so a hostile schema cannot
+    exhaust memory or compile time.
+- **Schema pattern adapter (`oascpp/schema/pattern.hpp`)** — maps the regex module
+  onto validation: `is_valid_ecma_262_regex()`, `CompiledEcma262RegexTable`,
+  `make_ecma_262_regex_matcher()/evaluator()`, and
+  `make_ecma_262_validation_options()`. `validator.hpp` aliases
+  `PatternMatcher` / `PatternMatchResult` / `PatternEvaluator` to the engine-level
+  `regex::Matcher` / `regex::MatchResult` / `regex::Evaluator`.
+  `unavailable` marks validation `incomplete` rather than emitting a false
+  `string_pattern` error, and patternProperties that cannot be evaluated no longer
+  trigger false `additionalProperties` / `unevaluatedProperties` errors.
+  `pattern_evaluator` takes precedence over a legacy `pattern_matcher` when both
+  are set.
 - **Regex benchmark executable (`benchmarks/bench_regex.cpp`,
   `oascpp_regex_benchmarks`)** — separate suite covering compile cost, direct
   matching, whole-schema validation, 1/2/4/8-thread validation, Unicode property
@@ -86,6 +96,15 @@ version headings mark development milestones rather than tagged releases.
   that relied on patterns being skipped (result `incomplete`) when no matcher was
   supplied. Pass a fallback matcher to
   `make_ecma_262_validation_options(schema, fallback)` for full ECMA-262 coverage.
+- **Regex engine moved out of `schema::detail` into a top-level `oascpp::regex`
+  module** — `schema/detail/{regex_program,regex_compiler,regex_matcher,compiled_regex_table,unicode_properties}`
+  became `regex/detail/{program,compiler,matcher,compiled_table,unicode_properties}`;
+  `src/schema/detail/regex_*.cpp` moved to `src/regex/`. The old
+  `oascpp/schema/ecma_262_regex.hpp` and `oascpp/schema/std_regex.hpp` headers
+  were replaced by `oascpp/regex/ecma_262.hpp`, `oascpp/regex/std.hpp`, and the
+  schema-facing `oascpp/schema/pattern.hpp`. `schema::PatternMatcher` and friends
+  are now aliases of the engine-independent types in `oascpp/regex/match.hpp`.
+  benchmark names changed from `BM_Builtin*` to `BM_Ecma262*`.
 - **Conformance runner enables the regex suites** — `ecmascript-regex` and
   `non-bmp-regex` are no longer skipped; the runner validates with the built-in
   engine via `make_ecma_262_validation_options()`.
@@ -556,9 +575,9 @@ official validation suite passing in full.
   compilation. `format` stays an annotation unless
   `ValidationOptions::format_assertion` or a format-assertion vocabulary turns
   it into an assertion.
-- **Optional regex and format modules** — `oascpp/schema/std_regex.hpp` and
-  `oascpp/schema/formats.hpp` provide `PatternMatcher` and `FormatChecker`
-  implementations; the core stays free of `<regex>`.
+- **Optional regex and format modules** — `oascpp/schema/std_regex.hpp` (now
+  `oascpp/regex/std.hpp`) and `oascpp/schema/formats.hpp` provide `PatternMatcher`
+  and `FormatChecker` implementations; the core stays free of `<regex>`.
 - **C++ type binding** — `oascpp/binding.hpp` maps validated documents onto user
   types through field registration, decoding vectors and optionals and reporting
   JSON Pointer diagnostics.

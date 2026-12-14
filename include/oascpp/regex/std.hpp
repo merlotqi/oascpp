@@ -51,6 +51,9 @@ namespace std_regex_detail {
     } else if (name == "N" || name == "Number") {
       out += "[0-9]";
     } else if (name == "P" || name == "Punctuation" || name == "punct") {
+      // ASCII punctuation, spelled as three disjoint ranges so it works in both
+      // narrow and wide builds: !-/ (0x21-0x2F), :-@ (0x3A-0x40),
+      // [-` (0x5B-0x60), {-~ (0x7B-0x7E). It is not Unicode P.
       out += "[!-/:-@\\[-`{-~]";
     } else if (name == "Zs" || name == "Space_Separator" || name == "White_Space") {
       out += "[ \\t\\r\\n\\f\\v]";
@@ -60,6 +63,20 @@ namespace std_regex_detail {
     index = close;
   }
   return out;
+}
+
+/**
+ * @brief Compiles and matches one pattern, preserving an invalid pattern as
+ *        MatchResult::unavailable rather than collapsing it into a non-match.
+ */
+[[nodiscard]] inline MatchResult match_std(std::string_view pattern, std::string_view candidate) {
+  try {
+    const std::regex expression(std_regex_detail::translate_unicode_classes(pattern), std::regex_constants::ECMAScript);
+    return std::regex_search(candidate.begin(), candidate.end(), expression) ? MatchResult::matched
+                                                                             : MatchResult::not_matched;
+  } catch (const std::regex_error&) {
+    return MatchResult::unavailable;
+  }
 }
 
 }  // namespace std_regex_detail
@@ -76,6 +93,17 @@ namespace std_regex_detail {
 }
 
 /**
+ * @brief Returns a matcher that compiles the pattern on every call, preserving
+ *        unavailable evaluation as MatchResult::unavailable.
+ */
+[[nodiscard]] [[deprecated(
+    "Use make_ecma_262_evaluator() from oascpp/regex/ecma_262.hpp. "
+    "std::regex is byte-oriented, backtracks, and lacks Unicode property support.")]]
+inline Evaluator make_std_evaluator() {
+  return [](std::string_view pattern, std::string_view candidate) { return std_regex_detail::match_std(pattern, candidate); };
+}
+
+/**
  * @brief Returns a matcher that compiles the pattern on every call.
  */
 [[nodiscard]] [[deprecated(
@@ -83,13 +111,7 @@ namespace std_regex_detail {
     "std::regex is byte-oriented, backtracks, and lacks Unicode property support.")]]
 inline Matcher make_std_matcher() {
   return [](std::string_view pattern, std::string_view candidate) {
-    try {
-      const std::regex expression(std_regex_detail::translate_unicode_classes(pattern),
-                                  std::regex_constants::ECMAScript);
-      return std::regex_search(candidate.begin(), candidate.end(), expression);
-    } catch (const std::regex_error&) {
-      return false;
-    }
+    return std_regex_detail::match_std(pattern, candidate) == MatchResult::matched;
   };
 }
 
@@ -142,22 +164,25 @@ class CompiledStdTable {
 
   /** @brief Matches @p candidate against the named pattern. */
   [[nodiscard]] bool match(std::string_view pattern, std::string_view candidate) const {
+    return match_result(pattern, candidate) == MatchResult::matched;
+  }
+
+  /**
+   * @brief As match(), but reports invalid patterns as unavailable instead of
+   *        collapsing them into a non-match.
+   */
+  [[nodiscard]] MatchResult match_result(std::string_view pattern, std::string_view candidate) const {
     const auto it = std::lower_bound(
         entries_.begin(), entries_.end(), pattern,
         [](const Entry& entry, std::string_view needle) { return std::string_view(entry.pattern) < needle; });
     if (it != entries_.end() && std::string_view(it->pattern) == pattern) {
       if (!it->valid) {
-        return false;
+        return MatchResult::unavailable;
       }
-      return std::regex_search(candidate.begin(), candidate.end(), it->expression);
+      return std::regex_search(candidate.begin(), candidate.end(), it->expression) ? MatchResult::matched
+                                                                                   : MatchResult::not_matched;
     }
-    try {
-      const std::regex expression(std_regex_detail::translate_unicode_classes(pattern),
-                                  std::regex_constants::ECMAScript);
-      return std::regex_search(candidate.begin(), candidate.end(), expression);
-    } catch (const std::regex_error&) {
-      return false;
-    }
+    return std_regex_detail::match_std(pattern, candidate);
   }
 
   /** @brief Wraps a shared immutable copy of this table in a Matcher. */
@@ -165,6 +190,14 @@ class CompiledStdTable {
     auto shared = std::make_shared<const CompiledStdTable>(std::move(*this));
     return [table = std::move(shared)](std::string_view pattern, std::string_view candidate) {
       return table->match(pattern, candidate);
+    };
+  }
+
+  /** @brief Wraps a shared immutable copy of this table in an Evaluator. */
+  [[nodiscard]] Evaluator into_evaluator() && {
+    auto shared = std::make_shared<const CompiledStdTable>(std::move(*this));
+    return [table = std::move(shared)](std::string_view pattern, std::string_view candidate) {
+      return table->match_result(pattern, candidate);
     };
   }
 
@@ -182,6 +215,12 @@ class CompiledStdTable {
 [[nodiscard]] [[deprecated("Use the ECMA-262 engine. std::regex is byte-oriented and backtracks.")]]
 inline Matcher make_std_matcher(const std::vector<std::string_view>& patterns) {
   return CompiledStdTable(patterns).into_matcher();
+}
+
+/** @brief Precompiles an explicit pattern list into an Evaluator. */
+[[nodiscard]] [[deprecated("Use the ECMA-262 engine. std::regex is byte-oriented and backtracks.")]]
+inline Evaluator make_std_evaluator(const std::vector<std::string_view>& patterns) {
+  return CompiledStdTable(patterns).into_evaluator();
 }
 
 }  // namespace oascpp::regex

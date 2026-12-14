@@ -13,57 +13,73 @@ FetchContent_Declare(
   GIT_SHALLOW TRUE)
 FetchContent_MakeAvailable(googletest)
 
-add_executable(oascpp_tests
-  binding_fixture.cpp
-  test_binding.cpp
-  test_static_binding.cpp
-  test_value.cpp
-  test_json_pointer.cpp
-  test_error.cpp
-  test_formats_regex.cpp
-  test_regex_engine.cpp
-  test_ecma_262_regex_schema.cpp
-  test_result.cpp
-  test_nlohmann_json.cpp
-  test_yaml_cpp.cpp
-  test_schema.cpp
-  test_schema_2020_12.cpp
-  test_schema_session.cpp
-  test_schema_resources.cpp
-  test_schema_inspect.cpp
-  test_schema_extensions.cpp
-  test_schema_openapi30.cpp
-  test_uri.cpp
-  test_openapi_document.cpp
-  test_openapi_3_2.cpp)
-
-target_link_libraries(oascpp_tests PRIVATE oascpp::oascpp GTest::gtest_main)
-
-if(MSVC)
-  target_compile_options(oascpp_tests PRIVATE /W4)
-else()
-  target_compile_options(oascpp_tests PRIVATE -Wall -Wextra -Wpedantic)
-endif()
-
-# Optional: the nlohmann/json adapter compiles out cleanly when the dependency is
-# missing, so this lookup is not required for the build to succeed.
+# Optional adapters. Every test executable receives the same adapter availability
+# as the former single-binary suite. A missing package is fine: the adapters
+# compile out through __has_include.
 find_package(nlohmann_json QUIET)
-if(nlohmann_json_FOUND)
-  target_link_libraries(oascpp_tests PRIVATE nlohmann_json::nlohmann_json)
-endif()
-
-# Optional: the yaml-cpp adapter compiles out cleanly when the dependency is
-# missing, so this lookup is not required for the build to succeed.
 find_package(yaml-cpp QUIET)
+set(OASCPP_YAML_CPP_TARGET "")
 if(yaml-cpp_FOUND)
   if(TARGET yaml-cpp::yaml-cpp)
-    target_link_libraries(oascpp_tests PRIVATE yaml-cpp::yaml-cpp)
+    set(OASCPP_YAML_CPP_TARGET yaml-cpp::yaml-cpp)
   elseif(TARGET yaml-cpp)
-    target_link_libraries(oascpp_tests PRIVATE yaml-cpp)
+    set(OASCPP_YAML_CPP_TARGET yaml-cpp)
   endif()
 endif()
 
-add_test(NAME oascpp_tests COMMAND oascpp_tests)
+# One executable and one CTest entry per test source. Adding a case only needs a
+# new oascpp_add_unit_test() line below; nothing else in this file changes.
+# Target names keep the oascpp_tests_ prefix so `ctest -R oascpp_tests` still
+# selects the whole unit-test suite.
+function(oascpp_add_unit_test target)
+  add_executable(${target} ${ARGN})
+  target_link_libraries(${target} PRIVATE oascpp::oascpp GTest::gtest_main)
+
+  if(MSVC)
+    target_compile_options(${target} PRIVATE /W4)
+  else()
+    target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)
+  endif()
+
+  if(nlohmann_json_FOUND)
+    target_link_libraries(${target} PRIVATE nlohmann_json::nlohmann_json)
+  endif()
+  if(OASCPP_YAML_CPP_TARGET)
+    target_link_libraries(${target} PRIVATE ${OASCPP_YAML_CPP_TARGET})
+  endif()
+
+  add_test(NAME ${target} COMMAND ${target})
+  set(OASCPP_UNIT_TEST_TARGETS ${OASCPP_UNIT_TEST_TARGETS} ${target} PARENT_SCOPE)
+endfunction()
+
+set(OASCPP_UNIT_TEST_TARGETS)
+
+oascpp_add_unit_test(oascpp_tests_binding test_binding.cpp binding_fixture.cpp)
+oascpp_add_unit_test(oascpp_tests_static_binding test_static_binding.cpp)
+oascpp_add_unit_test(oascpp_tests_value test_value.cpp)
+oascpp_add_unit_test(oascpp_tests_json_pointer test_json_pointer.cpp)
+oascpp_add_unit_test(oascpp_tests_error test_error.cpp)
+oascpp_add_unit_test(oascpp_tests_formats_regex test_formats_regex.cpp)
+oascpp_add_unit_test(oascpp_tests_regex_engine test_regex_engine.cpp)
+oascpp_add_unit_test(oascpp_tests_std_regex test_std_regex.cpp)
+oascpp_add_unit_test(oascpp_tests_ecma_262_regex_schema test_ecma_262_regex_schema.cpp)
+oascpp_add_unit_test(oascpp_tests_result test_result.cpp)
+oascpp_add_unit_test(oascpp_tests_nlohmann_json test_nlohmann_json.cpp)
+oascpp_add_unit_test(oascpp_tests_yaml_cpp test_yaml_cpp.cpp)
+oascpp_add_unit_test(oascpp_tests_schema test_schema.cpp)
+oascpp_add_unit_test(oascpp_tests_schema_2020_12 test_schema_2020_12.cpp)
+oascpp_add_unit_test(oascpp_tests_schema_session test_schema_session.cpp)
+oascpp_add_unit_test(oascpp_tests_schema_resources test_schema_resources.cpp)
+oascpp_add_unit_test(oascpp_tests_schema_inspect test_schema_inspect.cpp)
+oascpp_add_unit_test(oascpp_tests_schema_extensions test_schema_extensions.cpp)
+oascpp_add_unit_test(oascpp_tests_schema_openapi30 test_schema_openapi30.cpp)
+oascpp_add_unit_test(oascpp_tests_uri test_uri.cpp)
+oascpp_add_unit_test(oascpp_tests_openapi_document test_openapi_document.cpp)
+oascpp_add_unit_test(oascpp_tests_openapi_3_2 test_openapi_3_2.cpp)
+
+# Aggregate build target: `cmake --build build --target oascpp_tests` keeps
+# working, and `ctest -R oascpp_tests` selects every unit test executable.
+add_custom_target(oascpp_tests DEPENDS ${OASCPP_UNIT_TEST_TARGETS})
 
 if(OASCPP_BUILD_CONFORMANCE_TESTS)
   find_package(nlohmann_json QUIET)
