@@ -25,6 +25,9 @@ add_library(oascpp STATIC
   src/schema/detail/compiler_references.cpp
   src/schema/detail/compiler_resources.cpp
   src/schema/detail/compiler_storage.cpp
+  src/schema/detail/compiled_regex_table.cpp
+  src/schema/detail/regex_compiler.cpp
+  src/schema/detail/regex_matcher.cpp
   src/schema/validator.cpp
   src/schema/detail/validator_composition.cpp
   src/schema/detail/validator_helpers.cpp
