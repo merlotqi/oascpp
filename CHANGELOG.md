@@ -91,6 +91,9 @@ version headings mark development milestones rather than tagged releases.
   and numeric instance values. The default evaluator covers OpenAPI
   `int32`/`int64`/`float`/`double`, performs RFC 3986 syntax checks for URI
   formats, rejects unknown asserted formats, and reports IDN/IRI as unsupported.
+- **Concrete OpenAPI request-path lookup** — `find_operation_by_path()` and
+  `operation_by_path()` prefer exact paths and then match single-segment path
+  template parameters.
 
 ### Changed
 

@@ -1338,4 +1338,60 @@ TEST(OascppOpenApiDocument, document_default_decode_options_inherited_by_target_
   EXPECT_EQ(res_override.value().status, "available");
 }
 
+TEST(OascppOpenApiDocument, concrete_paths_take_priority_and_templates_match_request_paths) {
+  auto spec = make_document(Json::object({
+      {"openapi", "3.1.0"},
+      {"info", Json::object({{"title", "Routing"}, {"version", "1.0.0"}})},
+      {"paths",
+       Json::object({
+           {"/pets/mine", Json::object({
+                              {"get", Json::object({
+                                          {"operationId", "concretePet"},
+                                          {"responses", Json::object({{"200", Json::object({{"description", "ok"}})}})},
+                                      })},
+                          })},
+           {"/pets/{petId}",
+            Json::object({
+                {"get", Json::object({
+                            {"operationId", "templatePet"},
+                            {"responses", Json::object({{"200", Json::object({{"description", "ok"}})}})},
+                        })},
+            })},
+           {"/orgs/{orgId}/pets/{petId}",
+            Json::object({
+                {"get", Json::object({
+                            {"operationId", "nestedPet"},
+                            {"responses", Json::object({{"200", Json::object({{"description", "ok"}})}})},
+                        })},
+            })},
+       })},
+  }));
+
+  auto compiled = oa::Document::compile(std::move(spec));
+  ASSERT_TRUE(compiled.has_value()) << compiled.error().message;
+  const oa::Document& doc = compiled.value();
+
+  const oa::Operation* concrete = doc.find_operation_by_path("GET", "/pets/mine");
+  ASSERT_NE(concrete, nullptr);
+  EXPECT_EQ(concrete->operation_id, "concretePet");
+
+  const oa::Operation* templated = doc.find_operation_by_path("get", "/pets/123?expand=true");
+  ASSERT_NE(templated, nullptr);
+  EXPECT_EQ(templated->operation_id, "templatePet");
+
+  const oa::Operation* nested = doc.find_operation_by_path("GET", "/orgs/acme/pets/42");
+  ASSERT_NE(nested, nullptr);
+  EXPECT_EQ(nested->operation_id, "nestedPet");
+
+  EXPECT_EQ(doc.find_operation_by_path("POST", "/pets/mine"), nullptr);
+  EXPECT_EQ(doc.find_operation_by_path("GET", "/pets/"), nullptr);
+
+  const auto view = doc.operation_by_path("GET", "/pets/123");
+  ASSERT_TRUE(view.has_value());
+  EXPECT_EQ(view->model().operation_id, "templatePet");
+  const auto missing = doc.operation_by_path("DELETE", "/pets/123");
+  ASSERT_FALSE(missing.has_value());
+  EXPECT_EQ(missing.error().code, oascpp::openapi::OpenApiError::route_not_found);
+}
+
 }  // namespace

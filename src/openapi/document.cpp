@@ -66,6 +66,58 @@ const MediaType* find_media_type_in(const std::vector<MediaType>& content, std::
   return nullptr;
 }
 
+bool is_parameter_segment(std::string_view segment) noexcept {
+  if (segment.size() < 3 || segment.front() != '{' || segment.back() != '}') {
+    return false;
+  }
+  const std::string_view name = segment.substr(1, segment.size() - 2);
+  return name.find_first_of("{}") == std::string_view::npos;
+}
+
+bool path_matches_template(std::string_view path_template, std::string_view request_path,
+                           std::size_t& literal_segments) noexcept {
+  literal_segments = 0;
+  if (path_template.empty() || path_template.front() != '/' || request_path.empty() ||
+      request_path.front() != '/') {
+    return false;
+  }
+
+  std::size_t template_position = 0;
+  std::size_t request_position = 0;
+  while (template_position < path_template.size() || request_position < request_path.size()) {
+    if (template_position >= path_template.size() || path_template[template_position] != '/' ||
+        request_position >= request_path.size() || request_path[request_position] != '/') {
+      return false;
+    }
+    ++template_position;
+    ++request_position;
+
+    const std::size_t template_end = path_template.find('/', template_position);
+    const std::size_t request_end = request_path.find('/', request_position);
+    const std::string_view template_segment = path_template.substr(
+        template_position, template_end == std::string_view::npos ? path_template.size() - template_position
+                                                                  : template_end - template_position);
+    const std::string_view request_segment = request_path.substr(
+        request_position,
+        request_end == std::string_view::npos ? request_path.size() - request_position : request_end - request_position);
+
+    if (is_parameter_segment(template_segment)) {
+      if (request_segment.empty()) {
+        return false;
+      }
+    } else {
+      if (template_segment != request_segment) {
+        return false;
+      }
+      ++literal_segments;
+    }
+
+    template_position = template_end == std::string_view::npos ? path_template.size() : template_end;
+    request_position = request_end == std::string_view::npos ? request_path.size() : request_end;
+  }
+  return true;
+}
+
 std::string_view format_non_negative_int(int value, char (&buffer)[16]) noexcept {
   if (value == 0) {
     buffer[0] = '0';
@@ -189,6 +241,42 @@ const Operation* Document::find_operation(std::string_view method, std::string_v
   return nullptr;
 }
 
+const Operation* Document::find_operation_by_path(std::string_view method,
+                                                  std::string_view request_path) const noexcept {
+  const std::size_t query = request_path.find('?');
+  const std::size_t fragment = request_path.find('#');
+  std::size_t path_end = request_path.size();
+  if (query != std::string_view::npos) {
+    path_end = query;
+  }
+  if (fragment != std::string_view::npos && fragment < path_end) {
+    path_end = fragment;
+  }
+  request_path = request_path.substr(0, path_end);
+
+  if (find_path(request_path) != nullptr) {
+    return find_operation(method, request_path);
+  }
+
+  const Operation* best = nullptr;
+  std::size_t best_literal_segments = 0;
+  for (const PathItem& path : paths_) {
+    std::size_t literal_segments = 0;
+    if (!path_matches_template(path.path_template, request_path, literal_segments) ||
+        (best != nullptr && literal_segments <= best_literal_segments)) {
+      continue;
+    }
+    for (std::size_t index : path.operation_indices) {
+      if (index < operations_.size() && ascii_iequals(operations_[index].method, method)) {
+        best = &operations_[index];
+        best_literal_segments = literal_segments;
+        break;
+      }
+    }
+  }
+  return best;
+}
+
 const PathItem* Document::find_path(std::string_view path_template) const noexcept {
   const auto it = path_by_template_.find(path_template);
   if (it == path_by_template_.end() || it->second >= paths_.size()) {
@@ -241,6 +329,15 @@ Result<OperationView> Document::operation(std::string_view method, std::string_v
   if (op == nullptr) {
     return Error{oascpp::openapi::OpenApiError::route_not_found,
                  "Operation not found: " + std::string(method) + " " + std::string(path_template)};
+  }
+  return OperationView(this, op);
+}
+
+Result<OperationView> Document::operation_by_path(std::string_view method, std::string_view request_path) const {
+  const Operation* op = find_operation_by_path(method, request_path);
+  if (op == nullptr) {
+    return Error{oascpp::openapi::OpenApiError::route_not_found,
+                 "Operation not found: " + std::string(method) + " " + std::string(request_path)};
   }
   return OperationView(this, op);
 }
