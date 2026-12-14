@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <functional>
 #include <oascpp/error.hpp>
+#include <oascpp/regex/match.hpp>
 #include <oascpp/schema/compiled_schema.hpp>
 #include <oascpp/schema/error.hpp>
 #include <oascpp/schema/output.hpp>
@@ -18,17 +19,10 @@
 namespace oascpp::schema {
 
 /** @brief Called as (pattern, value); false means the string failed the pattern. */
-using PatternMatcher = std::function<bool(std::string_view, std::string_view)>;
+using PatternMatcher = regex::Matcher;
 
 /** @brief Result of evaluating one pattern against one string. */
-enum class PatternMatchResult : std::uint8_t {
-  /** @brief The pattern matched. */
-  matched = 0,
-  /** @brief The pattern was evaluated and did not match. */
-  not_matched,
-  /** @brief The pattern could not be evaluated completely. */
-  unavailable,
-};
+using PatternMatchResult = regex::MatchResult;
 
 /**
  * @brief Called as (pattern, value), preserving unavailable as a distinct result.
@@ -37,7 +31,7 @@ enum class PatternMatchResult : std::uint8_t {
  * An unavailable result marks the validation incomplete instead of turning the
  * pattern into a false assertion.
  */
-using PatternEvaluator = std::function<PatternMatchResult(std::string_view, std::string_view)>;
+using PatternEvaluator = regex::Evaluator;
 /** @brief Called as (format, value); false means the string failed the format. */
 using FormatChecker = std::function<bool(std::string_view, std::string_view)>;
 

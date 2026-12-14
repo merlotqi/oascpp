@@ -3,10 +3,11 @@
 #include <atomic>
 #include <chrono>
 #include <cstddef>
-#include <oascpp/schema/ecma_262_regex.hpp>
+#include <oascpp/regex/detail/compiler.hpp>
+#include <oascpp/regex/std.hpp>
+#include <oascpp/schema/pattern.hpp>
 #include <oascpp/schema/presets.hpp>
 #include <oascpp/schema/schema.hpp>
-#include <oascpp/schema/std_regex.hpp>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -17,6 +18,7 @@
 namespace {
 
 namespace js = oascpp::schema;
+namespace re = oascpp::regex;
 using oascpp::ValidationStatus;
 using oascpp_test::Json;
 using oascpp_test::make_document;
@@ -28,14 +30,14 @@ using oascpp_test::make_document;
 }
 
 [[nodiscard]] bool ecma_262_supports(std::string_view pattern) {
-  return js::detail::compile_regex(pattern).status == js::detail::RegexCompileStatus::ok;
+  return re::detail::compile_regex(pattern).status == re::detail::RegexCompileStatus::ok;
 }
 
 }  // namespace
 
 TEST(OascppEcma262Regex, differential_ascii_corpus_matches_std_regex) {
-  const auto ecma_262 = js::make_ecma_262_regex_matcher();
-  const auto standard = js::make_std_regex_matcher();
+  const auto ecma_262 = re::make_ecma_262_matcher();
+  const auto standard = re::make_std_matcher();
   const std::vector<std::string> patterns = {
       "^[a-z]+$", "^[A-Z]{3}-[0-9]{2}$", "a|b",    "^(foo|bar)+$", "\\bword\\b", "[^0-9]+",    "^[a-c]{2,4}$",
       "^a*$",     "^\\d+\\.\\d+$",       "^\\s*$", "colou?r",      "x{0,2}y",    "^[\\w.-]+$",
@@ -61,8 +63,8 @@ TEST(OascppEcma262Regex, differential_ascii_corpus_matches_std_regex) {
 }
 
 TEST(OascppEcma262Regex, matches_code_points_where_std_regex_matches_bytes) {
-  const auto ecma_262 = js::make_ecma_262_regex_matcher();
-  const auto standard = js::make_std_regex_matcher();
+  const auto ecma_262 = re::make_ecma_262_matcher();
+  const auto standard = re::make_std_matcher();
   const std::string e_acute("\xC3\xA9");
   const std::string e_acute_upper("\xC3\x89");
   const std::string line_separator("\xE2\x80\xA8");
@@ -82,7 +84,7 @@ TEST(OascppEcma262Regex, matches_code_points_where_std_regex_matches_bytes) {
 
 TEST(OascppEcma262Regex, unsupported_patterns_are_reported_and_delegated) {
   const std::vector<std::string_view> patterns = {"^(?=.*[0-9]).{8,}$", "(a)\\1", "^[a-z]+$"};
-  const js::CompiledEcma262RegexTable table(patterns);
+  const re::CompiledEcma262Table table(patterns);
 
   const std::vector<std::string> unsupported = table.unsupported_patterns();
   ASSERT_EQ(unsupported.size(), std::size_t{2});
@@ -92,17 +94,17 @@ TEST(OascppEcma262Regex, unsupported_patterns_are_reported_and_delegated) {
   // Without a fallback an unsupported pattern must not silently mean "matches nothing".
   EXPECT_FALSE(table.match("^(?=.*[0-9]).{8,}$", "abcdefg1"));
 
-  const auto fallback = js::make_std_regex_matcher();
+  const auto fallback = re::make_std_matcher();
   EXPECT_TRUE(table.match_with("^(?=.*[0-9]).{8,}$", "abcdefg1", fallback));
   EXPECT_FALSE(table.match_with("^(?=.*[0-9]).{8,}$", "abcdefgh", fallback));
 
   // A lookaround pattern is legal ECMA-262 even though the engine cannot run it.
-  EXPECT_TRUE(js::is_valid_ecma_262_regex("^(?=a)b$"));
-  EXPECT_TRUE(js::is_valid_ecma_262_regex("^[a-z]+$"));
-  EXPECT_FALSE(js::is_valid_ecma_262_regex("[unclosed"));
-  EXPECT_FALSE(js::is_valid_ecma_262_regex("a{2,1}"));
-  EXPECT_FALSE(js::is_valid_ecma_262_regex("\\p{NoSuchProperty}"));
-  EXPECT_FALSE(js::is_valid_ecma_262_regex("\\a"));
+  EXPECT_TRUE(re::is_valid_ecma_262("^(?=a)b$"));
+  EXPECT_TRUE(re::is_valid_ecma_262("^[a-z]+$"));
+  EXPECT_FALSE(re::is_valid_ecma_262("[unclosed"));
+  EXPECT_FALSE(re::is_valid_ecma_262("a{2,1}"));
+  EXPECT_FALSE(re::is_valid_ecma_262("\\p{NoSuchProperty}"));
+  EXPECT_FALSE(re::is_valid_ecma_262("\\a"));
 }
 
 TEST(OascppEcma262Regex, validates_patterns_and_pattern_properties_end_to_end) {
@@ -143,7 +145,7 @@ TEST(OascppEcma262Regex, ecma_262_and_std_options_agree_on_a_schema) {
                      })},
   }));
   js::ValidationOptions std_options;
-  std_options.pattern_matcher = js::make_std_regex_matcher(schema.compiled());
+  std_options.pattern_matcher = re::CompiledStdTable(schema.compiled().patterns()).into_matcher();
   const auto ecma_262_options = js::make_ecma_262_validation_options(schema.compiled());
 
   const std::vector<Json> documents = {
@@ -208,7 +210,7 @@ TEST(OascppEcma262Regex, precompiled_matcher_is_thread_safe) {
 
 TEST(OascppEcma262Regex, pathological_patterns_stay_fast) {
   const std::vector<std::string_view> patterns = {"(a+)+$", "(a|aa)+$", "^(a*)*$", "a+$"};
-  const js::CompiledEcma262RegexTable table(patterns);
+  const re::CompiledEcma262Table table(patterns);
   const std::string candidate = std::string(4096, 'a') + "!";
 
   const auto start = std::chrono::steady_clock::now();
@@ -228,8 +230,8 @@ TEST(OascppEcma262Regex, tables_agree_on_schema_patterns) {
                          {"phone", Json::object({{"type", "string"}, {"pattern", "^\\+[1-9][0-9]{7,14}$"}})},
                      })},
   }));
-  const js::CompiledStdRegexTable std_table(schema.compiled());
-  const js::CompiledEcma262RegexTable ecma_262_table(schema.compiled());
+  const re::CompiledStdTable std_table(schema.compiled().patterns());
+  const re::CompiledEcma262Table ecma_262_table(schema.compiled().patterns());
   ASSERT_EQ(std_table.size(), ecma_262_table.size());
 
   const std::vector<std::string> candidates = {
@@ -243,7 +245,7 @@ TEST(OascppEcma262Regex, tables_agree_on_schema_patterns) {
 }
 
 TEST(OascppEcma262Regex, ecma_262_format_checker_accepts_lookahead) {
-  const auto checker = js::make_default_format_checker(js::is_valid_ecma_262_regex);
+  const auto checker = js::make_default_format_checker(re::is_valid_ecma_262);
   EXPECT_TRUE(checker("regex", "^(?=a)b$"));
   EXPECT_TRUE(checker("regex", "^[a-z]+$"));
   EXPECT_FALSE(checker("regex", "("));
@@ -319,7 +321,7 @@ TEST(OascppEcma262Regex, fallback_evaluator_resolves_unsupported_patterns) {
       {"pattern", "^(?=a)a$"},
   }));
   const auto options =
-      js::make_ecma_262_validation_options(schema.compiled(), js::make_std_regex_matcher());
+      js::make_ecma_262_validation_options(schema.compiled(), re::make_std_matcher());
 
   const auto matching_doc = make_document(Json("a"));
   const auto matching = schema.validate(matching_doc.root(), options);
@@ -334,15 +336,15 @@ TEST(OascppEcma262Regex, fallback_evaluator_resolves_unsupported_patterns) {
 }
 
 TEST(OascppEcma262Regex, table_preserves_unavailable_as_a_third_result) {
-  const js::CompiledEcma262RegexTable table(
+  const re::CompiledEcma262Table table(
       std::vector<std::string_view>{"^(?=a)a$", "^[a-z]+$"});
-  EXPECT_EQ(table.match_result("^(?=a)a$", "a"), js::PatternMatchResult::unavailable);
-  EXPECT_EQ(table.match_result("^[a-z]+$", "abc"), js::PatternMatchResult::matched);
-  EXPECT_EQ(table.match_result("^[a-z]+$", "123"), js::PatternMatchResult::not_matched);
+  EXPECT_EQ(table.match_result("^(?=a)a$", "a"), re::MatchResult::unavailable);
+  EXPECT_EQ(table.match_result("^[a-z]+$", "abc"), re::MatchResult::matched);
+  EXPECT_EQ(table.match_result("^[a-z]+$", "123"), re::MatchResult::not_matched);
 
-  const auto fallback = js::make_std_regex_matcher();
-  EXPECT_EQ(table.match_result_with("^(?=a)a$", "a", fallback), js::PatternMatchResult::matched);
-  EXPECT_EQ(table.match_result_with("^(?=a)a$", "b", fallback), js::PatternMatchResult::not_matched);
+  const auto fallback = re::make_std_matcher();
+  EXPECT_EQ(table.match_result_with("^(?=a)a$", "a", fallback), re::MatchResult::matched);
+  EXPECT_EQ(table.match_result_with("^(?=a)a$", "b", fallback), re::MatchResult::not_matched);
 }
 
 TEST(OascppEcma262Regex, nonprecompiled_options_leave_unsupported_patterns_incomplete) {
@@ -460,15 +462,15 @@ TEST(OascppEcma262Regex, fallback_resolves_pattern_properties_completely) {
 }
 
 TEST(OascppEcma262Regex, fallback_is_called_only_for_unsupported_patterns) {
-  const js::CompiledEcma262RegexTable table;
+  const re::CompiledEcma262Table table;
   int fallback_calls = 0;
   const js::PatternMatcher fallback = [&](std::string_view, std::string_view) {
     ++fallback_calls;
     return true;
   };
 
-  EXPECT_EQ(table.match_result_with("^(?=a)a$", "a", fallback), js::PatternMatchResult::matched);
+  EXPECT_EQ(table.match_result_with("^(?=a)a$", "a", fallback), re::MatchResult::matched);
   EXPECT_EQ(fallback_calls, 1);
-  EXPECT_EQ(table.match_result_with("[unclosed", "a", fallback), js::PatternMatchResult::unavailable);
+  EXPECT_EQ(table.match_result_with("[unclosed", "a", fallback), re::MatchResult::unavailable);
   EXPECT_EQ(fallback_calls, 1);
 }

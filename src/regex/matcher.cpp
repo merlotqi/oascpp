@@ -1,5 +1,5 @@
 /**
- * @file regex_matcher.cpp
+ * @file matcher.cpp
  * @brief Thompson NFA simulation over code points for a compiled RegexProgram.
  *
  * The simulation keeps one set of instructions per input position and expands the
@@ -11,11 +11,11 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <oascpp/schema/detail/regex_matcher.hpp>
+#include <oascpp/regex/detail/matcher.hpp>
 #include <string_view>
 #include <vector>
 
-namespace oascpp::schema::detail {
+namespace oascpp::regex::detail {
 namespace {
 
 /** @brief True for the ASCII word set ECMA-262 uses for word boundaries. */
@@ -244,4 +244,4 @@ bool regex_search(const RegexProgram& program, std::string_view candidate) noexc
   }
 }
 
-}  // namespace oascpp::schema::detail
+}  // namespace oascpp::regex::detail

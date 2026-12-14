@@ -2,17 +2,17 @@
 
 #include <chrono>
 #include <cstddef>
-#include <oascpp/schema/detail/compiled_regex_table.hpp>
-#include <oascpp/schema/detail/regex_compiler.hpp>
-#include <oascpp/schema/detail/regex_matcher.hpp>
-#include <oascpp/schema/detail/regex_program.hpp>
+#include <oascpp/regex/detail/compiled_table.hpp>
+#include <oascpp/regex/detail/compiler.hpp>
+#include <oascpp/regex/detail/matcher.hpp>
+#include <oascpp/regex/detail/program.hpp>
 #include <string>
 #include <string_view>
 #include <vector>
 
 namespace {
 
-using namespace oascpp::schema::detail;
+using namespace oascpp::regex::detail;
 
 [[nodiscard]] RegexCompileResult compile(std::string_view pattern) { return compile_regex(pattern); }
 
@@ -62,12 +62,34 @@ TEST(OascppRegexEngine, compiles_common_patterns) {
 }
 
 TEST(OascppRegexEngine, rejects_malformed_patterns) {
-  for (const std::string_view pattern : {"[unclosed", "a{2,1}", "(a",    "a**", "\\",       "[z-a]", "*",
-                                         ")",         "(?i)a",  "[b-a]", "a{3,2}", "\\p{NoSuchProperty}",
-                                         "^*",        "$+",     "\\b?",  "\\B*",   "{1}",      "{1,}",
-                                         "{1,2}",     "(?<>a)", "(?<1>a)", "(?<bad-name>a)",
-                                         "(?<bad name>a)", "(?<bad.name>a)", "(?<unterminated", "\\a",
-                                         "\\q",       "[\\q]"}) {
+  for (const std::string_view pattern : {"[unclosed",
+                                         "a{2,1}",
+                                         "(a",
+                                         "a**",
+                                         "\\",
+                                         "[z-a]",
+                                         "*",
+                                         ")",
+                                         "(?i)a",
+                                         "[b-a]",
+                                         "a{3,2}",
+                                         "\\p{NoSuchProperty}",
+                                         "^*",
+                                         "$+",
+                                         "\\b?",
+                                         "\\B*",
+                                         "{1}",
+                                         "{1,}",
+                                         "{1,2}",
+                                         "(?<>a)",
+                                         "(?<1>a)",
+                                         "(?<bad-name>a)",
+                                         "(?<bad name>a)",
+                                         "(?<bad.name>a)",
+                                         "(?<unterminated",
+                                         "\\a",
+                                         "\\q",
+                                         "[\\q]"}) {
     const RegexCompileResult compiled = compile(pattern);
     EXPECT_EQ(compiled.status, RegexCompileStatus::invalid) << "pattern: " << pattern;
     EXPECT_FALSE(compiled.program.valid) << "pattern: " << pattern;
@@ -98,8 +120,8 @@ TEST(OascppRegexEngine, identity_escapes_follow_unicode_mode) {
 
 TEST(OascppRegexEngine, flags_constructs_the_nfa_cannot_express) {
   for (const std::string_view pattern :
-       {"(?=a)b", "(?!a)b", "(?<=a)b", "(?<!a)b", "(a)\\1", "\\k<name>", "\\p{Script=Greek}",
-        "\\u{1F600}", "\\uD83D", "\\uDE00", "\\uD83D\\u1234", "(?<é>a)", "(?<\\u0061>a)"}) {
+       {"(?=a)b", "(?!a)b", "(?<=a)b", "(?<!a)b", "(a)\\1", "\\k<name>", "\\p{Script=Greek}", "\\u{1F600}", "\\uD83D",
+        "\\uDE00", "\\uD83D\\u1234", "(?<é>a)", "(?<\\u0061>a)"}) {
     const RegexCompileResult compiled = compile(pattern);
     EXPECT_EQ(compiled.status, RegexCompileStatus::unsupported) << "pattern: " << pattern;
     EXPECT_FALSE(compiled.program.valid) << "pattern: " << pattern;
@@ -315,7 +337,7 @@ TEST(OascppRegexEngine, pathological_patterns_stay_sub_millisecond_per_kilobyte)
 }
 
 TEST(OascppRegexEngine, table_dedupes_and_finds_patterns) {
-  CompiledRegexTable table;
+  CompiledTable table;
   EXPECT_TRUE(table.empty());
   const RegexId first = table.add("^a+$");
   const RegexId second = table.add("^b+$");
@@ -336,7 +358,7 @@ TEST(OascppRegexEngine, table_dedupes_and_finds_patterns) {
 }
 
 TEST(OascppRegexEngine, table_records_compile_failures) {
-  CompiledRegexTable table({"^[a-z]+$", "[unclosed", "(?=a)b"});
+  CompiledTable table({"^[a-z]+$", "[unclosed", "(?=a)b"});
   EXPECT_EQ(table.size(), 3u);
   const RegexId invalid = table.find("[unclosed");
   ASSERT_NE(invalid, invalid_regex_id);

@@ -14,10 +14,10 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <oascpp/schema/detail/regex_program.hpp>
+#include <oascpp/regex/detail/program.hpp>
 #include <string_view>
 
-namespace oascpp::schema::detail {
+namespace oascpp::regex::detail {
 
 /** @brief Result of compiling one pattern. */
 enum class RegexCompileStatus : std::uint8_t {
@@ -57,4 +57,4 @@ struct RegexCompileResult {
  */
 [[nodiscard]] RegexCompileResult compile_regex(std::string_view pattern);
 
-}  // namespace oascpp::schema::detail
+}  // namespace oascpp::regex::detail

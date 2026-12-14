@@ -210,8 +210,8 @@ bool ValidationRun::check_string(const SchemaNode& node, ValueView instance, boo
     const PatternMatchResult result =
         evaluate_pattern(node.pattern_id, schema_.text(node.pattern_off, node.pattern_len), value);
     if (result == PatternMatchResult::not_matched) {
-        add(record_errors, oascpp::schema::SchemaError::string_pattern, "string does not match the pattern");
-        ok = false;
+      add(record_errors, oascpp::schema::SchemaError::string_pattern, "string does not match the pattern");
+      ok = false;
     } else if (result == PatternMatchResult::unavailable) {
       oascpp::detail::ValidationResultAccess::mark_incomplete(result_);
     }

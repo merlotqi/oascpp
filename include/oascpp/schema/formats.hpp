@@ -22,8 +22,8 @@ namespace oascpp::schema {
 /** @brief Predicate that returns true when a string is a valid regular expression. */
 using RegexValidator = std::function<bool(std::string_view)>;
 
-// `regex_validator` decides the `regex` format; pass is_valid_ecma_262_regex() from
-// ecma_262_regex.hpp for ECMA-262 syntax, or leave it empty to accept all.
+// `regex_validator` decides the `regex` format; pass regex::is_valid_ecma_262() from
+// oascpp/regex/ecma_262.hpp for ECMA-262 syntax, or leave it empty to accept all.
 [[nodiscard]] inline FormatChecker make_default_format_checker(RegexValidator regex_validator = RegexValidator()) {
   return [regex_validator = std::move(regex_validator)](std::string_view format, std::string_view value) {
     if (format == "date") {

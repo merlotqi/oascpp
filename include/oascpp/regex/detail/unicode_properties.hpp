@@ -14,10 +14,10 @@
 #pragma once
 
 #include <cstddef>
-#include <oascpp/schema/detail/regex_program.hpp>
+#include <oascpp/regex/detail/program.hpp>
 #include <string_view>
 
-namespace oascpp::schema::detail::unicode {
+namespace oascpp::regex::detail::unicode {
 
 /** @brief Unicode version the tables below were generated from. */
 inline constexpr std::string_view version = "16.0.0";
@@ -5874,4 +5874,4 @@ inline constexpr Entry kEntries[] = {
   return nullptr;
 }
 
-}  // namespace oascpp::schema::detail::unicode
+}  // namespace oascpp::regex::detail::unicode

@@ -9,7 +9,7 @@
 #pragma once
 
 #include <cstdint>
-#include <oascpp/schema/detail/regex_program.hpp>
+#include <oascpp/regex/detail/program.hpp>
 #include <oascpp/schema/dialect.hpp>
 #include <oascpp/value.hpp>
 
@@ -42,6 +42,9 @@ struct DocumentRef {
 };
 
 namespace detail {
+
+using regex::detail::invalid_regex_id;
+using regex::detail::RegexId;
 
 enum class Keyword : std::uint8_t {
   type = 0,

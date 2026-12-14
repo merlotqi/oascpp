@@ -1,5 +1,5 @@
 /**
- * @file regex_compiler.cpp
+ * @file compiler.cpp
  * @brief Parses an ECMA-262 pattern and emits the bytecode of the built-in engine.
  *
  * Compilation runs in two phases: a recursive-descent parser builds a small syntax
@@ -12,13 +12,13 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
-#include <oascpp/schema/detail/regex_compiler.hpp>
-#include <oascpp/schema/detail/unicode_properties.hpp>
+#include <oascpp/regex/detail/compiler.hpp>
+#include <oascpp/regex/detail/unicode_properties.hpp>
 #include <string_view>
 #include <utility>
 #include <vector>
 
-namespace oascpp::schema::detail {
+namespace oascpp::regex::detail {
 namespace {
 
 /** @brief Repeat bound that means "no upper bound". */
@@ -759,8 +759,7 @@ class Parser {
               return false;
             }
             if (second < 0xDC00u || second > 0xDFFFu) {
-              return fail_unsupported(surrogate_end,
-                                      "high surrogate must be followed by a low surrogate escape");
+              return fail_unsupported(surrogate_end, "high surrogate must be followed by a low surrogate escape");
             }
             out = 0x10000u + ((first - 0xD800u) << 10) + (second - 0xDC00u);
             return true;
@@ -1277,8 +1276,7 @@ std::uint64_t minimum_length(const std::vector<Node>& nodes, std::uint32_t index
       }
       return minimum == 0xFFFFFFFFFFFFFFFFull ? 0 : minimum;
     }
-    case NodeKind::repeat:
-    {
+    case NodeKind::repeat: {
       const std::uint64_t child_length = minimum_length(nodes, node.children.front());
       if (child_length == 0) {
         return 0;
@@ -1338,4 +1336,4 @@ RegexCompileResult compile_regex(std::string_view pattern) {
   return result;
 }
 
-}  // namespace oascpp::schema::detail
+}  // namespace oascpp::regex::detail

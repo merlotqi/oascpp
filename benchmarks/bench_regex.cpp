@@ -7,10 +7,11 @@
 #include <cstdlib>
 #include <new>
 #include <oascpp/document_builder.hpp>
-#include <oascpp/schema/ecma_262_regex.hpp>
+#include <oascpp/regex/ecma_262.hpp>
+#include <oascpp/regex/std.hpp>
+#include <oascpp/schema/pattern.hpp>
 #include <oascpp/schema/presets.hpp>
 #include <oascpp/schema/schema.hpp>
-#include <oascpp/schema/std_regex.hpp>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -183,9 +184,9 @@ struct RegexFixtures {
   oascpp::ParsedDocument unicode_instance;
   std::vector<std::string> ascii_patterns;
   std::vector<std::string> unicode_patterns;
-  std::optional<oascpp::schema::CompiledEcma262RegexTable> ecma_262_ascii;
-  std::optional<oascpp::schema::CompiledStdRegexTable> std_ascii;
-  std::optional<oascpp::schema::CompiledEcma262RegexTable> ecma_262_unicode;
+  std::optional<oascpp::regex::CompiledEcma262Table> ecma_262_ascii;
+  std::optional<oascpp::regex::CompiledStdTable> std_ascii;
+  std::optional<oascpp::regex::CompiledEcma262Table> ecma_262_unicode;
   oascpp::schema::ValidationOptions std_uncompiled;
   oascpp::schema::ValidationOptions std_precompiled;
   oascpp::schema::ValidationOptions ecma_262_uncompiled;
@@ -202,8 +203,9 @@ struct RegexFixtures {
     require(ascii_schema.validate(ascii_instance.root(), ecma_262_uncompiled).ok(),
             "validate ascii instance with the ECMA-262 engine");
 
-    std_uncompiled.pattern_matcher = oascpp::schema::make_std_regex_matcher();
-    std_precompiled.pattern_matcher = oascpp::schema::make_std_regex_matcher(ascii_schema.compiled());
+    std_uncompiled.pattern_matcher = oascpp::regex::make_std_matcher();
+    std_precompiled.pattern_matcher =
+        oascpp::regex::CompiledStdTable(ascii_schema.compiled().patterns()).into_matcher();
     ecma_262_precompiled = oascpp::schema::make_ecma_262_validation_options(ascii_schema.compiled());
     require(ascii_schema.validate(ascii_instance.root(), std_uncompiled).ok(),
             "validate ascii instance with std::regex, per call");
@@ -213,8 +215,8 @@ struct RegexFixtures {
     for (const auto pattern : ascii_schema.compiled().patterns()) {
       ascii_patterns.emplace_back(pattern);
     }
-    ecma_262_ascii.emplace(ascii_schema.compiled());
-    std_ascii.emplace(ascii_schema.compiled());
+    ecma_262_ascii.emplace(views(ascii_patterns));
+    std_ascii.emplace(views(ascii_patterns));
     require(ecma_262_ascii->size() == ascii_patterns.size(), "ECMA-262 ascii table size");
     require(std_ascii->size() == ascii_patterns.size(), "std ascii table size");
 
@@ -229,7 +231,7 @@ struct RegexFixtures {
     for (const auto pattern : unicode_schema.compiled().patterns()) {
       unicode_patterns.emplace_back(pattern);
     }
-    ecma_262_unicode.emplace(unicode_schema.compiled());
+    ecma_262_unicode.emplace(views(unicode_patterns));
     require(ecma_262_unicode->size() == unicode_patterns.size(), "ECMA-262 unicode table size");
   }
 };
@@ -245,7 +247,7 @@ void BM_Ecma262CompileTable(benchmark::State& state) {
   const auto& f = fixtures();
   const auto pattern_views = views(f.ascii_patterns);
   run_counted(state, [&] {
-    oascpp::schema::CompiledEcma262RegexTable table(pattern_views);
+    oascpp::regex::CompiledEcma262Table table(pattern_views);
     benchmark::DoNotOptimize(table.size());
   });
 }
@@ -254,7 +256,7 @@ void BM_StdCompileTable(benchmark::State& state) {
   const auto& f = fixtures();
   const auto pattern_views = views(f.ascii_patterns);
   run_counted(state, [&] {
-    oascpp::schema::CompiledStdRegexTable table(pattern_views);
+    oascpp::regex::CompiledStdTable table(pattern_views);
     benchmark::DoNotOptimize(table.size());
   });
 }
@@ -264,7 +266,7 @@ void BM_Ecma262PerCallCompileAndMatch(benchmark::State& state) {
   const std::string_view pattern = f.ascii_patterns[0];
   const std::string_view candidate = "ORD-2026";
   run_counted(state, [&] {
-    const auto matcher = oascpp::schema::make_ecma_262_regex_matcher();
+    const auto matcher = oascpp::regex::make_ecma_262_matcher();
     benchmark::DoNotOptimize(matcher(pattern, candidate));
   });
 }
@@ -274,7 +276,7 @@ void BM_StdPerCallCompileAndMatch(benchmark::State& state) {
   const std::string_view pattern = f.ascii_patterns[0];
   const std::string_view candidate = "ORD-2026";
   run_counted(state, [&] {
-    const auto matcher = oascpp::schema::make_std_regex_matcher();
+    const auto matcher = oascpp::regex::make_std_matcher();
     benchmark::DoNotOptimize(matcher(pattern, candidate));
   });
 }
@@ -337,7 +339,7 @@ void BM_Ecma262UnicodePropertyReject(benchmark::State& state) {
 // same validation, and what the property tables are being paid for.
 void BM_Ecma262ByteClassMatch(benchmark::State& state) {
   static const std::vector<std::string_view> k_patterns{"^[A-Za-z][A-Za-z ]*$", "^[0-9]+$", "^[A-Z][a-z]*$"};
-  const oascpp::schema::CompiledEcma262RegexTable table(k_patterns);
+  const oascpp::regex::CompiledEcma262Table table(k_patterns);
   for (auto _ : state) {
     std::size_t hits = 0;
     hits += table.match(k_patterns[0], "\xCE\x95\xCE\xBB\xCE\xBB\xCE\xB7\xCE\xBD\xCE\xB9\xCE\xBA\xCE\xAC") ? 1u : 0u;
@@ -350,7 +352,7 @@ void BM_Ecma262ByteClassMatch(benchmark::State& state) {
 
 void BM_StdByteClassMatch(benchmark::State& state) {
   static const std::vector<std::string_view> k_patterns{"^[A-Za-z][A-Za-z ]*$", "^[0-9]+$", "^[A-Z][a-z]*$"};
-  const oascpp::schema::CompiledStdRegexTable table(k_patterns);
+  const oascpp::regex::CompiledStdTable table(k_patterns);
   for (auto _ : state) {
     std::size_t hits = 0;
     hits += table.match(k_patterns[0], "\xCE\x95\xCE\xBB\xCE\xBB\xCE\xB7\xCE\xBD\xCE\xB9\xCE\xBA\xCE\xAC") ? 1u : 0u;
@@ -417,7 +419,7 @@ const std::vector<std::string> k_fair_patterns{"(a+)+$", "(a|aa)+$"};
 void BM_Ecma262CatastrophicFair(benchmark::State& state) {
   const std::string candidate(static_cast<std::size_t>(state.range(0)), 'a');
   const std::string input = candidate + "!";
-  const oascpp::schema::CompiledEcma262RegexTable table(views(k_fair_patterns));
+  const oascpp::regex::CompiledEcma262Table table(views(k_fair_patterns));
   for (auto _ : state) {
     std::size_t hits = 0;
     for (const auto& pattern : k_fair_patterns) {
@@ -431,7 +433,7 @@ void BM_Ecma262CatastrophicFair(benchmark::State& state) {
 void BM_StdCatastrophicFair(benchmark::State& state) {
   const std::string candidate(static_cast<std::size_t>(state.range(0)), 'a');
   const std::string input = candidate + "!";
-  const oascpp::schema::CompiledStdRegexTable table(views(k_fair_patterns));
+  const oascpp::regex::CompiledStdTable table(views(k_fair_patterns));
   for (auto _ : state) {
     std::size_t hits = 0;
     for (const auto& pattern : k_fair_patterns) {
@@ -449,7 +451,7 @@ const std::vector<std::string> k_harsh_patterns{"(a+)+$", "(a|aa)+$", "^(a*)*$",
 void BM_Ecma262CatastrophicHarsh(benchmark::State& state) {
   const std::string candidate(static_cast<std::size_t>(state.range(0)), 'a');
   const std::string input = candidate + "!";
-  const oascpp::schema::CompiledEcma262RegexTable table(views(k_harsh_patterns));
+  const oascpp::regex::CompiledEcma262Table table(views(k_harsh_patterns));
   for (auto _ : state) {
     std::size_t hits = 0;
     for (const auto& pattern : k_harsh_patterns) {
@@ -465,7 +467,7 @@ void BM_Ecma262CatastrophicHarsh(benchmark::State& state) {
 void BM_Ecma262UnanchoredFailure(benchmark::State& state) {
   const std::string candidate(static_cast<std::size_t>(state.range(0)), 'a');
   const std::string input = candidate + "!";
-  const oascpp::schema::CompiledEcma262RegexTable table(std::vector<std::string_view>{"a+$"});
+  const oascpp::regex::CompiledEcma262Table table(std::vector<std::string_view>{"a+$"});
   for (auto _ : state) {
     benchmark::DoNotOptimize(table.match("a+$", input));
   }
@@ -474,7 +476,7 @@ void BM_Ecma262UnanchoredFailure(benchmark::State& state) {
 void BM_StdUnanchoredFailure(benchmark::State& state) {
   const std::string candidate(static_cast<std::size_t>(state.range(0)), 'a');
   const std::string input = candidate + "!";
-  const oascpp::schema::CompiledStdRegexTable table(std::vector<std::string_view>{"a+$"});
+  const oascpp::regex::CompiledStdTable table(std::vector<std::string_view>{"a+$"});
   for (auto _ : state) {
     benchmark::DoNotOptimize(table.match("a+$", input));
   }

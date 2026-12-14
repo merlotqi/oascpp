@@ -21,7 +21,7 @@
  */
 
 #include <memory>
-#include <oascpp/schema/detail/compiled_regex_table.hpp>
+#include <oascpp/regex/detail/compiled_table.hpp>
 #include <string>
 #include <utility>
 
@@ -430,7 +430,7 @@ Result<CompiledSchema> SchemaCompileSession::finish() && {
   }
   impl_->compiler.schema_.text_.push_back('\0');
   auto& schema = impl_->compiler.schema_;
-  schema.regex_table_ = std::make_shared<const detail::CompiledRegexTable>(schema.patterns());
+  schema.regex_table_ = std::make_shared<const regex::detail::CompiledTable>(schema.patterns());
   for (auto& node : schema.nodes_) {
     if (has_keyword(node.present, Keyword::pattern)) {
       node.pattern_id = schema.regex_table_->find(schema.text(node.pattern_off, node.pattern_len));

@@ -15,6 +15,9 @@ add_library(oascpp STATIC
   src/core/value.cpp
   src/detail/json_pointer_nav.cpp
   src/detail/uri.cpp
+  src/regex/compiled_table.cpp
+  src/regex/compiler.cpp
+  src/regex/matcher.cpp
   src/schema/compiler.cpp
   src/schema/error.cpp
   src/schema/inspect.cpp
@@ -25,9 +28,6 @@ add_library(oascpp STATIC
   src/schema/detail/compiler_references.cpp
   src/schema/detail/compiler_resources.cpp
   src/schema/detail/compiler_storage.cpp
-  src/schema/detail/compiled_regex_table.cpp
-  src/schema/detail/regex_compiler.cpp
-  src/schema/detail/regex_matcher.cpp
   src/schema/validator.cpp
   src/schema/detail/validator_composition.cpp
   src/schema/detail/validator_helpers.cpp
@@ -41,7 +41,9 @@ add_library(oascpp STATIC
   src/openapi/detail/compiler_objects.cpp
   src/openapi/detail/compiler_references.cpp
   src/openapi/document.cpp
-  src/openapi/error.cpp)
+  src/openapi/error.cpp
+)
+
 add_library(oascpp::oascpp ALIAS oascpp)
 
 target_compile_features(oascpp PUBLIC cxx_std_17)

@@ -61,7 +61,8 @@ class ValidationRun {
                     bool& pattern_properties_unavailable);
   bool check_composition(const SchemaNode& node, ValueView instance, bool record_errors);
   bool check_values(const SchemaNode& node, ValueView instance, bool record_errors);
-  [[nodiscard]] PatternMatchResult evaluate_pattern(RegexId id, std::string_view pattern, std::string_view candidate) const;
+  [[nodiscard]] PatternMatchResult evaluate_pattern(RegexId id, std::string_view pattern,
+                                                    std::string_view candidate) const;
 
   // Runs strictly after every other applicator on the node: unevaluated* needs
   // the complete annotation log of this node's subtree.

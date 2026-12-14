@@ -15,7 +15,7 @@
 #include <oascpp/document_builder.hpp>
 #include <oascpp/error.hpp>
 #include <oascpp/schema/compiler.hpp>
-#include <oascpp/schema/ecma_262_regex.hpp>
+#include <oascpp/schema/pattern.hpp>
 #include <oascpp/schema/formats.hpp>
 #include <oascpp/schema/inspect.hpp>
 #include <oascpp/schema/schema.hpp>

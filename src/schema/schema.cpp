@@ -12,7 +12,6 @@
  * Schema is usable in diagnostics.
  */
 
-#include <memory>
 #include <oascpp/schema/schema.hpp>
 #include <utility>
 

@@ -1,5 +1,5 @@
 /**
- * @file regex_matcher.hpp
+ * @file matcher.hpp
  * @brief Linear-time matcher for a compiled RegexProgram.
  *
  * The matcher is a Thompson NFA simulation over code points. Its running time is
@@ -14,10 +14,10 @@
 
 #pragma once
 
-#include <oascpp/schema/detail/regex_program.hpp>
+#include <oascpp/regex/detail/program.hpp>
 #include <string_view>
 
-namespace oascpp::schema::detail {
+namespace oascpp::regex::detail {
 
 /**
  * @brief Searches candidate for any match of program.
@@ -36,4 +36,4 @@ class RegexMatcher {
   }
 };
 
-}  // namespace oascpp::schema::detail
+}  // namespace oascpp::regex::detail

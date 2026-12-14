@@ -17,8 +17,8 @@
 #include <memory>
 #include <nlohmann/json.hpp>
 #include <oascpp/document_builder.hpp>
-#include <oascpp/schema/ecma_262_regex.hpp>
 #include <oascpp/schema/formats.hpp>
+#include <oascpp/schema/pattern.hpp>
 #include <oascpp/schema/schema.hpp>
 #include <set>
 #include <string>

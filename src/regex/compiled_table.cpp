@@ -1,6 +1,6 @@
 /**
- * @file compiled_regex_table.cpp
- * @brief Storage and lookup for CompiledRegexTable.
+ * @file compiled_table.cpp
+ * @brief Storage and lookup for CompiledTable.
  *
  * The table is built once per compiled schema, then read from every validation. Lookup
  * goes through a sorted index of ids so an identical pattern added twice keeps one
@@ -10,15 +10,15 @@
 
 #include <algorithm>
 #include <cstddef>
-#include <oascpp/schema/detail/compiled_regex_table.hpp>
+#include <oascpp/regex/detail/compiled_table.hpp>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
-namespace oascpp::schema::detail {
+namespace oascpp::regex::detail {
 
-CompiledRegexTable::CompiledRegexTable(const std::vector<std::string_view>& patterns) {
+CompiledTable::CompiledTable(const std::vector<std::string_view>& patterns) {
   entries_.reserve(patterns.size());
   for (const std::string_view pattern : patterns) {
     insert(pattern);
@@ -26,13 +26,13 @@ CompiledRegexTable::CompiledRegexTable(const std::vector<std::string_view>& patt
   ensure_index();
 }
 
-RegexId CompiledRegexTable::add(std::string_view pattern) {
+RegexId CompiledTable::add(std::string_view pattern) {
   const RegexId inserted = insert(pattern);
   ensure_index();
   return inserted;
 }
 
-RegexId CompiledRegexTable::insert(std::string_view pattern) {
+RegexId CompiledTable::insert(std::string_view pattern) {
   const RegexId existing = find(pattern);
   if (existing != invalid_regex_id) {
     return existing;
@@ -48,7 +48,7 @@ RegexId CompiledRegexTable::insert(std::string_view pattern) {
   return static_cast<RegexId>(entries_.size() - 1);
 }
 
-RegexId CompiledRegexTable::find(std::string_view pattern) const noexcept {
+RegexId CompiledTable::find(std::string_view pattern) const noexcept {
   if (entries_.empty()) {
     return invalid_regex_id;
   }
@@ -79,44 +79,44 @@ RegexId CompiledRegexTable::find(std::string_view pattern) const noexcept {
   return invalid_regex_id;
 }
 
-const RegexProgram* CompiledRegexTable::program(RegexId id) const noexcept {
+const RegexProgram* CompiledTable::program(RegexId id) const noexcept {
   if (id >= entries_.size() || entries_[id].status != RegexCompileStatus::ok) {
     return nullptr;
   }
   return &entries_[id].program;
 }
 
-RegexCompileStatus CompiledRegexTable::status(RegexId id) const noexcept {
+RegexCompileStatus CompiledTable::status(RegexId id) const noexcept {
   if (id >= entries_.size()) {
     return RegexCompileStatus::invalid;
   }
   return entries_[id].status;
 }
 
-std::size_t CompiledRegexTable::error_offset(RegexId id) const noexcept {
+std::size_t CompiledTable::error_offset(RegexId id) const noexcept {
   if (id >= entries_.size()) {
     return 0;
   }
   return entries_[id].error_offset;
 }
 
-std::string_view CompiledRegexTable::pattern(RegexId id) const noexcept {
+std::string_view CompiledTable::pattern(RegexId id) const noexcept {
   if (id >= entries_.size()) {
     return {};
   }
   return entries_[id].pattern;
 }
 
-bool CompiledRegexTable::matches(RegexId id, std::string_view candidate) const noexcept {
+bool CompiledTable::matches(RegexId id, std::string_view candidate) const noexcept {
   const RegexProgram* compiled = program(id);
   return compiled != nullptr && regex_search(*compiled, candidate);
 }
 
-bool CompiledRegexTable::matches(std::string_view pattern, std::string_view candidate) const noexcept {
+bool CompiledTable::matches(std::string_view pattern, std::string_view candidate) const noexcept {
   return matches(find(pattern), candidate);
 }
 
-void CompiledRegexTable::ensure_index() const {
+void CompiledTable::ensure_index() const {
   if (!index_dirty_ && index_.size() == entries_.size()) {
     return;
   }
@@ -135,4 +135,4 @@ void CompiledRegexTable::ensure_index() const {
   }
 }
 
-}  // namespace oascpp::schema::detail
+}  // namespace oascpp::regex::detail

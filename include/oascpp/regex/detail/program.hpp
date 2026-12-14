@@ -1,5 +1,5 @@
 /**
- * @file regex_program.hpp
+ * @file program.hpp
  * @brief Compiled form of one ECMA-262 pattern for the built-in linear-time engine.
  *
  * Schema pattern handling needs two properties the C++ standard library does not
@@ -20,7 +20,7 @@
 #include <cstdint>
 #include <vector>
 
-namespace oascpp::schema::detail {
+namespace oascpp::regex::detail {
 
 /** @brief Handle the compiled graph stores to reference one compiled pattern. */
 using RegexId = std::uint32_t;
@@ -129,4 +129,4 @@ struct RegexProgram {
   bool valid = false;
 };
 
-}  // namespace oascpp::schema::detail
+}  // namespace oascpp::regex::detail

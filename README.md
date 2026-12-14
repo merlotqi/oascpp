@@ -74,7 +74,7 @@ Pre-alpha, library version **0.9.0**.
   validation `incomplete` rather than producing a false failure; pass a fallback
   matcher through `make_ecma_262_validation_options(schema, fallback)` when full
   ECMA-262 coverage is required. `std::regex` remains available as an opt-in
-  matcher in [`oascpp/schema/std_regex.hpp`](include/oascpp/schema/std_regex.hpp).
+  matcher in [`oascpp/regex/std.hpp`](include/oascpp/regex/std.hpp).
   The core stays free of `<regex>`, `<iostream>`, `<sstream>`, and third-party headers.
 - `readOnly` / `writeOnly` assertions driven by request/response access mode.
 
@@ -239,12 +239,12 @@ type has exactly one field map.
 owns its pattern table, and a plain `schema.validate(root)` checks them.
 
 ```cpp
-#include <oascpp/schema/ecma_262_regex.hpp>
-#include <oascpp/schema/std_regex.hpp>
+#include <oascpp/schema/pattern.hpp>
+#include <oascpp/regex/std.hpp>
 
 // Full ECMA-262 coverage: delegate constructs the built-in engine cannot run.
 auto options = oascpp::schema::make_ecma_262_validation_options(
-    schema.compiled(), oascpp::schema::make_std_regex_matcher());
+    schema.compiled(), oascpp::regex::make_std_matcher());
 const auto result = schema.validate(instance.root(), options);
 ```
 
@@ -262,6 +262,8 @@ restores a `valid` / `invalid` result. An explicit `pattern_matcher` or
 | `include/oascpp/` | Public headers |
 | `src/core/` | Arena, builder, error, and pointer implementation |
 | `src/schema/` | Schema compiler, validator, registry, and introspection |
+| `include/oascpp/regex/` | Standalone ECMA-262 and opt-in std::regex public headers |
+| `src/regex/` | ECMA-262 compiler, matcher, and table implementation |
 | `src/openapi/` | OpenAPI lowering and `Document` query surface |
 | `tests/` | Unit tests and optional conformance runner |
 | `examples/` | Runnable examples and their OpenAPI/data fixtures |

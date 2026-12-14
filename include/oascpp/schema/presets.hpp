@@ -7,8 +7,8 @@
 
 #pragma once
 
-#include <oascpp/schema/ecma_262_regex.hpp>
 #include <oascpp/schema/formats.hpp>
+#include <oascpp/schema/pattern.hpp>
 #include <oascpp/schema/validator.hpp>
 
 namespace oascpp::schema {

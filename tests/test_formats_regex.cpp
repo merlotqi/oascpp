@@ -2,10 +2,11 @@
 
 #include <atomic>
 #include <oascpp/error.hpp>
+#include <oascpp/regex/std.hpp>
 #include <oascpp/schema/formats.hpp>
 #include <oascpp/schema/presets.hpp>
 #include <oascpp/schema/schema.hpp>
-#include <oascpp/schema/std_regex.hpp>
+#include <oascpp/schema/pattern.hpp>
 #include <thread>
 #include <vector>
 
@@ -14,6 +15,7 @@
 namespace {
 
 namespace js = oascpp::schema;
+namespace re = oascpp::regex;
 using oascpp::ValidationStatus;
 using oascpp_test::Json;
 using oascpp_test::make_document;
@@ -25,7 +27,7 @@ using oascpp_test::make_document;
 }
 
 TEST(OascppFormatsRegex, std_regex_matcher_matches_substrings) {
-  const auto matcher = js::make_std_regex_matcher();
+  const auto matcher = re::make_std_matcher();
   EXPECT_TRUE(matcher("^[a-z]+$", "hello"));
   EXPECT_FALSE(matcher("^[a-z]+$", "Hello123"));
   EXPECT_TRUE(matcher("bar", "foobarbaz"));
@@ -138,7 +140,7 @@ TEST(OascppFormatsRegex, compiled_schema_patterns_collects_and_deduplicates) {
 }
 
 TEST(OascppFormatsRegex, precompiled_std_regex_table_matches_invalid_and_fallback) {
-  const js::CompiledStdRegexTable table(
+  const re::CompiledStdTable table(
       std::vector<std::string_view>{"^[A-Z]{3}-[0-9]{2}$", "[unclosed", "^[A-Z]{3}-[0-9]{2}$"});
   EXPECT_EQ(table.size(), 2u);
   EXPECT_TRUE(table.match("^[A-Z]{3}-[0-9]{2}$", "ABC-42"));

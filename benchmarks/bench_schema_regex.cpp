@@ -4,10 +4,11 @@
 #include <cstdio>
 #include <cstdlib>
 #include <oascpp/document_builder.hpp>
-#include <oascpp/schema/ecma_262_regex.hpp>
+#include <oascpp/regex/ecma_262.hpp>
+#include <oascpp/regex/std.hpp>
+#include <oascpp/schema/pattern.hpp>
 #include <oascpp/schema/presets.hpp>
 #include <oascpp/schema/schema.hpp>
-#include <oascpp/schema/std_regex.hpp>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -16,16 +17,15 @@
 // Compares the ECMA-262 linear-time engine against std::regex on the same schema, so the
 // question "which matcher should the library default to" is answered by numbers on both
 // the direct matching cost and the whole-validation cost. The std::regex baselines are the
-// shapes the library already supports: make_std_regex_matcher() for the per-call hook and
-// CompiledStdRegexTable for a precompiled table.
+// shapes the library already supports: std matcher callbacks and a precompiled table.
 
 namespace {
 
 using oascpp::DocumentBuilder;
-using oascpp::schema::CompiledEcma262RegexTable;
-using oascpp::schema::CompiledStdRegexTable;
+using oascpp::regex::CompiledEcma262Table;
+using oascpp::regex::CompiledStdTable;
+using oascpp::regex::make_std_matcher;
 using oascpp::schema::make_ecma_262_validation_options;
-using oascpp::schema::make_std_regex_matcher;
 using oascpp::schema::Schema;
 using oascpp::schema::ValidationOptions;
 
@@ -86,8 +86,8 @@ struct RegexFixtures {
   Schema schema;
   oascpp::ParsedDocument instance;
   std::vector<std::string> patterns;
-  CompiledStdRegexTable std_table;
-  CompiledEcma262RegexTable ecma_262_table;
+  CompiledStdTable std_table;
+  CompiledEcma262Table ecma_262_table;
   ValidationOptions std_uncompiled;
   ValidationOptions std_precompiled;
   ValidationOptions ecma_262_uncompiled;
@@ -108,10 +108,10 @@ struct RegexFixtures {
       views.emplace_back(pattern);
     }
 
-    std_table = CompiledStdRegexTable(views);
-    ecma_262_table = CompiledEcma262RegexTable(views);
-    std_uncompiled.pattern_matcher = make_std_regex_matcher();
-    std_precompiled.pattern_matcher = make_std_regex_matcher(schema.compiled());
+    std_table = CompiledStdTable(views);
+    ecma_262_table = CompiledEcma262Table(views);
+    std_uncompiled.pattern_matcher = make_std_matcher();
+    std_precompiled.pattern_matcher = CompiledStdTable(schema.compiled().patterns()).into_matcher();
     ecma_262_uncompiled = make_ecma_262_validation_options();
     ecma_262_precompiled = make_ecma_262_validation_options(schema.compiled());
 
@@ -138,7 +138,7 @@ void BM_Ecma262TableMatch(benchmark::State& state) {
 
 void BM_Ecma262PerCallMatch(benchmark::State& state) {
   const auto& f = fixtures();
-  const auto matcher = oascpp::schema::make_ecma_262_regex_matcher();
+  const auto matcher = oascpp::regex::make_ecma_262_matcher();
   const std::string_view candidate = "ORD-2026";
   for (auto _ : state) {
     for (const std::string& pattern : f.patterns) {
@@ -159,7 +159,7 @@ void BM_StdTableMatch(benchmark::State& state) {
 
 void BM_StdPerCallMatch(benchmark::State& state) {
   const auto& f = fixtures();
-  const auto matcher = make_std_regex_matcher();
+  const auto matcher = make_std_matcher();
   const std::string_view candidate = "ORD-2026";
   for (auto _ : state) {
     for (const std::string& pattern : f.patterns) {
@@ -230,7 +230,7 @@ void BM_ValidateEcma262Precompiled(benchmark::State& state) {
 // constant factor. Kept small for std::regex so the benchmark terminates.
 void BM_Ecma262CatastrophicBacktracking(benchmark::State& state) {
   const std::vector<std::string_view> patterns = {"(a+)+$", "(a|aa)+$", "^(a*)*$"};
-  const CompiledEcma262RegexTable table(patterns);
+  const CompiledEcma262Table table(patterns);
   const std::string candidate = build_tail_failure(static_cast<std::size_t>(state.range(0)));
   for (auto _ : state) {
     for (const std::string_view pattern : patterns) {
@@ -241,7 +241,7 @@ void BM_Ecma262CatastrophicBacktracking(benchmark::State& state) {
 
 void BM_StdCatastrophicBacktracking(benchmark::State& state) {
   const std::vector<std::string_view> patterns = {"(a+)+$", "(a|aa)+$"};
-  const CompiledStdRegexTable table(patterns);
+  const CompiledStdTable table(patterns);
   const std::string candidate = build_tail_failure(static_cast<std::size_t>(state.range(0)));
   for (auto _ : state) {
     for (const std::string_view pattern : patterns) {
@@ -252,7 +252,7 @@ void BM_StdCatastrophicBacktracking(benchmark::State& state) {
 
 void BM_Ecma262UnanchoredFailure(benchmark::State& state) {
   const std::vector<std::string_view> patterns = {"a+$"};
-  const CompiledEcma262RegexTable table(patterns);
+  const CompiledEcma262Table table(patterns);
   const std::string candidate = build_tail_failure(static_cast<std::size_t>(state.range(0)));
   for (auto _ : state) {
     benchmark::DoNotOptimize(table.match("a+$", candidate));
@@ -261,7 +261,7 @@ void BM_Ecma262UnanchoredFailure(benchmark::State& state) {
 
 void BM_StdUnanchoredFailure(benchmark::State& state) {
   const std::vector<std::string_view> patterns = {"a+$"};
-  const CompiledStdRegexTable table(patterns);
+  const CompiledStdTable table(patterns);
   const std::string candidate = build_tail_failure(static_cast<std::size_t>(state.range(0)));
   for (auto _ : state) {
     benchmark::DoNotOptimize(table.match("a+$", candidate));

@@ -22,7 +22,7 @@
 
 #include <cmath>
 #include <oascpp/json_pointer.hpp>
-#include <oascpp/schema/detail/compiled_regex_table.hpp>
+#include <oascpp/regex/detail/compiled_table.hpp>
 #include <oascpp/schema/validator.hpp>
 #include <string>
 #include <utility>
@@ -333,15 +333,15 @@ PatternMatchResult ValidationRun::evaluate_pattern(RegexId id, std::string_view 
     return options_.pattern_evaluator(pattern, candidate);
   }
   if (options_.pattern_matcher) {
-    return options_.pattern_matcher(pattern, candidate) ? PatternMatchResult::matched
-                                                         : PatternMatchResult::not_matched;
+    return options_.pattern_matcher(pattern, candidate) ? PatternMatchResult::matched : PatternMatchResult::not_matched;
   }
   const auto* table = schema_.regex_table_.get();
   const auto* program = table ? table->program(id) : nullptr;
   if (!program) {
     return PatternMatchResult::unavailable;
   }
-  return regex_search(*program, candidate) ? PatternMatchResult::matched : PatternMatchResult::not_matched;
+  return regex::detail::regex_search(*program, candidate) ? PatternMatchResult::matched
+                                                          : PatternMatchResult::not_matched;
 }
 
 // `integer` is a subset of `number` in JSON Schema, so an integer instance
