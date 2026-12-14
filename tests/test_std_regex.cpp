@@ -6,18 +6,6 @@
 #include <string_view>
 #include <vector>
 
-// The std::regex engine is intentionally deprecated. These tests pin down its
-// wrapper semantics (including known limitations) while it remains available as
-// a fallback and differential-testing baseline, so suppress the deprecation
-// diagnostics only within this translation unit.
-#if defined(__clang__) || defined(__GNUC__)
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
-#elif defined(_MSC_VER)
-#pragma warning(push)
-#pragma warning(disable : 4996)
-#endif
-
 namespace {
 
 namespace js = oascpp::regex;
@@ -126,9 +114,3 @@ TEST(StdRegex, per_call_and_table_paths_agree) {
     }
   }
 }
-
-#if defined(__clang__) || defined(__GNUC__)
-#pragma GCC diagnostic pop
-#elif defined(_MSC_VER)
-#pragma warning(pop)
-#endif

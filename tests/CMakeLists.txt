@@ -13,18 +13,48 @@ FetchContent_Declare(
   GIT_SHALLOW TRUE)
 FetchContent_MakeAvailable(googletest)
 
-# Optional adapters. Every test executable receives the same adapter availability
-# as the former single-binary suite. A missing package is fine: the adapters
-# compile out through __has_include.
+# Optional adapters. OASCPP_REQUIRE_ADAPTERS turns these into required test
+# dependencies and fetches pinned versions when the packages are not installed.
 find_package(nlohmann_json QUIET)
 find_package(yaml-cpp QUIET)
+
+if(OASCPP_REQUIRE_ADAPTERS AND NOT nlohmann_json_FOUND)
+  FetchContent_Declare(
+    nlohmann_json
+    GIT_REPOSITORY https://github.com/nlohmann/json.git
+    GIT_TAG v3.11.3
+    GIT_SHALLOW TRUE)
+  FetchContent_MakeAvailable(nlohmann_json)
+endif()
+
+if(OASCPP_REQUIRE_ADAPTERS AND NOT yaml-cpp_FOUND)
+  set(YAML_CPP_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+  set(YAML_CPP_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
+  set(YAML_CPP_BUILD_CONTRIB OFF CACHE BOOL "" FORCE)
+  set(YAML_CPP_INSTALL OFF CACHE BOOL "" FORCE)
+  FetchContent_Declare(
+    yaml-cpp
+    GIT_REPOSITORY https://github.com/jbeder/yaml-cpp.git
+    GIT_TAG 0.8.0
+    GIT_SHALLOW TRUE)
+  FetchContent_MakeAvailable(yaml-cpp)
+endif()
+
+set(OASCPP_NLOHMANN_JSON_TARGET "")
+if(TARGET nlohmann_json::nlohmann_json)
+  set(OASCPP_NLOHMANN_JSON_TARGET nlohmann_json::nlohmann_json)
+endif()
+
 set(OASCPP_YAML_CPP_TARGET "")
-if(yaml-cpp_FOUND)
-  if(TARGET yaml-cpp::yaml-cpp)
-    set(OASCPP_YAML_CPP_TARGET yaml-cpp::yaml-cpp)
-  elseif(TARGET yaml-cpp)
-    set(OASCPP_YAML_CPP_TARGET yaml-cpp)
-  endif()
+if(TARGET yaml-cpp::yaml-cpp)
+  set(OASCPP_YAML_CPP_TARGET yaml-cpp::yaml-cpp)
+elseif(TARGET yaml-cpp)
+  set(OASCPP_YAML_CPP_TARGET yaml-cpp)
+endif()
+
+if(OASCPP_REQUIRE_ADAPTERS AND (NOT OASCPP_NLOHMANN_JSON_TARGET OR NOT OASCPP_YAML_CPP_TARGET))
+  message(FATAL_ERROR
+    "OASCPP_REQUIRE_ADAPTERS is ON, but nlohmann/json or yaml-cpp could not be configured")
 endif()
 
 # One executable and one CTest entry per test source. Adding a case only needs a
@@ -41,8 +71,8 @@ function(oascpp_add_unit_test target)
     target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)
   endif()
 
-  if(nlohmann_json_FOUND)
-    target_link_libraries(${target} PRIVATE nlohmann_json::nlohmann_json)
+  if(OASCPP_NLOHMANN_JSON_TARGET)
+    target_link_libraries(${target} PRIVATE ${OASCPP_NLOHMANN_JSON_TARGET})
   endif()
   if(OASCPP_YAML_CPP_TARGET)
     target_link_libraries(${target} PRIVATE ${OASCPP_YAML_CPP_TARGET})

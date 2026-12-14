@@ -2,7 +2,6 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <exception>
 #include <limits>
 #include <oascpp/adapters/yaml_cpp.hpp>
 #include <string>

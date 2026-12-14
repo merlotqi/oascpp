@@ -15,6 +15,8 @@ targets; tests, examples, conformance checks, and benchmarks are optional.
 - Optional installed packages used by adapter tests:
   - `nlohmann_json`;
   - `yaml-cpp`.
+  - Set `OASCPP_REQUIRE_ADAPTERS=ON` to fetch pinned versions when those packages
+    are unavailable and fail configuration unless both real adapters can build.
 
 An installed package or a local checkout can satisfy these dependencies, so
 network access is not mandatory after the dependencies are available.
@@ -45,6 +47,7 @@ cmake --build build-lib -j4
 | `OASCPP_ENABLE_WARNINGS` | `ON` | Enable strict compiler warnings |
 | `OASCPP_ENABLE_SANITIZERS` | `OFF` | Add ASan/UBSan flags to `oascpp` and its consumers |
 | `OASCPP_BUILD_TESTS` | `ON` | Build `oascpp_tests` and register CTest targets |
+| `OASCPP_REQUIRE_ADAPTERS` | `OFF` | Fetch and require nlohmann/json and yaml-cpp for tests |
 | `OASCPP_BUILD_CONFORMANCE_TESTS` | `OFF` | Build the official JSON Schema conformance runner |
 | `OASCPP_CONFORMANCE_SUITE_DIR` | empty | Use an existing JSON Schema Test Suite checkout |
 | `OASCPP_BUILD_EXAMPLES` | `ON` | Build the example runners |
@@ -192,7 +195,7 @@ cmake -S . -B build-fuzz \
   -DOASCPP_BUILD_EXAMPLES=OFF \
   -DOASCPP_BUILD_FUZZERS=ON \
   -DOASCPP_ENABLE_SANITIZERS=ON
-cmake --build build-fuzz --target oascpp_fuzz_schema -j4
+cmake --build build-fuzz --target oascpp_fuzz_schema oascpp_fuzz_regex -j4
 ./build-fuzz/fuzz/oascpp_fuzz_schema -max_total_time=60 \
   build-fuzz/corpus/schema fuzz/corpus/schema
 ```
@@ -230,7 +233,7 @@ fuzzing run replays the inputs instead of treating the flag as a file name.
 | `oascpp_fuzz_openapi` | JSON → OpenAPI 3.0/3.1/3.2 compile → lookup → target validation |
 
 Seed inputs live in `fuzz/corpus/<target>/`. They are excluded from the prettier
-check because some are deliberately malformed. CI runs all three harnesses; see
+check because some are deliberately malformed. CI runs all four harnesses; see
 [CI.md](CI.md).
 
 ## Sanitizers

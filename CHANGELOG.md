@@ -69,9 +69,9 @@ version headings mark development milestones rather than tagged releases.
   and coarse `ErrorCondition` categories. User-defined `std::error_category`
   values returned from `bind_custom()` now pass through `DecodeResult<T>` to
   `ValidationError::code` unchanged.
-- **Fuzz harnesses (`fuzz/`)** — three `LLVMFuzzerTestOneInput` targets covering
-  JSON Pointer escaping, schema compile-plus-validate, and the OpenAPI document
-  compiler, gated behind `-DOASCPP_BUILD_FUZZERS=ON`. Targets link libFuzzer when
+- **Fuzz harnesses (`fuzz/`)** — four `LLVMFuzzerTestOneInput` targets covering
+  JSON Pointer escaping, schema compile-plus-validate, the OpenAPI document
+  compiler, and the ECMA-262 engine, gated behind `-DOASCPP_BUILD_FUZZERS=ON`. Targets link libFuzzer when
   the toolchain has a runtime for it, and fall back to `standalone_main.cpp`
   otherwise (Apple clang accepts `-fsanitize=fuzzer` but ships no
   `libclang_rt.fuzzer_*`), so the same harnesses stay buildable and replayable
@@ -94,6 +94,10 @@ version headings mark development milestones rather than tagged releases.
 - **Concrete OpenAPI request-path lookup** — `find_operation_by_path()` and
   `operation_by_path()` prefer exact paths and then match single-segment path
   template parameters.
+- **Regex fuzzing and CI coverage** — `fuzz_regex` exercises the ECMA-262
+  compiler and matcher. CI also builds both benchmark executables, runs the
+  regex benchmark, and forces the nlohmann/json and yaml-cpp adapter tests to
+  compile against real dependencies.
 
 ### Changed
 
