@@ -6,8 +6,9 @@
 
 The core has zero third-party dependencies. JSON and YAML parsers are optional,
 self-detecting header adapters that translate their DOM into
-`oascpp::ParsedDocument`; Eigen and GLM bindings are likewise optional. Everything
-above that point works on parser-independent `oascpp::ValueView`.
+`oascpp::ParsedDocument`; Eigen, GLM, and colorcpp bindings are likewise
+optional. Everything above that point works on parser-independent
+`oascpp::ValueView`.
 
 ## Documentation
 
@@ -122,11 +123,12 @@ Pre-alpha, library version **0.9.0**.
   `BindingValueCodec<T>` specialisations and runtime `bind_inline_codec<T>()`,
   `bind_fixed_array()`, and `bind_fixed_matrix()`. The structural guard bounds
   target and scratch storage and rejects types with non-trivial destruction.
-- Optional Eigen and GLM integrations in
+- Optional Eigen, GLM, and colorcpp integrations in
   [`oascpp/binding/ext.hpp`](include/oascpp/binding/ext.hpp). They are enabled
-  automatically when `<Eigen/Core>` or `<glm/glm.hpp>` is on the include path,
-  and decode fixed-size vectors, matrices, and Eigen arrays without an
-  intermediate heap container.
+  automatically when `<Eigen/Core>`, `<glm/glm.hpp>`, or
+  `<colorcpp/core/core.hpp>` is on the include path. They decode fixed-size
+  vectors, matrices, and Eigen arrays without an intermediate heap container,
+  and colorcpp color values from CSS Color 4 strings or channel arrays.
 - Schema-aware missing-property fallback from compiled `default` annotations.
 - `DecodeResult<T>` carries either the decoded value or `ValidationResult`
   diagnostics (`error()` / `diagnostics()`), with `operator->`, `operator*`,
@@ -257,6 +259,19 @@ struct twice — camelCase names for the `Order` schema, snake_case names for
 `Bindings::verify<T>()` rejecting an incomplete registry at startup. A
 compile-time `BindingTraits<T>` specialisation cannot express this, because a
 type has exactly one field map.
+
+For custom value types, see [examples/custom_bindings](examples/custom_bindings).
+It gives a color, a brightness range, a column-major matrix, and a firmware
+version compile-time `BindingValueCodec` specialisations, so the whole request
+can be decoded through `OASCPP_STATIC_BIND` without a registry. The same example
+also registers runtime overrides with `bind_inline_codec()`, `bind_fixed_matrix()`,
+and `bind_custom()`, then checks that both paths decode valid inputs to the same
+value.
+
+For color values, see [examples/colorcpp_theme](examples/colorcpp_theme). It
+decodes CSS Color 4 strings and channel arrays directly into
+`colorcpp::core::rgba8_t` / `rgbf_t` values, then blends and converts them with
+colorcpp.
 
 For a linear algebra endpoint, see
 [examples/request_linear_algebra](examples/request_linear_algebra). A frontend

@@ -26,9 +26,11 @@ permissions for this repository.
 
 Example targets are `oascpp_example_quickstart`,
 `oascpp_example_quickstart_schema_only`, `oascpp_example_petstore`,
-`oascpp_example_user_registration`, `oascpp_example_runtime_bindings`, and
-`oascpp_example_request_linear_algebra`. The Eigen-based example is registered
-when Eigen3 is available; the `optional-dependencies` job always builds it.
+`oascpp_example_user_registration`, `oascpp_example_runtime_bindings`,
+`oascpp_example_custom_bindings`, `oascpp_example_request_linear_algebra`, and
+`oascpp_example_colorcpp_theme`. The Eigen- and colorcpp-based examples are
+registered when their dependency is available; the `optional-dependencies` job
+always builds them.
 
 Configure and test commands are deliberately close to the local workflow in
 [BUILD.md](BUILD.md):
@@ -52,8 +54,9 @@ nlohmann/json FetchContent setup.
 ### Optional dependencies
 
 Configures with `OASCPP_REQUIRE_OPTIONAL_DEPS=ON`, builds all tests and examples
-against real nlohmann/json, yaml-cpp, Eigen3, and GLM dependencies, and runs the
-suite, including the Eigen-backed `request_linear_algebra` example.
+against real nlohmann/json, yaml-cpp, Eigen3, GLM, and colorcpp dependencies, and
+runs the suite, including the Eigen-backed `request_linear_algebra` and the
+colorcpp-backed `colorcpp_theme` examples.
 Configuration fails rather than compiling adapter or binding extension tests
 into placeholders.
 

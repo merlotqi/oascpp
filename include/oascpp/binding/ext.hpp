@@ -10,5 +10,6 @@
 
 #pragma once
 
+#include <oascpp/binding/ext/colorcpp.hpp>
 #include <oascpp/binding/ext/eigen.hpp>
 #include <oascpp/binding/ext/glm.hpp>

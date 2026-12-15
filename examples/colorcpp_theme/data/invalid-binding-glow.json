@@ -1,0 +1,6 @@
+{
+  "background": "#000000",
+  "accent": "#FFFFFF",
+  "palette": ["red"],
+  "glow": [1.0, 0.5]
+}

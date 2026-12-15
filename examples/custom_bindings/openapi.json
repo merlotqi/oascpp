@@ -1,0 +1,68 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "oascpp custom bindings example",
+    "version": "1.0.0",
+    "description": "A theme request whose non-struct value types are decoded by user-defined binding codecs."
+  },
+  "jsonSchemaDialect": "https://spec.openapis.org/oas/3.1/dialect/base",
+  "paths": {
+    "/devices/theme": {
+      "post": {
+        "operationId": "configureTheme",
+        "summary": "Apply a color, brightness range, orientation, and firmware version",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/ThemeRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "The theme was applied." },
+          "400": { "description": "The request body failed validation or decoding." }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "ThemeRequest": {
+        "type": "object",
+        "required": ["deviceId", "accent", "brightness"],
+        "properties": {
+          "deviceId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Device receiving the theme."
+          },
+          "accent": {
+            "type": "string",
+            "pattern": "^#[0-9A-Fa-f]{6}$",
+            "description": "RGB color encoded as #RRGGBB and decoded by BindingValueCodec<RgbColor>."
+          },
+          "brightness": {
+            "type": "array",
+            "description": "[low, high] in 0..1, decoded by bind_inline_codec<BrightnessRange>() with decode_fixed_array().",
+            "minItems": 2,
+            "maxItems": 2,
+            "items": { "type": "number", "minimum": 0, "maximum": 1 }
+          },
+          "orientation": {
+            "type": "array",
+            "description": "2x2 matrix stored as four numbers in flat column-major order, decoded by bind_fixed_matrix().",
+            "minItems": 4,
+            "maxItems": 4,
+            "items": { "type": "number" }
+          },
+          "firmware": {
+            "type": "string",
+            "description": "major.minor.patch; the schema only checks the type, so bind_custom() enforces the version format."
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  }
+}

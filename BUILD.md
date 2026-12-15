@@ -17,7 +17,8 @@ targets; tests, examples, conformance checks, and benchmarks are optional.
   - `nlohmann_json`;
   - `yaml-cpp`;
   - `Eigen3` (binding extension tests and the `request_linear_algebra` example);
-  - `GLM`.
+  - `GLM`;
+  - `colorcpp` (binding extension tests and the `colorcpp_theme` example).
   - Set `OASCPP_REQUIRE_OPTIONAL_DEPS=ON` to fetch pinned versions for the
     enabled tests, examples, and fuzzers when packages are unavailable and fail
     configuration unless every required dependency can be configured.
@@ -51,7 +52,7 @@ cmake --build build-lib -j4
 | `OASCPP_ENABLE_WARNINGS` | `ON` | Enable strict compiler warnings |
 | `OASCPP_ENABLE_SANITIZERS` | `OFF` | Add ASan/UBSan flags to `oascpp` and its consumers |
 | `OASCPP_BUILD_TESTS` | `ON` | Build `oascpp_tests` and register CTest targets |
-| `OASCPP_REQUIRE_OPTIONAL_DEPS` | `OFF` | Fetch and require optional dependencies: nlohmann/json; tests also yaml-cpp and GLM; Eigen3 is needed by its tests and the `request_linear_algebra` example |
+| `OASCPP_REQUIRE_OPTIONAL_DEPS` | `OFF` | Fetch and require optional dependencies: nlohmann/json; tests also yaml-cpp and GLM; Eigen3 and colorcpp are also used by their examples |
 | `OASCPP_BUILD_CONFORMANCE_TESTS` | `OFF` | Build the official JSON Schema conformance runner |
 | `OASCPP_CONFORMANCE_SUITE_DIR` | empty | Use an existing JSON Schema Test Suite checkout |
 | `OASCPP_BUILD_EXAMPLES` | `ON` | Build the example runners |
@@ -72,7 +73,9 @@ different option sets.
 | `oascpp_example_petstore` | Petstore example runner |
 | `oascpp_example_user_registration` | Validate-and-decode example runner |
 | `oascpp_example_runtime_bindings` | One struct decoded through two runtime `Bindings` field maps |
+| `oascpp_example_custom_bindings` | Compile-time and runtime custom value decoders (`BindingValueCodec`, `bind_inline_codec`, `bind_fixed_matrix`, `bind_custom`) |
 | `oascpp_example_request_linear_algebra` | JSON arrays decoded into Eigen matrices and vectors, then transformed with Eigen (built when Eigen3 is found) |
+| `oascpp_example_colorcpp_theme` | CSS color strings and channel arrays decoded into colorcpp values, then blended/converted with colorcpp (built when colorcpp is found) |
 | `oascpp_conformance_tests` | Optional official `draft2020-12` runner |
 | `oascpp_benchmarks` | Optional validation/decode micro-benchmark executable |
 | `oascpp_regex_benchmarks` | Optional regex-engine benchmark executable |
@@ -107,9 +110,17 @@ Or run one example directly from the repository root:
   examples/runtime_bindings/openapi.json \
   examples/runtime_bindings/data
 
+./build/examples/oascpp_example_custom_bindings \
+  examples/custom_bindings/openapi.json \
+  examples/custom_bindings/data
+
 ./build/examples/oascpp_example_request_linear_algebra \
   examples/request_linear_algebra/openapi.json \
   examples/request_linear_algebra/data
+
+./build/examples/oascpp_example_colorcpp_theme \
+  examples/colorcpp_theme/openapi.json \
+  examples/colorcpp_theme/data
 ```
 
 Each example directory contains an `openapi.json`, a `data/` directory, and a
@@ -121,12 +132,28 @@ Each example directory contains an `openapi.json`, a `data/` directory, and a
 `LegacyOrder` schema and `expectation` is `valid`, `invalid` (the schema must
 reject it) or `decode` (the schema accepts it but the binding must reject it).
 
+`oascpp_example_custom_bindings` decodes a `ThemeRequest` using four custom value
+types. All four have compile-time `BindingValueCodec` specialisations used by the
+registry-free `OASCPP_STATIC_BIND` path; the same types are also registered at
+runtime with `bind_inline_codec()`, `bind_fixed_matrix()`, and `bind_custom()`.
+Valid inputs must decode identically through both paths. Its case files are named
+`valid-*`, `invalid-schema-*` (rejected by schema validation), or
+`invalid-binding-*` (rejected by a custom decoder).
+
 `oascpp_example_request_linear_algebra` works with plain JSON arrays: the
 frontend payload carries a 3x3 matrix, a 3D translation vector, and a batch of
 3D points, while the C++ struct stores them as `Eigen::Matrix3d`,
 `Eigen::Vector3d`, and `std::vector<Eigen::Vector3d>`. The example is only
 configured when an Eigen3 target is available, or when
 `OASCPP_REQUIRE_OPTIONAL_DEPS=ON` fetches it.
+
+`oascpp_example_colorcpp_theme` decodes a theme request into
+`colorcpp::core::rgba8_t` and `colorcpp::core::rgbf_t` from CSS Color 4 strings
+(hex, named colors, `rgb()`, `hsl()`, `oklch()`, ...) and channel arrays. It then
+uses colorcpp's blend, conversion, and accessibility helpers to report a blended
+color, HSL channels, and a WCAG contrast ratio. The example is only configured
+when a colorcpp target is available, or when `OASCPP_REQUIRE_OPTIONAL_DEPS=ON`
+fetches it.
 
 ## Conformance tests
 

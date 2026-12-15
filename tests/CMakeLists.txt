@@ -15,7 +15,8 @@ FetchContent_MakeAvailable(googletest)
 
 # Optional third-party targets are resolved once by the top-level CMakeLists.
 # Adapter tests compile to placeholder checks when their optional target is
-# absent; Eigen and GLM tests are only registered when their target exists.
+# absent; Eigen, GLM, and colorcpp tests are only registered when their target
+# exists.
 
 # One executable and one CTest entry per test source. Adding a case only needs a
 # new oascpp_add_unit_test() line below; nothing else in this file changes.
@@ -58,6 +59,10 @@ endif()
 if(OASCPP_GLM_TARGET)
   oascpp_add_unit_test(oascpp_tests_binding_glm test_binding_glm.cpp allocation_counter.cpp)
   target_link_libraries(oascpp_tests_binding_glm PRIVATE ${OASCPP_GLM_TARGET})
+endif()
+if(OASCPP_COLORCPP_TARGET)
+  oascpp_add_unit_test(oascpp_tests_binding_colorcpp test_binding_colorcpp.cpp allocation_counter.cpp)
+  target_link_libraries(oascpp_tests_binding_colorcpp PRIVATE ${OASCPP_COLORCPP_TARGET})
 endif()
 oascpp_add_unit_test(oascpp_tests_value test_value.cpp)
 oascpp_add_unit_test(oascpp_tests_json_pointer test_json_pointer.cpp)
