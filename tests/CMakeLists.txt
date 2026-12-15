@@ -35,7 +35,7 @@ if(OASCPP_REQUIRE_ADAPTERS AND NOT yaml-cpp_FOUND)
   FetchContent_Declare(
     yaml-cpp
     GIT_REPOSITORY https://github.com/jbeder/yaml-cpp.git
-    GIT_TAG 0.9.0
+    GIT_TAG yaml-cpp-0.9.0
     GIT_SHALLOW TRUE)
   FetchContent_MakeAvailable(yaml-cpp)
 endif()
