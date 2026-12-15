@@ -8,14 +8,18 @@ include(CheckCXXSourceCompiles)
 # accepts -fsanitize=fuzzer but does not ship libclang_rt.fuzzer_*, so only the
 # link step tells the truth: the probe has no main() and links only if the engine
 # provides one.
-set(CMAKE_REQUIRED_FLAGS "-fsanitize=fuzzer")
-check_cxx_source_compiles("
+if(MSVC)
+  set(OASCPP_HAVE_LIBFUZZER OFF CACHE INTERNAL "MSVC uses the standalone fuzz driver" FORCE)
+else()
+  set(CMAKE_REQUIRED_FLAGS "-fsanitize=fuzzer")
+  check_cxx_source_compiles("
 extern \"C\" int LLVMFuzzerTestOneInput(const unsigned char*, unsigned long);
 extern \"C\" int LLVMFuzzerTestOneInput(const unsigned char* data, unsigned long size) {
   return static_cast<int>(data != nullptr) + static_cast<int>(size);
 }
 " OASCPP_HAVE_LIBFUZZER)
-unset(CMAKE_REQUIRED_FLAGS)
+  unset(CMAKE_REQUIRED_FLAGS)
+endif()
 
 if(OASCPP_HAVE_LIBFUZZER)
   message(STATUS "oascpp: fuzz targets use libFuzzer")
@@ -58,6 +62,7 @@ endfunction()
 oascpp_add_fuzz_target(fuzz_json_pointer)
 oascpp_add_fuzz_target(fuzz_schema)
 oascpp_add_fuzz_target(fuzz_openapi)
+oascpp_add_fuzz_target(fuzz_regex)
 
 target_link_libraries(oascpp_fuzz_schema PRIVATE nlohmann_json::nlohmann_json)
 target_link_libraries(oascpp_fuzz_openapi PRIVATE nlohmann_json::nlohmann_json)

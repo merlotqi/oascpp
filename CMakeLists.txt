@@ -15,6 +15,9 @@ add_library(oascpp STATIC
   src/core/value.cpp
   src/detail/json_pointer_nav.cpp
   src/detail/uri.cpp
+  src/regex/compiled_table.cpp
+  src/regex/compiler.cpp
+  src/regex/matcher.cpp
   src/schema/compiler.cpp
   src/schema/error.cpp
   src/schema/inspect.cpp
@@ -38,7 +41,9 @@ add_library(oascpp STATIC
   src/openapi/detail/compiler_objects.cpp
   src/openapi/detail/compiler_references.cpp
   src/openapi/document.cpp
-  src/openapi/error.cpp)
+  src/openapi/error.cpp
+)
+
 add_library(oascpp::oascpp ALIAS oascpp)
 
 target_compile_features(oascpp PUBLIC cxx_std_17)
@@ -67,6 +72,8 @@ if(OASCPP_ENABLE_SANITIZERS)
 endif()
 
 option(OASCPP_BUILD_TESTS "Build the oascpp test suite" ON)
+option(OASCPP_REQUIRE_ADAPTERS
+  "Require nlohmann/json and yaml-cpp when building tests; fetch them when unavailable" OFF)
 option(OASCPP_BUILD_CONFORMANCE_TESTS "Build the official JSON Schema 2020-12 conformance test runner" OFF)
 set(OASCPP_CONFORMANCE_SUITE_DIR "" CACHE PATH "Optional local path to JSON-Schema-Test-Suite")
 

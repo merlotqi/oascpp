@@ -249,6 +249,115 @@ namespace oascpp::schema::detail {
   return true;
 }
 
+[[nodiscard]] inline bool is_unreserved(char character) noexcept {
+  return is_alpha(character) || is_digit(character) || character == '-' || character == '.' || character == '_' ||
+         character == '~';
+}
+
+[[nodiscard]] inline bool is_sub_delim(char character) noexcept {
+  return character == '!' || character == '$' || character == '&' || character == '\'' || character == '(' ||
+         character == ')' || character == '*' || character == '+' || character == ',' || character == ';' ||
+         character == '=';
+}
+
+[[nodiscard]] inline bool is_pchar(char character) noexcept {
+  return is_unreserved(character) || is_sub_delim(character) || character == ':' || character == '@';
+}
+
+[[nodiscard]] inline bool valid_uri_component(std::string_view value, bool allow_slash, bool allow_question) noexcept {
+  for (const char character : value) {
+    if (character == '%' || is_pchar(character) || (allow_slash && character == '/') ||
+        (allow_question && character == '?')) {
+      continue;
+    }
+    return false;
+  }
+  return true;
+}
+
+[[nodiscard]] inline bool valid_ipvfuture(std::string_view value) noexcept {
+  if (value.size() < 4 || (value.front() != 'v' && value.front() != 'V')) {
+    return false;
+  }
+  const std::size_t dot = value.find('.');
+  if (dot == std::string_view::npos || dot == 1 || dot + 1 == value.size()) {
+    return false;
+  }
+  for (std::size_t index = 1; index < dot; ++index) {
+    if (!is_hex(value[index])) {
+      return false;
+    }
+  }
+  for (std::size_t index = dot + 1; index < value.size(); ++index) {
+    const char character = value[index];
+    if (!is_unreserved(character) && !is_sub_delim(character) && character != ':') {
+      return false;
+    }
+  }
+  return true;
+}
+
+[[nodiscard]] inline bool valid_uri_authority(std::string_view authority) noexcept {
+  const std::size_t at = authority.find('@');
+  if (at != std::string_view::npos) {
+    if (authority.find('@', at + 1) != std::string_view::npos) {
+      return false;
+    }
+    const std::string_view userinfo = authority.substr(0, at);
+    for (const char character : userinfo) {
+      if (character != '%' && !is_unreserved(character) && !is_sub_delim(character) && character != ':') {
+        return false;
+      }
+    }
+    authority.remove_prefix(at + 1);
+  }
+
+  std::string_view host = authority;
+  std::string_view port;
+  bool has_port = false;
+  if (!authority.empty() && authority.front() == '[') {
+    const std::size_t close = authority.find(']');
+    if (close == std::string_view::npos) {
+      return false;
+    }
+    host = authority.substr(1, close - 1);
+    if (!is_valid_ipv6(host) && !valid_ipvfuture(host)) {
+      return false;
+    }
+    const std::string_view tail = authority.substr(close + 1);
+    if (!tail.empty()) {
+      if (tail.front() != ':') {
+        return false;
+      }
+      has_port = true;
+      port = tail.substr(1);
+    }
+  } else {
+    const std::size_t colon = authority.find(':');
+    if (colon != std::string_view::npos) {
+      if (authority.find(':', colon + 1) != std::string_view::npos) {
+        return false;
+      }
+      host = authority.substr(0, colon);
+      port = authority.substr(colon + 1);
+      has_port = true;
+    }
+    for (const char character : host) {
+      if (character != '%' && !is_unreserved(character) && !is_sub_delim(character)) {
+        return false;
+      }
+    }
+  }
+  if (has_port) {
+    for (const char character : port) {
+      if (!is_digit(character)) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
 [[nodiscard]] inline bool is_valid_uri_reference(std::string_view value, bool require_scheme = false) {
   for (const char character : value) {
     const unsigned char byte = static_cast<unsigned char>(character);
@@ -268,22 +377,73 @@ namespace oascpp::schema::detail {
       index += 2;
     }
   }
-  if (!require_scheme) {
-    return true;
-  }
-  if (value.empty() || !is_alpha(value.front())) {
+
+  const std::size_t hash = value.find('#');
+  if (hash != std::string_view::npos && value.find('#', hash + 1) != std::string_view::npos) {
     return false;
   }
-  for (std::size_t index = 1; index < value.size(); ++index) {
-    const char character = value[index];
-    if (character == ':') {
-      return true;
+  std::string_view hier = value.substr(0, hash);
+  const std::size_t question = hier.find('?');
+  const std::string_view query =
+      question == std::string_view::npos ? std::string_view() : hier.substr(question + 1);
+  if (question != std::string_view::npos) {
+    hier = hier.substr(0, question);
+  }
+
+  bool has_scheme = false;
+  const std::size_t colon = hier.find(':');
+  const std::size_t slash = hier.find('/');
+  if (colon != std::string_view::npos && (slash == std::string_view::npos || colon < slash)) {
+    if (colon == 0 || !is_alpha(hier.front())) {
+      return false;
     }
-    if (!is_alpha(character) && !is_digit(character) && character != '+' && character != '-' && character != '.') {
+    for (std::size_t index = 1; index < colon; ++index) {
+      const char character = hier[index];
+      if (!is_alpha(character) && !is_digit(character) && character != '+' && character != '-' && character != '.') {
+        return false;
+      }
+    }
+    has_scheme = true;
+    hier.remove_prefix(colon + 1);
+  } else if (colon != std::string_view::npos) {
+    const std::size_t segment_end = hier.find('/', 1);
+    if (segment_end == std::string_view::npos || colon < segment_end) {
       return false;
     }
   }
-  return false;
+  if (require_scheme && !has_scheme) {
+    return false;
+  }
+
+  bool has_authority = false;
+  if (hier.size() >= 2 && hier[0] == '/' && hier[1] == '/') {
+    has_authority = true;
+    hier.remove_prefix(2);
+    const std::size_t path_start = hier.find('/');
+    const std::string_view authority = hier.substr(0, path_start);
+    if (!valid_uri_authority(authority)) {
+      return false;
+    }
+    if (path_start != std::string_view::npos) {
+      hier.remove_prefix(path_start);
+    } else {
+      hier = std::string_view();
+    }
+  }
+  if (!has_scheme && !has_authority && !hier.empty()) {
+    const std::size_t segment_end = hier.find('/');
+    if (hier.substr(0, segment_end).find(':') != std::string_view::npos) {
+      return false;
+    }
+  }
+  if (!valid_uri_component(hier, true, false) || !valid_uri_component(query, true, true)) {
+    return false;
+  }
+  if (hash != std::string_view::npos &&
+      !valid_uri_component(value.substr(hash + 1), true, true)) {
+    return false;
+  }
+  return true;
 }
 
 [[nodiscard]] inline bool is_valid_uri(std::string_view value) { return is_valid_uri_reference(value, true); }

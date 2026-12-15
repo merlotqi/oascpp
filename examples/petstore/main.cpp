@@ -17,14 +17,15 @@
 #include <oascpp/schema/compiler.hpp>
 #include <oascpp/schema/formats.hpp>
 #include <oascpp/schema/inspect.hpp>
+#include <oascpp/schema/pattern.hpp>
 #include <oascpp/schema/schema.hpp>
-#include <oascpp/schema/std_regex.hpp>
 #include <oascpp/schema/validator.hpp>
 #include <oascpp/value.hpp>
 #include <sstream>
 #include <string>
 #include <string_view>
 #include <utility>
+
 
 namespace js = oascpp::schema;
 namespace jadapter = oascpp::adapters::nlohmann_json;
@@ -152,8 +153,8 @@ int main(int argc, char** argv) {
     const oascpp::ParsedDocument instance = builder.finish();
 
     js::ValidationOptions validation_options;
-    validation_options.pattern_matcher = js::make_std_regex_matcher();
-    validation_options.format_checker = js::make_default_format_checker(js::is_valid_std_regex);
+    validation_options.pattern_matcher = js::make_ecma_262_regex_matcher();
+    validation_options.format_evaluator = js::make_default_format_evaluator(js::is_valid_ecma_262_regex);
     validation_options.access_mode = access;
     const js::Validator validator(schema, validation_options);
     const oascpp::ValidationResult result = validator.validate(schema_ids.at(reference), instance.root());

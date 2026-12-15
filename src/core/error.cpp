@@ -4,6 +4,7 @@
  */
 
 #include <oascpp/error.hpp>
+#include <oascpp/json_pointer.hpp>
 
 namespace oascpp {
 namespace {

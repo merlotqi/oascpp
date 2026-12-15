@@ -18,8 +18,8 @@
 #include <nlohmann/json.hpp>
 #include <oascpp/document_builder.hpp>
 #include <oascpp/schema/formats.hpp>
+#include <oascpp/schema/pattern.hpp>
 #include <oascpp/schema/schema.hpp>
-#include <oascpp/schema/std_regex.hpp>
 #include <set>
 #include <string>
 #include <string_view>
@@ -286,15 +286,12 @@ void load_directory(const fs::path& directory, SuiteType type, std::vector<Case>
       // Host names are only checked at the ASCII/LDH level here; the IDNA
       // punycode label rules need a Unicode database.
       "hostname",
-      // Full RFC 3986 authority grammar (userinfo, ports, IP-literals) is a
-      // separate piece of work; the current check is a character-level gate.
-      "uri",
-      "uri-reference",
-      // ECMAScript regex corners std::regex does not implement.
-      "ecmascript-regex",
-      "non-bmp-regex",
       // RFC 6570 URI Template validation is a separate grammar.
       "uri-template",
+      // This suite revision expects unknown formats to be ignored even when
+      // format assertions are enabled. JSON Schema 2020-12 requires an unknown
+      // asserted format to fail, which the unit tests cover directly.
+      "unknown",
   };
   return kOutOfScope.count(test_case.file) != 0;
 }
@@ -320,14 +317,9 @@ TEST_P(ConformanceTest, validates) {
   const auto compiled = oascpp::schema::Schema::compile(schema_document, compile_options);
   ASSERT_TRUE(compiled.has_value()) << "compile failed: " << compiled.error().message;
 
-  oascpp::schema::ValidationOptions options;
-  options.pattern_matcher = oascpp::schema::make_std_regex_matcher();
-  // The checker is always available; whether `format` asserts is decided by the
-  // caller's option and by the dialect's format-assertion vocabulary.
-  options.format_checker = oascpp::schema::make_default_format_checker(oascpp::schema::is_valid_std_regex);
-  if (test_case.type == SuiteType::optional_format) {
-    options.format_assertion = true;
-  }
+  oascpp::schema::ValidationOptions options =
+      oascpp::schema::make_ecma_262_validation_options(compiled.value().compiled());
+  options.format_assertion = test_case.type == SuiteType::optional_format;
 
   const oascpp::ValidationResult result = compiled.value().validate(instance_document.root(), options);
   if (result.ok() != test_case.valid) {

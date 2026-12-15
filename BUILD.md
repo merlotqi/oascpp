@@ -15,6 +15,8 @@ targets; tests, examples, conformance checks, and benchmarks are optional.
 - Optional installed packages used by adapter tests:
   - `nlohmann_json`;
   - `yaml-cpp`.
+  - Set `OASCPP_REQUIRE_ADAPTERS=ON` to fetch pinned versions when those packages
+    are unavailable and fail configuration unless both real adapters can build.
 
 An installed package or a local checkout can satisfy these dependencies, so
 network access is not mandatory after the dependencies are available.
@@ -45,6 +47,7 @@ cmake --build build-lib -j4
 | `OASCPP_ENABLE_WARNINGS` | `ON` | Enable strict compiler warnings |
 | `OASCPP_ENABLE_SANITIZERS` | `OFF` | Add ASan/UBSan flags to `oascpp` and its consumers |
 | `OASCPP_BUILD_TESTS` | `ON` | Build `oascpp_tests` and register CTest targets |
+| `OASCPP_REQUIRE_ADAPTERS` | `OFF` | Fetch and require nlohmann/json and yaml-cpp for tests |
 | `OASCPP_BUILD_CONFORMANCE_TESTS` | `OFF` | Build the official JSON Schema conformance runner |
 | `OASCPP_CONFORMANCE_SUITE_DIR` | empty | Use an existing JSON Schema Test Suite checkout |
 | `OASCPP_BUILD_EXAMPLES` | `ON` | Build the example runners |
@@ -66,7 +69,8 @@ different option sets.
 | `oascpp_example_user_registration` | Validate-and-decode example runner |
 | `oascpp_example_runtime_bindings` | One struct decoded through two runtime `Bindings` field maps |
 | `oascpp_conformance_tests` | Optional official `draft2020-12` runner |
-| `oascpp_benchmarks` | Optional micro-benchmark executable |
+| `oascpp_benchmarks` | Optional validation/decode micro-benchmark executable |
+| `oascpp_regex_benchmarks` | Optional regex-engine benchmark executable |
 
 Example tests are registered only when both `OASCPP_BUILD_EXAMPLES=ON` and
 `OASCPP_BUILD_TESTS=ON`.
@@ -132,8 +136,10 @@ cmake -S . -B build-conformance \
 
 The runner pins the last upstream revision that still ships the classic
 `tests/draft2020-12/` layout. Every required file must pass with no skips.
-Optional suites also run; out-of-scope cases are listed as explicit, documented
-`GTEST_SKIP` entries. Individual cases can be isolated with GoogleTest filters:
+Optional suites also run, including `ecmascript-regex` and `non-bmp-regex`,
+which exercise the built-in ECMA-262 engine. Out-of-scope cases are listed as
+explicit, documented `GTEST_SKIP` entries. Individual cases can be isolated with
+GoogleTest filters:
 
 ```sh
 ./build-conformance/tests/oascpp_conformance_tests \
@@ -142,9 +148,15 @@ Optional suites also run; out-of-scope cases are listed as explicit, documented
 
 ## Benchmarks
 
-The optional Google Benchmark suite measures validation and decode hot paths,
-including flag-mode validation, large-object property lookup, runtime
+Two optional Google Benchmark executables are built when
+`OASCPP_BUILD_BENCHMARKS=ON`. `oascpp_benchmarks` measures validation and decode
+hot paths, including flag-mode validation, large-object property lookup, runtime
 `Bindings` vs. compile-time `oascpp::decode<T>`, and OpenAPI validate-and-decode.
+`oascpp_regex_benchmarks` isolates regex costs — table construction, direct
+matching, whole-schema validation, threaded validation, Unicode property
+classes, and pathological patterns — and pairs `BM_Ecma262*` rows with `BM_Std*`
+rows wherever both engines can express the pattern. The `std::regex` rows are
+baselines only; that engine is opt-in and deprecated for new code.
 
 ```sh
 cmake -S . -B build-release \
@@ -152,8 +164,9 @@ cmake -S . -B build-release \
   -DOASCPP_BUILD_TESTS=OFF \
   -DOASCPP_BUILD_EXAMPLES=OFF \
   -DOASCPP_BUILD_BENCHMARKS=ON
-cmake --build build-release --target oascpp_benchmarks -j4
+cmake --build build-release --target oascpp_benchmarks oascpp_regex_benchmarks -j4
 ./build-release/benchmarks/oascpp_benchmarks
+./build-release/benchmarks/oascpp_regex_benchmarks
 ```
 
 CMake uses an installed `benchmark` package when available; otherwise it fetches
@@ -162,8 +175,12 @@ example:
 
 ```sh
 ./build-release/benchmarks/oascpp_benchmarks --benchmark_filter=BM_Decode
-./build-release/benchmarks/oascpp_benchmarks --benchmark_format=json
+./build-release/benchmarks/oascpp_regex_benchmarks --benchmark_filter=BM_Ecma262PrecompiledThreads
+./build-release/benchmarks/oascpp_regex_benchmarks --benchmark_format=json
 ```
+
+Counterparts that name both engines can be filtered together, e.g.
+`--benchmark_filter='BM_.*CatastrophicFair'`.
 
 ## Fuzzing
 
@@ -178,7 +195,7 @@ cmake -S . -B build-fuzz \
   -DOASCPP_BUILD_EXAMPLES=OFF \
   -DOASCPP_BUILD_FUZZERS=ON \
   -DOASCPP_ENABLE_SANITIZERS=ON
-cmake --build build-fuzz --target oascpp_fuzz_schema -j4
+cmake --build build-fuzz --target oascpp_fuzz_schema oascpp_fuzz_regex -j4
 ./build-fuzz/fuzz/oascpp_fuzz_schema -max_total_time=60 \
   build-fuzz/corpus/schema fuzz/corpus/schema
 ```
@@ -216,7 +233,7 @@ fuzzing run replays the inputs instead of treating the flag as a file name.
 | `oascpp_fuzz_openapi` | JSON → OpenAPI 3.0/3.1/3.2 compile → lookup → target validation |
 
 Seed inputs live in `fuzz/corpus/<target>/`. They are excluded from the prettier
-check because some are deliberately malformed. CI runs all three harnesses; see
+check because some are deliberately malformed. CI runs all four harnesses; see
 [CI.md](CI.md).
 
 ## Sanitizers

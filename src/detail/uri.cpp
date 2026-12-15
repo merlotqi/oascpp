@@ -8,20 +8,25 @@
  * a whole reference, because decoding a path before splitting it would turn an
  * encoded '/' into a separator.
  *
- * canonical_uri() is a registry-key helper, not RFC normalisation: it strips the
- * fragment and nothing else. Scheme and authority case folding is left alone, so
- * two spellings of the same host remain two registry keys.
+ * canonical_uri() is a registry-key helper: it strips the fragment, folds the
+ * scheme and host to ASCII lower case, and removes the default port for HTTP and
+ * HTTPS. It does not perform broader RFC syntax or path normalisation.
  */
 
 #include "uri.hpp"
 
 #include <cstddef>
+#include <utility>
 
 namespace oascpp::detail {
 namespace {
 
 [[nodiscard]] bool is_alpha(char character) noexcept {
   return (character >= 'a' && character <= 'z') || (character >= 'A' && character <= 'Z');
+}
+
+[[nodiscard]] char tolower_ascii(char character) noexcept {
+  return (character >= 'A' && character <= 'Z') ? static_cast<char>(character - 'A' + 'a') : character;
 }
 
 [[nodiscard]] bool is_scheme_char(char character) noexcept {
@@ -233,10 +238,60 @@ std::string resolve_uri(std::string_view base, std::string_view reference) {
 }
 
 std::string canonical_uri(std::string_view uri) {
-  // Registry keys and document URIs never carry a fragment; the fragment is a
-  // pointer into the document and is resolved separately.
-  const std::size_t hash = uri.find('#');
-  return std::string(uri.substr(0, hash == std::string_view::npos ? uri.size() : hash));
+  ParsedUri parsed = parse_uri(uri);
+  parsed.has_fragment = false;
+  parsed.fragment.clear();
+
+  for (char& character : parsed.scheme) {
+    character = tolower_ascii(character);
+  }
+  if (parsed.has_authority) {
+    std::string_view authority = parsed.authority;
+    std::string userinfo;
+    const std::size_t at = authority.rfind('@');
+    if (at != std::string_view::npos) {
+      userinfo.assign(authority.substr(0, at + 1));
+      authority.remove_prefix(at + 1);
+    }
+
+    std::string host;
+    std::string port;
+    bool has_port = false;
+    if (!authority.empty() && authority.front() == '[') {
+      const std::size_t close = authority.find(']');
+      if (close != std::string_view::npos) {
+        host.assign(authority.substr(0, close + 1));
+        const std::string_view tail = authority.substr(close + 1);
+        if (!tail.empty() && tail.front() == ':') {
+          has_port = true;
+          port.assign(tail.substr(1));
+        }
+      } else {
+        host.assign(authority);
+      }
+    } else {
+      const std::size_t colon = authority.rfind(':');
+      if (colon == std::string_view::npos) {
+        host.assign(authority);
+      } else {
+        host.assign(authority.substr(0, colon));
+        has_port = true;
+        port.assign(authority.substr(colon + 1));
+      }
+    }
+    for (char& character : host) {
+      character = tolower_ascii(character);
+    }
+    const bool default_port = (parsed.scheme == "http" && port == "80") ||
+                              (parsed.scheme == "https" && port == "443");
+    parsed.authority = std::move(userinfo);
+    parsed.authority += host;
+    if (has_port && !default_port) {
+      parsed.authority.push_back(':');
+      parsed.authority += port;
+    }
+  }
+  return recompose(parsed);
 }
 
 std::string_view uri_fragment(std::string_view uri) noexcept {

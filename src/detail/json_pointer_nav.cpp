@@ -19,6 +19,52 @@
 #include "uri.hpp"
 
 namespace oascpp::detail {
+namespace {
+
+[[nodiscard]] bool has_valid_percent_escapes(std::string_view value) noexcept {
+  for (std::size_t index = 0; index < value.size(); ++index) {
+    if (value[index] != '%') {
+      continue;
+    }
+    if (index + 2 >= value.size()) {
+      return false;
+    }
+    const auto is_hex = [](char character) {
+      return (character >= '0' && character <= '9') || (character >= 'a' && character <= 'f') ||
+             (character >= 'A' && character <= 'F');
+    };
+    if (!is_hex(value[index + 1]) || !is_hex(value[index + 2])) {
+      return false;
+    }
+    index += 2;
+  }
+  return true;
+}
+
+[[nodiscard]] bool decode_reference_token(std::string_view token, std::string& decoded) {
+  decoded.clear();
+  decoded.reserve(token.size());
+  for (std::size_t index = 0; index < token.size(); ++index) {
+    if (token[index] != '~') {
+      decoded.push_back(token[index]);
+      continue;
+    }
+    if (index + 1 >= token.size()) {
+      return false;
+    }
+    if (token[index + 1] == '0') {
+      decoded.push_back('~');
+    } else if (token[index + 1] == '1') {
+      decoded.push_back('/');
+    } else {
+      return false;
+    }
+    ++index;
+  }
+  return true;
+}
+
+}  // namespace
 
 ValueView descend_pointer(ValueView container, std::string_view token) noexcept {
   if (container.is_object()) {
@@ -62,9 +108,16 @@ ValueView resolve_pointer_fragment(ValueView root, std::string_view fragment) {
     if (end == std::string_view::npos) {
       end = fragment.size();
     }
+    const std::string_view encoded = fragment.substr(start, end - start);
+    if (!has_valid_percent_escapes(encoded)) {
+      return ValueView();
+    }
     // Percent-decoding comes first: '%2F' is a literal '/' inside a token, and
     // must not be split into a pointer separator before it is decoded.
-    const std::string token = unescape_pointer_token(percent_decode(fragment.substr(start, end - start)));
+    std::string token;
+    if (!decode_reference_token(percent_decode(encoded), token)) {
+      return ValueView();
+    }
     target = descend_pointer(target, token);
     if (!target.valid()) {
       return ValueView();

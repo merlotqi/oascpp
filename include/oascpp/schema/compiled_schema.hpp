@@ -18,9 +18,14 @@
 #include <string_view>
 #include <vector>
 
+namespace oascpp::regex::detail {
+class CompiledTable;
+}
+
 namespace oascpp::schema {
 
 class CompiledSchema;
+class CompiledEcma262RegexTable;
 struct TypeHint;
 
 /** @brief Instance type bits; a node with types == 0 constrains nothing. */
@@ -134,6 +139,13 @@ class CompiledSchema {
   [[nodiscard]] bool has_unevaluated_keywords() const noexcept { return has_unevaluated_keywords_; }
   [[nodiscard]] bool has_access_keywords() const noexcept { return has_access_keywords_; }
 
+  /**
+   * @brief Returns all unique regex patterns referenced by `pattern` and
+   *        `patternProperties` across every node in this graph, sorted and deduplicated.
+   * @note Returned views borrow from this graph's immutable text pool.
+   */
+  [[nodiscard]] std::vector<std::string_view> patterns() const;
+
   [[nodiscard]] std::uint16_t vocabularies() const noexcept { return vocabularies_; }
   [[nodiscard]] bool has_vocabulary(std::uint16_t bit) const noexcept { return (vocabularies_ & bit) != 0; }
 
@@ -170,8 +182,13 @@ class CompiledSchema {
   friend class SchemaCompiler;
   friend class SchemaCompileSession;
   friend class SchemaView;
+  friend class CompiledEcma262RegexTable;
   friend class detail::ValidationRun;
   friend struct detail::GraphAccess;
+
+  [[nodiscard]] std::shared_ptr<const regex::detail::CompiledTable> compiled_regex_table() const noexcept {
+    return regex_table_;
+  }
 
   [[nodiscard]] const detail::SchemaNode& node(SchemaId id) const noexcept { return nodes_[id]; }
   [[nodiscard]] const detail::SchemaResource& resource(ResourceId id) const noexcept { return resources_[id]; }
@@ -241,6 +258,7 @@ class CompiledSchema {
   std::vector<detail::AnnotationEntry> annotation_pool_;
   std::vector<DocumentRef> values_;
   std::vector<char> text_;
+  std::shared_ptr<const regex::detail::CompiledTable> regex_table_;
   bool has_unevaluated_keywords_ = false;
   bool has_access_keywords_ = false;
   std::uint16_t vocabularies_ = 0;

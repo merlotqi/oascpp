@@ -63,7 +63,7 @@ class Target {
    * @note When @p options.access_mode is AccessMode::none, this target's
    *       default_access_mode() is applied.
    */
-  [[nodiscard]] ValidationResult validate(ValueView instance, schema::ValidationOptions options) const;
+  [[nodiscard]] ValidationResult validate(ValueView instance, const schema::ValidationOptions& options) const;
 
   // Static binding decode<T> (uses BindingTraits<T> / oascpp::decode<T>, -fno-rtti safe).
   template <class T>
@@ -76,9 +76,9 @@ class Target {
   }
 
   template <class T>
-  [[nodiscard]] DecodeResult<T> decode(ValueView instance, schema::ValidationOptions validation_options,
+  [[nodiscard]] DecodeResult<T> decode(ValueView instance, const schema::ValidationOptions& validation_options,
                                        DecodeOptions decode_options = {}) const {
-    ValidationResult vr = validate(instance, std::move(validation_options));
+    ValidationResult vr = validate(instance, validation_options);
     if (!vr.ok()) {
       return DecodeResult<T>::from_diagnostics(std::move(vr));
     }
@@ -98,9 +98,9 @@ class Target {
 
   template <class T>
   [[nodiscard]] DecodeResult<T> decode(ValueView instance, const Bindings& bindings,
-                                       schema::ValidationOptions validation_options,
+                                       const schema::ValidationOptions& validation_options,
                                        DecodeOptions decode_options = {}) const {
-    ValidationResult vr = validate(instance, std::move(validation_options));
+    ValidationResult vr = validate(instance, validation_options);
     if (!vr.ok()) {
       return DecodeResult<T>::from_diagnostics(std::move(vr));
     }
