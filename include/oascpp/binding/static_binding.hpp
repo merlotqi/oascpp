@@ -48,6 +48,7 @@
 #include <cstddef>
 #include <limits>
 #include <oascpp/binding/detail/decode_helpers.hpp>
+#include <oascpp/binding/detail/standard_types.hpp>
 #include <oascpp/binding/detail/traits.hpp>
 #include <oascpp/binding/types.hpp>
 #include <oascpp/error.hpp>
@@ -432,6 +433,12 @@ bool static_decode_value(DecodeContext& context, ValueView input, T& output) {
     }
     output = std::move(res).value();
     return true;
+  } else if constexpr (is_bound_filesystem_path<T>) {
+    return decode_bound_filesystem_path(context, input, output);
+  } else if constexpr (is_bound_chrono_duration<T>) {
+    return decode_bound_duration(context, input, output);
+  } else if constexpr (is_bound_system_time_point<T>) {
+    return decode_bound_system_time_point(context, input, output);
   } else if constexpr (std::is_same_v<T, bool>) {
     if (!input.is_boolean()) {
       return context.report(oascpp::schema::SchemaError::type_mismatch, "expected a boolean", input, "boolean");

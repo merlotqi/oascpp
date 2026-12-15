@@ -55,6 +55,7 @@
 #include <limits>
 #include <memory>
 #include <oascpp/binding/detail/decode_helpers.hpp>
+#include <oascpp/binding/detail/standard_types.hpp>
 #include <oascpp/binding/detail/traits.hpp>
 #include <oascpp/binding/types.hpp>
 #include <oascpp/error.hpp>
@@ -487,7 +488,9 @@ class Bindings {
       if (custom_decoders_.find(typeid(T)) != custom_decoders_.end()) {
         return Result<void>{};
       }
-      if constexpr (std::is_same_v<T, bool> || std::is_arithmetic_v<T> || std::is_same_v<T, std::string>) {
+      if constexpr (std::is_same_v<T, bool> || std::is_arithmetic_v<T> || std::is_same_v<T, std::string> ||
+                    detail::is_bound_filesystem_path<T> || detail::is_bound_chrono_duration<T> ||
+                    detail::is_bound_system_time_point<T>) {
         return Result<void>{};
       } else if constexpr (detail::is_bound_vector<T>) {
         return verify_type<typename T::value_type>(visited);
@@ -609,7 +612,13 @@ class Bindings {
       if (custom != custom_decoders_.end()) {
         return custom->second(*this, context, input, std::addressof(output));
       }
-      if constexpr (std::is_same_v<T, bool>) {
+      if constexpr (detail::is_bound_filesystem_path<T>) {
+        return detail::decode_bound_filesystem_path(context, input, output);
+      } else if constexpr (detail::is_bound_chrono_duration<T>) {
+        return detail::decode_bound_duration(context, input, output);
+      } else if constexpr (detail::is_bound_system_time_point<T>) {
+        return detail::decode_bound_system_time_point(context, input, output);
+      } else if constexpr (std::is_same_v<T, bool>) {
         if (!input.is_boolean()) {
           return context.report(oascpp::schema::SchemaError::type_mismatch, "expected a boolean", input, "boolean");
         }

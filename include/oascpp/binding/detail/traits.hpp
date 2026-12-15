@@ -28,6 +28,8 @@
 
 #pragma once
 
+#include <chrono>
+#include <filesystem>
 #include <map>
 #include <oascpp/binding/types.hpp>
 #include <optional>
@@ -97,6 +99,19 @@ inline constexpr bool is_variant_default<VariantDefault<Alt>> = true;
 template <class T>
 inline constexpr bool is_static_variant_case = is_variant_case<T>;
 
+// Standard-library value types decoded directly by both binding implementations.
+template <class T>
+inline constexpr bool is_bound_filesystem_path = std::is_same_v<T, std::filesystem::path>;
+
+template <class T>
+inline constexpr bool is_bound_chrono_duration = false;
+
+template <class Rep, class Period>
+inline constexpr bool is_bound_chrono_duration<std::chrono::duration<Rep, Period>> = true;
+
+template <class T>
+inline constexpr bool is_bound_system_time_point = std::is_same_v<T, std::chrono::system_clock::time_point>;
+
 // True when decoding an already-present value of type T may descend into child
 // object fields that could consult `context.current_schema` (e.g. for `default`
 // fallback). Scalar types (and containers of scalars) never inspect child schemas.
@@ -109,7 +124,8 @@ inline constexpr bool is_static_variant_case = is_variant_case<T>;
 template <class T>
 struct needs_child_schema_impl {
   static constexpr bool value =
-      !(std::is_same_v<T, bool> || std::is_arithmetic_v<T> || std::is_same_v<T, std::string> || std::is_enum_v<T>);
+      !(std::is_same_v<T, bool> || std::is_arithmetic_v<T> || std::is_same_v<T, std::string> || std::is_enum_v<T> ||
+        is_bound_filesystem_path<T> || is_bound_chrono_duration<T> || is_bound_system_time_point<T>);
 };
 
 template <class T>

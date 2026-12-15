@@ -90,6 +90,11 @@ Pre-alpha, library version **0.9.0**.
   compatible, direct `oascpp::decode<T>()`.
 - Unified `field()` and `variant_case()` descriptors shared by both runtime and
   static bindings.
+- Built-in standard value decoding for `std::filesystem::path` (UTF-8 JSON
+  string, lexical conversion only), `std::chrono::duration` (numeric count in
+  the duration's native period), and `std::chrono::system_clock::time_point`
+  (RFC 3339 date-time string normalized to UTC). These work directly in fields
+  and containers without custom registration.
 - Schema-aware missing-property fallback from compiled `default` annotations.
 - `DecodeResult<T>` carries either the decoded value or `ValidationResult`
   diagnostics (`error()` / `diagnostics()`), with `operator->`, `operator*`,

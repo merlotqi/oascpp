@@ -1,6 +1,8 @@
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <cstdint>
+#include <filesystem>
 #include <map>
 #include <oascpp/binding.hpp>
 #include <oascpp/openapi/openapi.hpp>
@@ -56,6 +58,23 @@ struct CustomTag {
 struct TaggedItem {
   CustomTag primary;
   std::optional<CustomTag> secondary;
+};
+
+using SystemClock = std::chrono::system_clock;
+
+struct StandardTypesHolder {
+  std::filesystem::path config_path;
+  std::chrono::milliseconds timeout{0};
+  std::chrono::duration<double> scale{0.0};
+  SystemClock::time_point created_at;
+  std::optional<std::filesystem::path> fallback_path;
+  std::vector<std::chrono::seconds> intervals;
+};
+
+struct StandardErrorHolder {
+  std::filesystem::path config_path;
+  std::chrono::milliseconds timeout{0};
+  SystemClock::time_point when;
 };
 
 struct Cat {
@@ -182,6 +201,19 @@ struct oascpp::BindingTraits<static_binding_test::CustomTag> {
 OASCPP_STATIC_BIND(static_binding_test::TaggedItem,
                    oascpp::static_field("primary", &static_binding_test::TaggedItem::primary),
                    oascpp::static_field("secondary", &static_binding_test::TaggedItem::secondary));
+
+OASCPP_STATIC_BIND(static_binding_test::StandardTypesHolder,
+                   oascpp::static_field("config_path", &static_binding_test::StandardTypesHolder::config_path),
+                   oascpp::static_field("timeout_ms", &static_binding_test::StandardTypesHolder::timeout),
+                   oascpp::static_field("scale", &static_binding_test::StandardTypesHolder::scale),
+                   oascpp::static_field("created_at", &static_binding_test::StandardTypesHolder::created_at),
+                   oascpp::static_field("fallback_path", &static_binding_test::StandardTypesHolder::fallback_path),
+                   oascpp::static_field("intervals", &static_binding_test::StandardTypesHolder::intervals));
+
+OASCPP_STATIC_BIND(static_binding_test::StandardErrorHolder,
+                   oascpp::static_field("path", &static_binding_test::StandardErrorHolder::config_path),
+                   oascpp::static_field("timeout", &static_binding_test::StandardErrorHolder::timeout),
+                   oascpp::static_field("when", &static_binding_test::StandardErrorHolder::when));
 
 OASCPP_STATIC_BIND(static_binding_test::Cat, oascpp::static_field("name", &static_binding_test::Cat::name),
                    oascpp::static_field("lives", &static_binding_test::Cat::lives));
@@ -821,6 +853,48 @@ TEST(StaticBinding, unified_field_and_variant_case_work_with_static_macros) {
   ASSERT_TRUE(beta_res.has_value());
   ASSERT_TRUE(std::holds_alternative<UnifiedBeta>(beta_res.value()));
   EXPECT_TRUE(std::get<UnifiedBeta>(beta_res.value()).flag);
+}
+
+TEST(StaticBinding, decodes_filesystem_paths_and_chrono_values) {
+  const auto document = make_document(Json::object({
+      {"config_path", "config/runtime.json"},
+      {"timeout_ms", 1500},
+      {"scale", 1.25},
+      {"created_at", "2024-01-02T03:04:05.123456789Z"},
+      {"fallback_path", "config/fallback.json"},
+      {"intervals", Json::array({2, 3})},
+  }));
+  const auto decoded = oascpp::decode<static_binding_test::StandardTypesHolder>(document.root());
+  ASSERT_TRUE(decoded.has_value());
+  EXPECT_EQ(decoded.value().config_path.generic_string(), "config/runtime.json");
+  EXPECT_EQ(decoded.value().timeout.count(), 1500);
+  EXPECT_DOUBLE_EQ(decoded.value().scale.count(), 1.25);
+  EXPECT_EQ(decoded.value().created_at.time_since_epoch(),
+            std::chrono::duration_cast<SystemClock::duration>(std::chrono::seconds(1704164645)) +
+                std::chrono::duration_cast<SystemClock::duration>(std::chrono::nanoseconds(123456789)));
+  ASSERT_TRUE(decoded.value().fallback_path.has_value());
+  EXPECT_EQ(decoded.value().fallback_path->generic_string(), "config/fallback.json");
+  ASSERT_EQ(decoded.value().intervals.size(), 2u);
+  EXPECT_EQ(decoded.value().intervals[0].count(), 2);
+  EXPECT_EQ(decoded.value().intervals[1].count(), 3);
+}
+
+TEST(StaticBinding, reports_standard_value_errors_at_field_paths) {
+  const auto invalid = make_document(Json::object({
+      {"path", 42},
+      {"timeout", "fast"},
+      {"when", "not-a-date-time"},
+  }));
+  const auto result = oascpp::decode<static_binding_test::StandardErrorHolder>(invalid.root());
+  ASSERT_FALSE(result.has_value());
+  const auto& errors = result.diagnostics().errors();
+  ASSERT_EQ(errors.size(), 3u);
+  EXPECT_EQ(errors[0].instance_path.to_string(), "/path");
+  EXPECT_EQ(errors[0].code, oascpp::schema::SchemaError::type_mismatch);
+  EXPECT_EQ(errors[1].instance_path.to_string(), "/timeout");
+  EXPECT_EQ(errors[1].code, oascpp::schema::SchemaError::type_mismatch);
+  EXPECT_EQ(errors[2].instance_path.to_string(), "/when");
+  EXPECT_EQ(errors[2].code, oascpp::CoreError::invalid_value);
 }
 
 }  // namespace
