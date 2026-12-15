@@ -35,7 +35,7 @@ if(OASCPP_REQUIRE_ADAPTERS AND NOT yaml-cpp_FOUND)
   FetchContent_Declare(
     yaml-cpp
     GIT_REPOSITORY https://github.com/jbeder/yaml-cpp.git
-    GIT_TAG 0.8.0
+    GIT_TAG 0.9.0
     GIT_SHALLOW TRUE)
   FetchContent_MakeAvailable(yaml-cpp)
 endif()
@@ -69,6 +69,10 @@ function(oascpp_add_unit_test target)
     target_compile_options(${target} PRIVATE /W4)
   else()
     target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)
+  endif()
+
+  if(OASCPP_ENABLE_SANITIZERS)
+    target_compile_definitions(${target} PRIVATE OASCPP_TESTS_SANITIZERS_ENABLED=1)
   endif()
 
   if(OASCPP_NLOHMANN_JSON_TARGET)

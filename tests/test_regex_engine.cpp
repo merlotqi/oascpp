@@ -321,6 +321,14 @@ TEST(OascppRegexEngine, pathological_patterns_stay_sub_millisecond_per_kilobyte)
   const std::string failing(64u * 1024u, 'a');
   std::string with_tail = failing;
   with_tail.push_back('!');
+#if defined(OASCPP_TESTS_SANITIZERS_ENABLED)
+  // Sanitizer instrumentation and unoptimized builds carry a large constant
+  // factor. Keep a bounded upper limit without treating that overhead as a
+  // regex performance regression; benchmarks measure the optimized build.
+  constexpr std::int64_t time_limit_ms = 5000;
+#else
+  constexpr std::int64_t time_limit_ms = 250;
+#endif
   // ([a-zA-Z]+)*$ is absent here on purpose: being nullable it legitimately matches the
   // empty string at the end of any text, which is what ECMA-262 specifies.
   for (const std::string_view pattern : {"(a+)+$", "(a|aa)+$", "a+$", "^(a*)*$", "^(a|aa)*$"}) {
@@ -330,7 +338,7 @@ TEST(OascppRegexEngine, pathological_patterns_stay_sub_millisecond_per_kilobyte)
     EXPECT_FALSE(regex_search(compiled.program, with_tail)) << "pattern: " << pattern;
     const auto elapsed = std::chrono::steady_clock::now() - start;
     const auto milliseconds = std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count();
-    EXPECT_LT(milliseconds, 250) << "pattern: " << pattern << " took " << milliseconds << " ms";
+    EXPECT_LT(milliseconds, time_limit_ms) << "pattern: " << pattern << " took " << milliseconds << " ms";
   }
   EXPECT_TRUE(matches("(a|aa)+$", failing));
   EXPECT_TRUE(matches("([a-zA-Z]+)*$", with_tail));
