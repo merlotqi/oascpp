@@ -5,17 +5,6 @@
 
 #pragma once
 
-#include <cstddef>
-#include <cstdint>
-#include <exception>
-#include <string_view>
-#include <utility>
-
-#include "oascpp/document_builder.hpp"
-#include "oascpp/error.hpp"
-#include "oascpp/result.hpp"
-#include "oascpp/value.hpp"
-
 #if defined(__has_include)
 #if __has_include(<nlohmann/json.hpp>)
 #define OASCPP_HAS_NLOHMANN_JSON 1
@@ -28,13 +17,20 @@
 
 #if OASCPP_HAS_NLOHMANN_JSON
 
+#include <cstdint>
+#include <exception>
 #include <nlohmann/json.hpp>
+#include <string_view>
+#include <utility>
 
+#include "oascpp/document_builder.hpp"
+#include "oascpp/error.hpp"
 #include "oascpp/openapi/document.hpp"
+#include "oascpp/result.hpp"
 #include "oascpp/schema/schema.hpp"
+#include "oascpp/value.hpp"
 
-namespace oascpp {
-namespace adapters {
+namespace oascpp::adapters {
 namespace nlohmann_json {
 
 // Translates one backend value into arena nodes, recursively. Arrays and objects
@@ -122,7 +118,6 @@ inline Result<ParsedDocument> try_parse(std::string_view input) noexcept {
 }
 
 }  // namespace nlohmann_json
-}  // namespace adapters
-}  // namespace oascpp
+}  // namespace oascpp::adapters
 
 #endif  // OASCPP_HAS_NLOHMANN_JSON

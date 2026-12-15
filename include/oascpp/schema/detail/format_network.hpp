@@ -384,8 +384,7 @@ namespace oascpp::schema::detail {
   }
   std::string_view hier = value.substr(0, hash);
   const std::size_t question = hier.find('?');
-  const std::string_view query =
-      question == std::string_view::npos ? std::string_view() : hier.substr(question + 1);
+  const std::string_view query = question == std::string_view::npos ? std::string_view() : hier.substr(question + 1);
   if (question != std::string_view::npos) {
     hier = hier.substr(0, question);
   }
@@ -439,8 +438,7 @@ namespace oascpp::schema::detail {
   if (!valid_uri_component(hier, true, false) || !valid_uri_component(query, true, true)) {
     return false;
   }
-  if (hash != std::string_view::npos &&
-      !valid_uri_component(value.substr(hash + 1), true, true)) {
+  if (hash != std::string_view::npos && !valid_uri_component(value.substr(hash + 1), true, true)) {
     return false;
   }
   return true;

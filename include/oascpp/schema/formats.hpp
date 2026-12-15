@@ -70,7 +70,8 @@ namespace detail {
     return false;
   }
   const NumberView number = value.as_number();
-  return !number.is_unsigned || number.as_unsigned <= static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max());
+  return !number.is_unsigned ||
+         number.as_unsigned <= static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max());
 }
 
 [[nodiscard]] inline FormatResult evaluate_string_format(std::string_view format, std::string_view value,
@@ -141,8 +142,7 @@ namespace detail {
  * @note Pass regex::is_valid_ecma_262 from oascpp/regex/ecma_262.hpp for the
  *       `regex` format. Without it, that format is unsupported rather than valid.
  */
-[[nodiscard]] inline FormatEvaluator make_default_format_evaluator(
-    RegexValidator regex_validator = RegexValidator()) {
+[[nodiscard]] inline FormatEvaluator make_default_format_evaluator(RegexValidator regex_validator = RegexValidator()) {
   return [regex_validator = std::move(regex_validator)](std::string_view format, ValueView value) {
     if (value.is_string()) {
       return detail::evaluate_string_format(format, value.as_string(), regex_validator);

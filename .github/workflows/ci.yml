@@ -72,8 +72,8 @@ jobs:
       - name: Run conformance suite
         run: ctest --test-dir build -R oascpp_conformance_tests --output-on-failure
 
-  adapters:
-    name: adapters-real-dependencies
+  optional-dependencies:
+    name: optional-dependencies-real
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
@@ -85,16 +85,14 @@ jobs:
           -DCMAKE_BUILD_TYPE=Debug
           -DCMAKE_POLICY_VERSION_MINIMUM=3.5
           -DOASCPP_BUILD_TESTS=ON
-          -DOASCPP_BUILD_EXAMPLES=OFF
-          -DOASCPP_REQUIRE_ADAPTERS=ON
+          -DOASCPP_BUILD_EXAMPLES=ON
+          -DOASCPP_REQUIRE_OPTIONAL_DEPS=ON
 
-      - name: Build adapter tests
-        run: >-
-          cmake --build build --parallel 4 --target
-          oascpp_tests_nlohmann_json oascpp_tests_yaml_cpp
+      - name: Build tests and examples
+        run: cmake --build build --parallel 4
 
-      - name: Run adapter tests
-        run: ctest --test-dir build -R 'oascpp_tests_(nlohmann_json|yaml_cpp)' --output-on-failure
+      - name: Run tests and examples
+        run: ctest --test-dir build --output-on-failure
 
   sanitizers:
     name: asan-ubsan

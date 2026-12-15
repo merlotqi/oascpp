@@ -31,6 +31,7 @@
 #include <chrono>
 #include <filesystem>
 #include <map>
+#include <oascpp/binding/codec.hpp>
 #include <oascpp/binding/types.hpp>
 #include <optional>
 #include <string>
@@ -124,8 +125,11 @@ inline constexpr bool is_bound_system_time_point = std::is_same_v<T, std::chrono
 template <class T>
 struct needs_child_schema_impl {
   static constexpr bool value =
-      !(std::is_same_v<T, bool> || std::is_arithmetic_v<T> || std::is_same_v<T, std::string> || std::is_enum_v<T> ||
-        is_bound_filesystem_path<T> || is_bound_chrono_duration<T> || is_bound_system_time_point<T>);
+      has_binding_value_codec<T>
+          ? codec_needs_child_schema<T>
+          : !(std::is_same_v<T, bool> || std::is_arithmetic_v<T> || std::is_same_v<T, std::string> ||
+              std::is_enum_v<T> || is_bound_filesystem_path<T> || is_bound_chrono_duration<T> ||
+              is_bound_system_time_point<T>);
 };
 
 template <class T>

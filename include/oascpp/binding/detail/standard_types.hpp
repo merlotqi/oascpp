@@ -18,7 +18,6 @@
 #include <oascpp/binding/detail/decode_helpers.hpp>
 #include <oascpp/binding/detail/traits.hpp>
 #include <oascpp/value.hpp>
-#include <string>
 #include <string_view>
 #include <type_traits>
 

@@ -13,49 +13,9 @@ FetchContent_Declare(
   GIT_SHALLOW TRUE)
 FetchContent_MakeAvailable(googletest)
 
-# Optional adapters. OASCPP_REQUIRE_ADAPTERS turns these into required test
-# dependencies and fetches pinned versions when the packages are not installed.
-find_package(nlohmann_json QUIET)
-find_package(yaml-cpp QUIET)
-
-if(OASCPP_REQUIRE_ADAPTERS AND NOT nlohmann_json_FOUND)
-  FetchContent_Declare(
-    nlohmann_json
-    GIT_REPOSITORY https://github.com/nlohmann/json.git
-    GIT_TAG v3.11.3
-    GIT_SHALLOW TRUE)
-  FetchContent_MakeAvailable(nlohmann_json)
-endif()
-
-if(OASCPP_REQUIRE_ADAPTERS AND NOT yaml-cpp_FOUND)
-  set(YAML_CPP_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-  set(YAML_CPP_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
-  set(YAML_CPP_BUILD_CONTRIB OFF CACHE BOOL "" FORCE)
-  set(YAML_CPP_INSTALL OFF CACHE BOOL "" FORCE)
-  FetchContent_Declare(
-    yaml-cpp
-    GIT_REPOSITORY https://github.com/jbeder/yaml-cpp.git
-    GIT_TAG yaml-cpp-0.9.0
-    GIT_SHALLOW TRUE)
-  FetchContent_MakeAvailable(yaml-cpp)
-endif()
-
-set(OASCPP_NLOHMANN_JSON_TARGET "")
-if(TARGET nlohmann_json::nlohmann_json)
-  set(OASCPP_NLOHMANN_JSON_TARGET nlohmann_json::nlohmann_json)
-endif()
-
-set(OASCPP_YAML_CPP_TARGET "")
-if(TARGET yaml-cpp::yaml-cpp)
-  set(OASCPP_YAML_CPP_TARGET yaml-cpp::yaml-cpp)
-elseif(TARGET yaml-cpp)
-  set(OASCPP_YAML_CPP_TARGET yaml-cpp)
-endif()
-
-if(OASCPP_REQUIRE_ADAPTERS AND (NOT OASCPP_NLOHMANN_JSON_TARGET OR NOT OASCPP_YAML_CPP_TARGET))
-  message(FATAL_ERROR
-    "OASCPP_REQUIRE_ADAPTERS is ON, but nlohmann/json or yaml-cpp could not be configured")
-endif()
+# Optional third-party targets are resolved once by the top-level CMakeLists.
+# Adapter tests compile to placeholder checks when their optional target is
+# absent; Eigen and GLM tests are only registered when their target exists.
 
 # One executable and one CTest entry per test source. Adding a case only needs a
 # new oascpp_add_unit_test() line below; nothing else in this file changes.
@@ -90,6 +50,15 @@ set(OASCPP_UNIT_TEST_TARGETS)
 
 oascpp_add_unit_test(oascpp_tests_binding test_binding.cpp binding_fixture.cpp)
 oascpp_add_unit_test(oascpp_tests_static_binding test_static_binding.cpp)
+oascpp_add_unit_test(oascpp_tests_binding_codec test_binding_codec.cpp allocation_counter.cpp)
+if(OASCPP_EIGEN_TARGET)
+  oascpp_add_unit_test(oascpp_tests_binding_eigen test_binding_eigen.cpp allocation_counter.cpp)
+  target_link_libraries(oascpp_tests_binding_eigen PRIVATE ${OASCPP_EIGEN_TARGET})
+endif()
+if(OASCPP_GLM_TARGET)
+  oascpp_add_unit_test(oascpp_tests_binding_glm test_binding_glm.cpp allocation_counter.cpp)
+  target_link_libraries(oascpp_tests_binding_glm PRIVATE ${OASCPP_GLM_TARGET})
+endif()
 oascpp_add_unit_test(oascpp_tests_value test_value.cpp)
 oascpp_add_unit_test(oascpp_tests_json_pointer test_json_pointer.cpp)
 oascpp_add_unit_test(oascpp_tests_error test_error.cpp)
@@ -116,14 +85,8 @@ oascpp_add_unit_test(oascpp_tests_openapi_3_2 test_openapi_3_2.cpp)
 add_custom_target(oascpp_tests DEPENDS ${OASCPP_UNIT_TEST_TARGETS})
 
 if(OASCPP_BUILD_CONFORMANCE_TESTS)
-  find_package(nlohmann_json QUIET)
-  if(NOT nlohmann_json_FOUND)
-    FetchContent_Declare(
-      nlohmann_json
-      GIT_REPOSITORY https://github.com/nlohmann/json.git
-      GIT_TAG v3.11.3
-      GIT_SHALLOW TRUE)
-    FetchContent_MakeAvailable(nlohmann_json)
+  if(NOT OASCPP_NLOHMANN_JSON_TARGET)
+    message(FATAL_ERROR "OASCPP_BUILD_CONFORMANCE_TESTS requires nlohmann/json")
   endif()
 
   if(OASCPP_CONFORMANCE_SUITE_DIR)
@@ -145,7 +108,7 @@ if(OASCPP_BUILD_CONFORMANCE_TESTS)
   target_link_libraries(oascpp_conformance_tests PRIVATE
     oascpp::oascpp
     GTest::gtest
-    nlohmann_json::nlohmann_json)
+    ${OASCPP_NLOHMANN_JSON_TARGET})
   target_compile_definitions(oascpp_conformance_tests PRIVATE
     OASCPP_CONFORMANCE_SUITE_DIR="${OASCPP_CONFORMANCE_SUITE_ROOT}"
     OASCPP_METASCHEMA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/metaschema")

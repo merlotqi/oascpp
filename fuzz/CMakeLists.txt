@@ -31,17 +31,10 @@ else()
   endif()
 endif()
 
-# The JSON-backed harnesses need a parser. Reuse an installed package, otherwise
-# fetch the same pinned version the conformance runner uses.
-find_package(nlohmann_json QUIET)
-if(NOT nlohmann_json_FOUND)
-  include(FetchContent)
-  FetchContent_Declare(
-    nlohmann_json
-    GIT_REPOSITORY https://github.com/nlohmann/json.git
-    GIT_TAG v3.11.3
-    GIT_SHALLOW TRUE)
-  FetchContent_MakeAvailable(nlohmann_json)
+# The JSON-backed harnesses need a parser. The top-level build resolves this
+# target once for tests, examples, conformance, and fuzzers.
+if(NOT OASCPP_NLOHMANN_JSON_TARGET)
+  message(FATAL_ERROR "nlohmann/json is required to build fuzzers but was not configured")
 endif()
 
 function(oascpp_add_fuzz_target name)
@@ -64,5 +57,5 @@ oascpp_add_fuzz_target(fuzz_schema)
 oascpp_add_fuzz_target(fuzz_openapi)
 oascpp_add_fuzz_target(fuzz_regex)
 
-target_link_libraries(oascpp_fuzz_schema PRIVATE nlohmann_json::nlohmann_json)
-target_link_libraries(oascpp_fuzz_openapi PRIVATE nlohmann_json::nlohmann_json)
+target_link_libraries(oascpp_fuzz_schema PRIVATE ${OASCPP_NLOHMANN_JSON_TARGET})
+target_link_libraries(oascpp_fuzz_openapi PRIVATE ${OASCPP_NLOHMANN_JSON_TARGET})

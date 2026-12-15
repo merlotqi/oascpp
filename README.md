@@ -6,8 +6,8 @@
 
 The core has zero third-party dependencies. JSON and YAML parsers are optional,
 self-detecting header adapters that translate their DOM into
-`oascpp::ParsedDocument`; everything above that point works on parser-independent
-`oascpp::ValueView`.
+`oascpp::ParsedDocument`; Eigen and GLM bindings are likewise optional. Everything
+above that point works on parser-independent `oascpp::ValueView`.
 
 ## Documentation
 
@@ -118,6 +118,15 @@ Pre-alpha, library version **0.9.0**.
   the duration's native period), and `std::chrono::system_clock::time_point`
   (RFC 3339 date-time string normalized to UTC). These work directly in fields
   and containers without custom registration.
+- Extensible value codecs for small stack values: compile-time
+  `BindingValueCodec<T>` specialisations and runtime `bind_inline_codec<T>()`,
+  `bind_fixed_array()`, and `bind_fixed_matrix()`. The structural guard bounds
+  target and scratch storage and rejects types with non-trivial destruction.
+- Optional Eigen and GLM integrations in
+  [`oascpp/binding/ext.hpp`](include/oascpp/binding/ext.hpp). They are enabled
+  automatically when `<Eigen/Core>` or `<glm/glm.hpp>` is on the include path,
+  and decode fixed-size vectors, matrices, and Eigen arrays without an
+  intermediate heap container.
 - Schema-aware missing-property fallback from compiled `default` annotations.
 - `DecodeResult<T>` carries either the decoded value or `ValidationResult`
   diagnostics (`error()` / `diagnostics()`), with `operator->`, `operator*`,
@@ -248,6 +257,13 @@ struct twice — camelCase names for the `Order` schema, snake_case names for
 `Bindings::verify<T>()` rejecting an incomplete registry at startup. A
 compile-time `BindingTraits<T>` specialisation cannot express this, because a
 type has exactly one field map.
+
+For a linear algebra endpoint, see
+[examples/request_linear_algebra](examples/request_linear_algebra). A frontend
+payload carries plain JSON arrays for a 3x3 matrix, a 3D translation vector, and
+a batch of 3D points. The C++ struct stores them as `Eigen::Matrix3d`,
+`Eigen::Vector3d`, and `std::vector<Eigen::Vector3d>`, and the endpoint computes
+the transformed points with Eigen.
 
 ### Pattern validation
 

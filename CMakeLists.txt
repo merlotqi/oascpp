@@ -72,27 +72,32 @@ if(OASCPP_ENABLE_SANITIZERS)
 endif()
 
 option(OASCPP_BUILD_TESTS "Build the oascpp test suite" ON)
-option(OASCPP_REQUIRE_ADAPTERS
-  "Require nlohmann/json and yaml-cpp when building tests; fetch them when unavailable" OFF)
+option(OASCPP_BUILD_EXAMPLES "Build the example programs" ON)
+option(OASCPP_REQUIRE_OPTIONAL_DEPS "Require optional dependencies for tests, examples, and fuzzers; fetch pinned versions when unavailable" OFF)
 option(OASCPP_BUILD_CONFORMANCE_TESTS "Build the official JSON Schema 2020-12 conformance test runner" OFF)
+option(OASCPP_BUILD_BENCHMARKS "Build oascpp micro-benchmarks" OFF)
+option(OASCPP_BUILD_FUZZERS "Build the libFuzzer harnesses" OFF)
+
 set(OASCPP_CONFORMANCE_SUITE_DIR "" CACHE PATH "Optional local path to JSON-Schema-Test-Suite")
+
+if(OASCPP_BUILD_TESTS OR OASCPP_BUILD_EXAMPLES OR OASCPP_BUILD_FUZZERS)
+  include(cmake/oascpp-optional-dependencies.cmake)
+  oascpp_resolve_optional_dependencies()
+endif()
 
 if(OASCPP_BUILD_TESTS)
   enable_testing()
   add_subdirectory(tests)
 endif()
 
-option(OASCPP_BUILD_EXAMPLES "Build the example programs" ON)
 if(OASCPP_BUILD_EXAMPLES)
   add_subdirectory(examples)
 endif()
 
-option(OASCPP_BUILD_BENCHMARKS "Build oascpp micro-benchmarks" OFF)
 if(OASCPP_BUILD_BENCHMARKS)
   add_subdirectory(benchmarks)
 endif()
 
-option(OASCPP_BUILD_FUZZERS "Build the libFuzzer harnesses" OFF)
 if(OASCPP_BUILD_FUZZERS)
   add_subdirectory(fuzz)
 endif()

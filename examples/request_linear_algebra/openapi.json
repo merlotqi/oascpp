@@ -1,0 +1,82 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "oascpp linear algebra request example",
+    "version": "1.0.0",
+    "description": "A frontend request sends plain JSON arrays describing an affine transform and a batch of 3D points. The C++ endpoint decodes them directly into Eigen matrices and vectors, applies the transform, and returns the computed points."
+  },
+  "jsonSchemaDialect": "https://spec.openapis.org/oas/3.1/dialect/base",
+  "paths": {
+    "/transform-points": {
+      "post": {
+        "operationId": "transformPoints",
+        "summary": "Apply an affine transform to a batch of 3D points",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/TransformRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The transformed points in the same order as the request.",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/TransformResponse" }
+              }
+            }
+          },
+          "400": { "description": "The request body failed validation." }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Vec3": {
+        "type": "array",
+        "description": "A 3D vector serialized as three JSON numbers.",
+        "minItems": 3,
+        "maxItems": 3,
+        "items": { "type": "number" }
+      },
+      "Mat3": {
+        "type": "array",
+        "description": "A 3x3 matrix serialized in row-major order as three arrays of three numbers.",
+        "minItems": 3,
+        "maxItems": 3,
+        "items": { "$ref": "#/components/schemas/Vec3" }
+      },
+      "TransformRequest": {
+        "type": "object",
+        "required": ["matrix", "translation", "points"],
+        "properties": {
+          "matrix": { "$ref": "#/components/schemas/Mat3" },
+          "translation": { "$ref": "#/components/schemas/Vec3" },
+          "points": {
+            "type": "array",
+            "description": "Batch of 3D points to transform.",
+            "minItems": 1,
+            "maxItems": 64,
+            "items": { "$ref": "#/components/schemas/Vec3" }
+          }
+        },
+        "additionalProperties": false
+      },
+      "TransformResponse": {
+        "type": "object",
+        "required": ["determinant", "points"],
+        "properties": {
+          "determinant": { "type": "number" },
+          "points": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/Vec3" }
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  }
+}
