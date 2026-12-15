@@ -1,11 +1,13 @@
 /**
  * @file validator_output.cpp
- * @brief Flat annotation log to the shallow Standard Output Format tree.
+ * @brief Flat annotation log to oascpp's shallow detailed output tree.
  *
  * The log is flat by construction, so this is a regrouping pass, not a tree
  * walk: diagnostics become the root's error children and annotations become its
- * annotation children. A fully nested 2020-12 output tree would need per-node
- * parent links that the evaluator deliberately does not keep.
+ * annotation children. This is a library-specific diagnostic representation,
+ * not the Standard Output Format's hierarchical detailed or verbose forms. A
+ * fully nested tree would need per-node parent links that the evaluator does
+ * not keep, and verbose output is not currently supported.
  */
 
 #include <utility>

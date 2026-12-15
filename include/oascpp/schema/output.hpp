@@ -1,12 +1,14 @@
 /**
  * @file output.hpp
- * @brief Annotation log and JSON Schema 2020-12 Standard Output Format surface.
+ * @brief Annotation log and oascpp's compact validation-output surface.
  *
  * Kept separate from error.hpp so ValidationResult stays usable by Bindings and
  * OpenAPI layers without pulling in DocumentRef, Annotation or OutputNode.
  *
  * The log itself is flat. `detailed` wraps those entries in one root OutputNode
- * with two child lists; it does not build a fully nested 2020-12 output tree.
+ * with two flat child lists. It is a library-specific diagnostic representation,
+ * not a conforming implementation of the 2020-12 Standard Output Format's
+ * hierarchical detailed or verbose representations.
  */
 
 #pragma once
@@ -28,7 +30,8 @@ namespace oascpp::schema {
  * @brief How much output the validation pass builds.
  * @note flag collects only what unevaluated* needs; basic is a flat list of
  *       every annotation and error with standard locations; detailed wraps the
- *       same flat entries in a root OutputNode.
+ *       same flat entries in a root OutputNode. The 2020-12 Standard Output
+ *       Format's verbose representation is not currently supported.
  */
 enum class OutputFormat : std::uint8_t {
   flag = 0,
@@ -70,7 +73,7 @@ struct Annotation {
   AnnotationValue value;
 };
 
-/** @brief One node of the shallow Standard Output Format representation. */
+/** @brief One node of oascpp's shallow, library-specific detailed representation. */
 struct OutputNode {
   bool valid = true;
   std::string keyword_location;
@@ -103,7 +106,8 @@ class EvaluationResult {
   ValidationResult validation;
   // Populated when output_format is basic or detailed.
   std::vector<Annotation> annotations;
-  // Populated when output_format is detailed; a root with flat child lists.
+  // Populated when output_format is detailed; a library-specific root with flat
+  // child lists, not a hierarchical or verbose Standard Output tree.
   std::optional<OutputNode> output;
 };
 

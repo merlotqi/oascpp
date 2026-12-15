@@ -18,7 +18,6 @@
 #include <cstdio>
 #include <limits>
 #include <oascpp/document_builder.hpp>
-#include <variant>
 
 #include "validation_run.hpp"
 

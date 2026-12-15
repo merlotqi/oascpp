@@ -325,11 +325,11 @@ TEST(Oascpp, validator_populates_keyword_expected_actual_and_incomplete_status) 
   {
     auto compiled = oascpp::schema::Schema::compile(make_document(Json::object({
         {"type", "string"},
-        {"pattern", "^[a-z]+$"},
+        {"pattern", "^(?=a)a$"},
     })));
     ASSERT_TRUE(compiled.has_value());
 
-    const auto doc = make_document(Json("abc"));
+    const auto doc = make_document(Json("a"));
     const oascpp::ValidationResult result = compiled.value().validate(doc.root());
     EXPECT_EQ(result.status(), oascpp::ValidationStatus::incomplete);
     EXPECT_FALSE(result.ok());

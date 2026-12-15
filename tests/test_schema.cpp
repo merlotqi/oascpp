@@ -347,40 +347,40 @@ TEST(Oascpp, schema_resolves_recursive_refs) {
   EXPECT_TRUE(result.first_error()->instance_path.to_string() == "/next");
 }
 
-TEST(Oascpp, schema_pattern_needs_a_matcher) {
+TEST(Oascpp, schema_pattern_uses_default_ecma_262_engine) {
   const Json pattern_schema = Json::object({
       {"type", "string"},
       {"pattern", "^a+$"},
   });
 
-  const js::Schema without_matcher = compile_or_fail(pattern_schema);
+  const js::Schema schema = compile_or_fail(pattern_schema);
   const auto instance = make_document(Json("bbb"));
-  const auto incomplete = without_matcher.validate(instance.root());
-  EXPECT_TRUE(!incomplete.ok());
-  EXPECT_TRUE(!incomplete.complete());
-  EXPECT_TRUE(incomplete.empty());
+  const auto default_result = schema.validate(instance.root());
+  EXPECT_TRUE(!default_result.ok());
+  EXPECT_TRUE(default_result.complete());
+  EXPECT_EQ(default_result.first_error_code(), oascpp::schema::SchemaError::string_pattern);
 
   js::ValidationOptions options;
   options.pattern_matcher = [](std::string_view pattern, std::string_view candidate) {
     static_cast<void>(pattern);
     return !candidate.empty() && candidate.front() == 'a' && candidate.find('b') == std::string_view::npos;
   };
-  const auto with_matcher = without_matcher.validate(instance.root(), options);
+  const auto with_matcher = schema.validate(instance.root(), options);
   EXPECT_TRUE(with_matcher.first_error_code() == oascpp::schema::SchemaError::string_pattern);
   EXPECT_TRUE(with_matcher.complete());
 }
 
-TEST(Oascpp, schema_marks_unavailable_pattern_properties_incomplete) {
+TEST(Oascpp, schema_pattern_properties_use_default_ecma_262_engine) {
   const js::Schema schema = compile_or_fail(Json::object({
       {"patternProperties", Json::object({{"^x", Json(true)}})},
       {"additionalProperties", Json(false)},
   }));
   const auto instance = make_document(Json::object({{"x-value", 1}}));
 
-  const auto without_matcher = schema.validate(instance.root());
-  EXPECT_TRUE(!without_matcher.ok());
-  EXPECT_TRUE(!without_matcher.complete());
-  EXPECT_TRUE(without_matcher.empty());
+  const auto default_result = schema.validate(instance.root());
+  EXPECT_TRUE(default_result.ok());
+  EXPECT_TRUE(default_result.complete());
+  EXPECT_TRUE(default_result.empty());
 
   js::ValidationOptions options;
   options.pattern_matcher = [](std::string_view pattern, std::string_view candidate) {

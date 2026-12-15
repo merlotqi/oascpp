@@ -47,6 +47,12 @@ disabled. It fetches the pinned JSON Schema Test Suite revision and runs
 `oascpp_conformance_tests`. Examples are disabled to avoid a duplicate
 nlohmann/json FetchContent setup.
 
+### Adapters
+
+Configures with `OASCPP_REQUIRE_ADAPTERS=ON`, builds both optional adapter test
+executables against real nlohmann/json and yaml-cpp dependencies, and runs both.
+Configuration fails rather than compiling either adapter test into a placeholder.
+
 ### Sanitizers
 
 Runs on `ubuntu-latest` with Clang and `OASCPP_ENABLE_SANITIZERS=ON`. The job
@@ -61,7 +67,7 @@ without making CI timing-sensitive.
 
 ### Fuzzing
 
-Builds the three harnesses from [`fuzz/`](fuzz) on `ubuntu-latest` with Clang,
+Builds the four harnesses from [`fuzz/`](fuzz) on `ubuntu-latest` with Clang,
 `OASCPP_BUILD_FUZZERS=ON`, and `OASCPP_ENABLE_SANITIZERS=ON`, then runs each one
 for 45 seconds against a writable corpus seeded from [`fuzz/corpus`](fuzz/corpus)
 plus the example descriptions.

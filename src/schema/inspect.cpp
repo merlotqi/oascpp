@@ -519,4 +519,21 @@ ValueView SchemaView::source() const noexcept {
   return schema_->value_view(GraphAccess::node(*schema_, id_).source);
 }
 
+std::vector<std::string_view> CompiledSchema::patterns() const {
+  std::vector<std::string_view> result;
+  for (const detail::SchemaNode& current : nodes_) {
+    if (has_keyword(current.present, Keyword::pattern)) {
+      result.push_back(text(current.pattern_off, current.pattern_len));
+    }
+    if (has_keyword(current.present, Keyword::pattern_properties)) {
+      for (std::uint32_t i = 0; i < current.pattern_properties.count; ++i) {
+        result.push_back(key(member_at(current.pattern_properties, i)));
+      }
+    }
+  }
+  std::sort(result.begin(), result.end());
+  result.erase(std::unique(result.begin(), result.end()), result.end());
+  return result;
+}
+
 }  // namespace oascpp::schema

@@ -105,7 +105,16 @@ class Document {
   // absent. Returned pointers borrow from this Document.
   [[nodiscard]] schema::SchemaId find_schema(std::string_view name) const noexcept;
   [[nodiscard]] const Operation* find_operation(std::string_view operation_id) const noexcept;
+  /** @brief Looks up an operation by its exact path template. */
   [[nodiscard]] const Operation* find_operation(std::string_view method, std::string_view path_template) const noexcept;
+  /**
+   * @brief Looks up an operation for a concrete request path.
+   * @note A concrete path takes precedence over templates. A template segment
+   *       such as `{petId}` matches exactly one non-empty path segment. Query
+   *       strings and fragments are ignored for routing.
+   */
+  [[nodiscard]] const Operation* find_operation_by_path(std::string_view method,
+                                                        std::string_view request_path) const noexcept;
   [[nodiscard]] const PathItem* find_path(std::string_view path_template) const noexcept;
 
   [[nodiscard]] const std::vector<Operation>& operations() const noexcept;
@@ -126,6 +135,9 @@ class Document {
   [[nodiscard]] Result<OperationView> operation(std::string_view operation_id) const;
   /** @brief Resolves an operation by HTTP method and path template into an OperationView handle. */
   [[nodiscard]] Result<OperationView> operation(std::string_view method, std::string_view path_template) const;
+  /** @brief Resolves an operation by HTTP method and concrete request path. */
+  [[nodiscard]] Result<OperationView> operation_by_path(std::string_view method,
+                                                        std::string_view request_path) const;
 
  private:
   friend class detail::OpenApiCompiler;

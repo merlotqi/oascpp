@@ -20,6 +20,9 @@
  * been compiled (pass 5). See finish() for the exact contract.
  */
 
+#include <memory>
+#include <oascpp/json_pointer.hpp>
+#include <oascpp/regex/detail/compiled_table.hpp>
 #include <string>
 #include <utility>
 
@@ -427,7 +430,18 @@ Result<CompiledSchema> SchemaCompileSession::finish() && {
     impl_->compiler.schema_.vocabularies_ = impl_->compiler.schema_.resource_vocabularies(root_resource);
   }
   impl_->compiler.schema_.text_.push_back('\0');
-  return std::move(impl_->compiler.schema_);
+  auto& schema = impl_->compiler.schema_;
+  schema.regex_table_ = std::make_shared<const regex::detail::CompiledTable>(schema.patterns());
+  for (auto& node : schema.nodes_) {
+    if (has_keyword(node.present, Keyword::pattern)) {
+      node.pattern_id = schema.regex_table_->find(schema.text(node.pattern_off, node.pattern_len));
+    }
+    for (std::uint32_t i = 0; i < node.pattern_properties.count; ++i) {
+      auto& entry = schema.members_[static_cast<std::size_t>(node.pattern_properties.off) + i];
+      entry.regex_id = schema.regex_table_->find(schema.key(entry));
+    }
+  }
+  return std::move(schema);
 }
 
 void SchemaCompiler::resolve_pending_references() {

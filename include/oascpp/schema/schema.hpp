@@ -34,8 +34,10 @@ class Schema {
   // Invalid default-constructed schemas expose an empty document and invalid root.
   [[nodiscard]] const ParsedDocument& document() const noexcept;
   [[nodiscard]] ValueView root() const noexcept;
-  [[nodiscard]] ValidationResult validate(ValueView instance, ValidationOptions options = ValidationOptions()) const;
-  [[nodiscard]] EvaluationResult evaluate(ValueView instance, ValidationOptions options = ValidationOptions()) const;
+  [[nodiscard]] ValidationResult validate(ValueView instance,
+                                          const ValidationOptions& options = ValidationOptions()) const;
+  [[nodiscard]] EvaluationResult evaluate(ValueView instance,
+                                          const ValidationOptions& options = ValidationOptions()) const;
 
  private:
   CompiledSchema compiled_;

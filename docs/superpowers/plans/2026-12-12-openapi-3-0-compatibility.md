@@ -155,7 +155,7 @@ TEST(OascppSchemaOpenApi30, strictly_rejects_3_1_only_keywords_and_type_forms) {
   }
 }
 
-TEST(OascppSchemaOpenApi30, captures_builtin_oas_extension_keywords) {
+TEST(OascppSchemaOpenApi30, captures_ecma_262_oas_extension_keywords) {
   const auto s = js::Schema::compile(make_document(Json::object({
       {"type", "object"},
       {"discriminator", Json::object({{"propertyName", "kind"}})},

@@ -11,7 +11,6 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <oascpp/json_pointer.hpp>
 #include <string>
 #include <string_view>
 #include <system_error>
