@@ -1,0 +1,8 @@
+{
+  "orderId": "ORD-908811",
+  "customer": { "name": "Grace Hopper", "email": "grace@example.com", "tier": "gold" },
+  "items": [{ "sku": "SKU-X9Y8", "quantity": 3, "unitPrice": 12.0, "giftWrap": true }],
+  "shipping": { "country": "US", "postalCode": "22202", "expedited": true },
+  "note": "Leave the parcel at the front desk.",
+  "coupon": "SAVE20"
+}

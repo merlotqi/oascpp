@@ -77,6 +77,16 @@ version headings mark development milestones rather than tagged releases.
   `tests/test_binding_codec.cpp` (including allocation-counting checks),
   `tests/test_binding_eigen.cpp`, `tests/test_binding_glm.cpp`, and
   `tests/test_binding_colorcpp.cpp`.
+- **Concurrency example, tests, and thread-scaling benchmarks** —
+  `examples/concurrent_requests` runs a worker pool against one shared
+  `Document`, `Target`, and `const Bindings` registry and checks both decode
+  paths against a single-threaded reference; `tests/test_concurrency.cpp`
+  covers shared compiled schemas and validation options, shared `Bindings` /
+  static decode with schema defaults, shared OpenAPI targets, a shared
+  compiled regex table, and a high-concurrency mixed workload;
+  `benchmarks/bench_concurrent.cpp` registers `BM_Concurrent*` rows for 1, 2,
+  4, and 8 threads covering validation, static and runtime decode, OpenAPI
+  target decode, and compiled-regex matching.
 - **Phase 1 ergonomic API** — `ValidationStatus` (`valid` / `invalid` /
   `incomplete`), `ValidationError::keyword` / `to_string()`,
   `ValidationResult::summary()`, `Result<T>` / `DecodeResult<T>` pointer and

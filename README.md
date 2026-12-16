@@ -137,6 +137,12 @@ Pre-alpha, library version **0.9.0**.
 - `DecodeResult<T>` carries either the decoded value or `ValidationResult`
   diagnostics (`error()` / `diagnostics()`), with `operator->`, `operator*`,
   `value_or`, and `map`.
+- Concurrency: once built, a `const CompiledSchema`, `ValidationOptions` (with
+  its precompiled regex table), `openapi::Document` / `Target`, and a fully
+  populated `const Bindings` registry are read-only and safe to share across
+  threads; per-call state lives in per-call `DecodeContext`s, so validation and
+  decode need no locks. See [examples/concurrent_requests](examples/concurrent_requests)
+  and the `BM_Concurrent*` thread-scaling benchmark rows.
 
 ### Adapters
 
@@ -283,6 +289,13 @@ payload carries plain JSON arrays for a 3x3 matrix, a 3D translation vector, and
 a batch of 3D points. The C++ struct stores them as `Eigen::Matrix3d`,
 `Eigen::Vector3d`, and `std::vector<Eigen::Vector3d>`, and the endpoint computes
 the transformed points with Eigen.
+
+For a thread pool sharing one compiled document, see
+[examples/concurrent_requests](examples/concurrent_requests). It resolves the
+`submitOrder` request `Target` and builds one `const Bindings` registry at
+startup, then runs a worker pool that validates and decodes the same request
+stream through both the compile-time and runtime decode paths, checking every
+result against a single-threaded reference.
 
 ### Pattern validation
 

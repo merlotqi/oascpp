@@ -50,6 +50,7 @@ endfunction()
 set(OASCPP_UNIT_TEST_TARGETS)
 
 oascpp_add_unit_test(oascpp_tests_binding test_binding.cpp binding_fixture.cpp)
+oascpp_add_unit_test(oascpp_tests_concurrency test_concurrency.cpp)
 oascpp_add_unit_test(oascpp_tests_static_binding test_static_binding.cpp)
 oascpp_add_unit_test(oascpp_tests_binding_codec test_binding_codec.cpp allocation_counter.cpp)
 if(OASCPP_EIGEN_TARGET)

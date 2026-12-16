@@ -27,10 +27,10 @@ permissions for this repository.
 Example targets are `oascpp_example_quickstart`,
 `oascpp_example_quickstart_schema_only`, `oascpp_example_petstore`,
 `oascpp_example_user_registration`, `oascpp_example_runtime_bindings`,
-`oascpp_example_custom_bindings`, `oascpp_example_request_linear_algebra`, and
-`oascpp_example_colorcpp_theme`. The Eigen- and colorcpp-based examples are
-registered when their dependency is available; the `optional-dependencies` job
-always builds them.
+`oascpp_example_custom_bindings`, `oascpp_example_concurrent_requests`,
+`oascpp_example_request_linear_algebra`, and `oascpp_example_colorcpp_theme`.
+The Eigen- and colorcpp-based examples are registered when their dependency is
+available; the `optional-dependencies` job always builds them.
 
 Configure and test commands are deliberately close to the local workflow in
 [BUILD.md](BUILD.md):
@@ -69,17 +69,22 @@ included because it requires additional flags for every static library.
 ### ThreadSanitizer
 
 Runs on `ubuntu-latest` with GCC and `-fsanitize=thread`, building only the
-concurrency tests: shared `Bindings` decoding (`oascpp_tests_binding`) and the
-three tests that validate compiled schemas and regex tables from several
-threads (`oascpp_tests_ecma_262_regex_schema`, `oascpp_tests_formats_regex`,
-`oascpp_tests_schema_session`). The job lowers `vm.mmap_rnd_bits` first so TSan
-can map its shadow memory on newer kernels.
+concurrency tests: shared `Bindings` decoding (`oascpp_tests_binding`), the
+dedicated shared-fixture suite (`oascpp_tests_concurrency`: shared compiled
+schema and validation options, shared `Document`/`Target` decode through both
+binding paths, shared compiled regex table, and a high-concurrency mixed
+workload), and the three tests that validate compiled schemas and regex tables
+from several threads (`oascpp_tests_ecma_262_regex_schema`,
+`oascpp_tests_formats_regex`, `oascpp_tests_schema_session`). The job lowers
+`vm.mmap_rnd_bits` first so TSan can map its shadow memory on newer kernels.
 
 ### Benchmarks
 
-Builds `oascpp_benchmarks` in Release mode and runs a short smoke pass with
-`--benchmark_min_time=0.01s`. This verifies that benchmark code keeps compiling
-without making CI timing-sensitive.
+Builds `oascpp_benchmarks` (including the `BM_Concurrent*` 1/2/4/8-thread
+scaling rows from `bench_concurrent.cpp`) and `oascpp_regex_benchmarks` in
+Release mode and runs a short smoke pass with `--benchmark_min_time=0.01s`.
+This verifies that benchmark code keeps compiling without making CI
+timing-sensitive.
 
 ### Fuzzing
 
