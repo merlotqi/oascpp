@@ -116,23 +116,33 @@ bool CompiledTable::matches(std::string_view pattern, std::string_view candidate
   return matches(find(pattern), candidate);
 }
 
+void CompiledTable::rebuild_index() const {
+  index_.clear();
+  index_.reserve(entries_.size());
+  for (std::size_t i = 0; i < entries_.size(); ++i) {
+    index_.push_back(static_cast<RegexId>(i));
+  }
+  std::sort(index_.begin(), index_.end(),
+            [this](RegexId left, RegexId right) { return entries_[left].pattern < entries_[right].pattern; });
+  index_dirty_ = false;
+}
+
 void CompiledTable::ensure_index() const {
   if (!index_dirty_ && index_.size() == entries_.size()) {
     return;
   }
+#if defined(__cpp_exceptions) || defined(_CPPUNWIND)
   try {
-    index_.clear();
-    index_.reserve(entries_.size());
-    for (std::size_t i = 0; i < entries_.size(); ++i) {
-      index_.push_back(static_cast<RegexId>(i));
-    }
-    std::sort(index_.begin(), index_.end(),
-              [this](RegexId left, RegexId right) { return entries_[left].pattern < entries_[right].pattern; });
-    index_dirty_ = false;
+    rebuild_index();
   } catch (...) {
+    // Lookup stays correct without the index (find() falls back to a linear
+    // scan), so an allocation failure only marks the index stale.
     index_.clear();
     index_dirty_ = true;
   }
+#else
+  rebuild_index();
+#endif
 }
 
 }  // namespace oascpp::regex::detail

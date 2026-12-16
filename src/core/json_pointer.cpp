@@ -10,9 +10,8 @@
  * abort on a malformed pointer they are only trying to describe.
  */
 
-#include <oascpp/json_pointer.hpp>
-
 #include <cstddef>
+#include <oascpp/json_pointer.hpp>
 
 #include "../detail/json_pointer_nav.hpp"
 

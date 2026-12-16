@@ -11,21 +11,25 @@
  * `glm::mat<Cols, Rows, Scalar>` is decoded from `Rows` nested rows of `Cols`
  * elements each.
  *
- * This header only contributes the value codec. Include
- * `<oascpp/binding.hpp>` or `<oascpp/binding/static_binding.hpp>` for the
- * decode entry points.
+ * This header only contributes the value codec. Include it explicitly after
+ * `<oascpp/binding.hpp>` or `<oascpp/binding/static_binding.hpp>`; those
+ * headers do not include extension headers. Predefine `OASCPP_HAS_GLM` to 0 or
+ * 1 to override dependency detection.
  */
 
 #pragma once
 
+// Callers may predefine OASCPP_HAS_GLM to 0 or 1 to override detection.
+#if !defined(OASCPP_HAS_GLM)
 #if defined(__has_include)
 #if __has_include(<glm/glm.hpp>)
 #define OASCPP_HAS_GLM 1
-#endif
-#endif
-
-#if !defined(OASCPP_HAS_GLM)
+#else
 #define OASCPP_HAS_GLM 0
+#endif
+#else
+#define OASCPP_HAS_GLM 0
+#endif
 #endif
 
 #if OASCPP_HAS_GLM

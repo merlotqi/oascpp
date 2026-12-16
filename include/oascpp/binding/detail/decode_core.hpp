@@ -114,6 +114,9 @@ bool decode_bound_field(const Policy& policy, DecodeContext& context, ValueView 
           const ValueView def = lookup_schema_default(*context.schema, candidate);
           if (def.valid()) {
             member_view = def;
+            // Decode the default against the candidate that declared it so
+            // nested defaults inside the injected value resolve as well.
+            context.current_schema = candidate;
             break;
           }
         }
@@ -286,7 +289,14 @@ bool decode_core(const Policy& policy, DecodeContext& context, ValueView input, 
       output.reset();
       return true;
     }
-    return decode_core<typename T::value_type>(policy, context, input, output.emplace());
+    // Decode into a temporary so a failed inner decode does not leave the
+    // optional engaged with a partially written value.
+    typename T::value_type value{};
+    if (!decode_core<typename T::value_type>(policy, context, input, value)) {
+      return false;
+    }
+    output = std::move(value);
+    return true;
   } else {
     const DecodeOverrideResult override_result = policy.template decode_override<T>(context, input, output);
     if (override_result != DecodeOverrideResult::none) {

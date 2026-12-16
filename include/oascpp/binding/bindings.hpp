@@ -38,9 +38,11 @@
  * `decoders_` and `custom_decoders_` are separate so that a custom converter
  * always wins for its type while duplicate registration is still rejected.
  *
- * The class uses `std::type_index` and `std::function`; include
- * `<oascpp/binding/static_binding.hpp>` directly for `-fno-rtti` builds. The
- * umbrella header `<oascpp/binding.hpp>` includes both paths.
+ * The class uses `std::type_index` and `std::function`, so this header requires
+ * RTTI: compiling it with `-fno-rtti` stops at an `#error` right after
+ * `#pragma once`. Include `<oascpp/binding/static_binding.hpp>` directly for
+ * `-fno-rtti` builds. The umbrella header `<oascpp/binding.hpp>` includes both
+ * paths and is therefore not suitable when RTTI is disabled.
  *
  * Errors are never thrown from decode. They are accumulated in the
  * `DecodeContext` as `ValidationResult` diagnostics with instance paths, and
@@ -50,6 +52,10 @@
  */
 
 #pragma once
+
+#if !defined(__cpp_rtti) && !defined(_CPPRTTI)
+#error "oascpp/binding/bindings.hpp requires RTTI; include <oascpp/binding/static_binding.hpp> for -fno-rtti builds"
+#endif
 
 #include <cstddef>
 #include <functional>
@@ -207,6 +213,14 @@ class Bindings {
     std::vector<std::pair<std::string, E>> table;
     table.reserve(entries.size());
     for (const auto& entry : entries) {
+      if (entry.first.empty()) {
+        return Error{CoreError::invalid_value, "enum entry names must not be empty"};
+      }
+      for (const auto& previous : table) {
+        if (previous.first == entry.first) {
+          return Error{CoreError::invalid_value, "enum entry names must be unique"};
+        }
+      }
       table.emplace_back(std::string(entry.first), entry.second);
     }
     const auto decode = [table = std::move(table)](const Bindings&, detail::DecodeContext& context, ValueView input,
@@ -849,4 +863,5 @@ bool Bindings::decode_member(detail::DecodeContext& context, ValueView input, T&
 // explicit template argument list on every bind call.
 #define OASCPP_BIND(registry, type, ...) (registry).bind<type>(__VA_ARGS__)
 
-#include <oascpp/binding/ext.hpp>
+// Optional third-party value codecs are opt-in: include
+// <oascpp/binding/ext.hpp> or an individual ext/<library>.hpp header explicitly.

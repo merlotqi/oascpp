@@ -140,6 +140,28 @@ template <class E, class... Entries>
   return {{entries...}};
 }
 
+template <class E, std::size_t N>
+[[nodiscard]] constexpr bool enum_entries_have_empty_name(const std::array<EnumEntry<E>, N>& entries) noexcept {
+  for (std::size_t index = 0; index < N; ++index) {
+    if (entries[index].name.empty()) {
+      return true;
+    }
+  }
+  return false;
+}
+
+template <class E, std::size_t N>
+[[nodiscard]] constexpr bool enum_entries_have_duplicate_name(const std::array<EnumEntry<E>, N>& entries) noexcept {
+  for (std::size_t left = 0; left < N; ++left) {
+    for (std::size_t right = left + 1; right < N; ++right) {
+      if (entries[left].name == entries[right].name) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 // Forward declaration: the visitor is recursive (structs contain members,
 // vectors contain elements, variants contain alternatives), so the declaration
 // must precede the helper definitions that call it.
@@ -529,10 +551,15 @@ template <class T>
  * expected to be short, so this avoids a runtime map and keeps the table in
  * read-only constant storage.
  */
-#define OASCPP_STATIC_ENUM(EnumType, ...)                                                                       \
-  template <>                                                                                                   \
-  struct oascpp::BindingTraits<EnumType> {                                                                      \
-    static constexpr auto entries() noexcept { return oascpp::detail::make_enum_array<EnumType>(__VA_ARGS__); } \
+#define OASCPP_STATIC_ENUM(EnumType, ...)                                                       \
+  template <>                                                                                   \
+  struct oascpp::BindingTraits<EnumType> {                                                      \
+    static constexpr auto entry_table = oascpp::detail::make_enum_array<EnumType>(__VA_ARGS__); \
+    static_assert(!oascpp::detail::enum_entries_have_empty_name(entry_table),                   \
+                  "OASCPP_STATIC_ENUM names must not be empty");                                \
+    static_assert(!oascpp::detail::enum_entries_have_duplicate_name(entry_table),               \
+                  "OASCPP_STATIC_ENUM names must be unique");                                   \
+    static constexpr auto entries() noexcept { return entry_table; }                            \
   }
 
 /**
@@ -551,4 +578,5 @@ template <class T>
     static constexpr auto cases() noexcept { return std::make_tuple(__VA_ARGS__); } \
   }
 
-#include <oascpp/binding/ext.hpp>
+// Optional third-party value codecs are opt-in: include
+// <oascpp/binding/ext.hpp> or an individual ext/<library>.hpp header explicitly.

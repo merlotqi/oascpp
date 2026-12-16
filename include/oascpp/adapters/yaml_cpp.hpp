@@ -6,14 +6,17 @@
  */
 
 #pragma once
+// Callers may predefine OASCPP_HAS_YAML_CPP to 0 or 1 to override detection.
+#if !defined(OASCPP_HAS_YAML_CPP)
 #if defined(__has_include)
 #if __has_include(<yaml-cpp/yaml.h>)
 #define OASCPP_HAS_YAML_CPP 1
-#endif
-#endif
-
-#if !defined(OASCPP_HAS_YAML_CPP)
+#else
 #define OASCPP_HAS_YAML_CPP 0
+#endif
+#else
+#define OASCPP_HAS_YAML_CPP 0
+#endif
 #endif
 
 #if OASCPP_HAS_YAML_CPP

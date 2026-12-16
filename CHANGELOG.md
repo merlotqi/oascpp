@@ -57,6 +57,26 @@ version headings mark development milestones rather than tagged releases.
   period, and `std::chrono::system_clock::time_point` from RFC 3339 date-time
   strings. Path decoding is lexical and performs no filesystem I/O, while time
   points normalize offsets and leap seconds to the system clock epoch.
+- **Value codec layer (`oascpp/binding/codec.hpp`, `detail/decode_core.hpp`)** —
+  runtime `Bindings` and static `BindingTraits` now share one decoder core
+  (value conversion, optional handling, schema/default propagation, containers,
+  and codecs). Small stack values get declarative decoders through
+  `BindingValueCodec<T>` specialisations or runtime `bind_inline_codec<T>()`,
+  `bind_fixed_array<T>()`, and `bind_fixed_matrix<T>()` (row-major,
+  column-major, or nested rows), backed by `decode_fixed_array()` /
+  `decode_fixed_matrix()` and a structural guard (`max_inline_binding_size`,
+  default-constructible, trivially destructible) that rejects heap-backed types.
+- **Opt-in Eigen, GLM, and colorcpp codecs (`oascpp/binding/ext/`)** —
+  `ext/eigen.hpp` (fixed-size `Matrix`/`Array`), `ext/glm.hpp` (`vec`/`mat`),
+  and `ext/colorcpp.hpp` (CSS Color 4 strings or channel arrays) compile to
+  nothing when their dependency is absent. Include `<oascpp/binding/ext.hpp>` or
+  an individual header explicitly; `OASCPP_HAS_EIGEN`, `OASCPP_HAS_GLM`, and
+  `OASCPP_HAS_COLORCPP` can be predefined to 0 or 1 to override detection.
+- **New examples and tests** — `examples/custom_bindings`,
+  `examples/request_linear_algebra` (Eigen), and `examples/colorcpp_theme`;
+  `tests/test_binding_codec.cpp` (including allocation-counting checks),
+  `tests/test_binding_eigen.cpp`, `tests/test_binding_glm.cpp`, and
+  `tests/test_binding_colorcpp.cpp`.
 - **Phase 1 ergonomic API** — `ValidationStatus` (`valid` / `invalid` /
   `incomplete`), `ValidationError::keyword` / `to_string()`,
   `ValidationResult::summary()`, `Result<T>` / `DecodeResult<T>` pointer and
@@ -164,9 +184,43 @@ version headings mark development milestones rather than tagged releases.
   use the removed global `ErrorCode` enum. Branch on domain enums such as
   `schema::SchemaError::type_mismatch` or on `ErrorCondition` categories.
   This is a source-breaking change for callers that compared against `ErrorCode`.
+- **Binding extension headers are opt-in** — `<oascpp/binding.hpp>` and
+  `<oascpp/binding/static_binding.hpp>` no longer include
+  `<oascpp/binding/ext.hpp>`; translation units that decode Eigen, GLM, or
+  colorcpp types include the extension header explicitly. Self-detecting
+  headers (adapters and extensions) now let callers predefine `OASCPP_HAS_*` to
+  0 or 1 instead of redefining it.
+- **`OASCPP_REQUIRE_ADAPTERS` is now `OASCPP_REQUIRE_OPTIONAL_DEPS`** — the
+  option covers nlohmann/json, yaml-cpp, Eigen3, GLM, and colorcpp, and CI
+  renamed its adapter job to `optional-dependencies`.
+- **Schema `default` lookup follows composition** — `schema::default_value()`
+  and `SchemaView::default_value()` now search `$ref`, `$dynamicRef`, `allOf`,
+  `anyOf`, and `oneOf` branches (bounded, allocation-free) instead of only
+  following `$ref` chains, so `default` inside a property's composition applies
+  during decode.
+- **`bind_enum()` / `OASCPP_STATIC_ENUM` reject empty or duplicate names** —
+  matching the validation `bind()` and `bind_variant()` already performed.
+- **Filesystem path decoding requires valid UTF-8** — malformed input reports
+  `CoreError::invalid_value` before `std::filesystem::path` construction, so
+  POSIX and Windows behave identically.
+- **CI adds a ThreadSanitizer job** and extends the no-RTTI job to build the
+  library without exceptions, run a no-exceptions smoke program, assert the
+  `-fno-rtti` `#error` for `<oascpp/binding.hpp>`, and check the opt-in
+  extension surface.
 
 ### Fixed
 
+- **`-fno-exceptions` builds of the library** — `DocumentBuilder::validate_link()`
+  and the regex matcher/table no longer contain unguarded `throw` / `try` /
+  `catch`, so the static library compiles and links with `-fno-exceptions`;
+  `append()` / `append_member()` abort on invalid links in that configuration
+  while `try_append()` / `try_append_member()` keep returning errors.
+- **`-fno-rtti` diagnostic for the runtime registry** — including
+  `<oascpp/binding/bindings.hpp>` (or the umbrella `<oascpp/binding.hpp>`) with
+  `-fno-rtti` now stops at a clear `#error` naming the RTTI-free alternative
+  instead of raw `typeid requires -frtti` errors.
+- **Failed `std::optional<T>` decodes no longer leave the optional engaged** —
+  the inner value is decoded into a temporary and only assigned on success.
 - **ECMA-262 parser edge cases** — alternations with more than two branches now
   fold into the binary `alternate` node the emitter expects; assertions (`^`, `$`,
   `\b`, `\B`) can no longer be quantified directly; named group names and brace
@@ -192,6 +246,10 @@ version headings mark development milestones rather than tagged releases.
   evaluation, fallback delegation, patternProperties / unevaluatedProperties
   interaction, thread safety, and agreement with `std::regex` on a differential
   corpus.
+- Added coverage for schema defaults inside property `allOf`/`anyOf`/`oneOf`
+  (`tests/test_binding.cpp`, `tests/test_schema_session.cpp`), invalid UTF-8
+  path rejection, empty/duplicate enum names, concurrent shared-`Bindings`
+  decoding, and the opt-in extension headers.
 
 ## [0.9.0] - 2026-12-12
 

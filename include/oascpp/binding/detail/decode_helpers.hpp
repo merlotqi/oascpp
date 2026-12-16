@@ -176,7 +176,8 @@ bool assign_integer(NumberView number, T& output) {
 
 // Default lookup is centralized here so binding headers never depend on
 // internal SchemaNode layout. schema::default_value() follows $ref/$dynamicRef
-// and returns an invalid ValueView when no default annotation is present.
+// and allOf/anyOf/oneOf branches and returns an invalid ValueView when no
+// default annotation is present.
 inline ValueView lookup_schema_default(const schema::CompiledSchema& schema, schema::SchemaId id) noexcept {
   return schema::default_value(schema, id);
 }

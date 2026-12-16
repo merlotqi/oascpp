@@ -65,6 +65,7 @@ class CompiledTable {
 
  private:
   void ensure_index() const;
+  void rebuild_index() const;
   RegexId insert(std::string_view pattern);
 
   struct Entry {

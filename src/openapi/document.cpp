@@ -77,8 +77,7 @@ bool is_parameter_segment(std::string_view segment) noexcept {
 bool path_matches_template(std::string_view path_template, std::string_view request_path,
                            std::size_t& literal_segments) noexcept {
   literal_segments = 0;
-  if (path_template.empty() || path_template.front() != '/' || request_path.empty() ||
-      request_path.front() != '/') {
+  if (path_template.empty() || path_template.front() != '/' || request_path.empty() || request_path.front() != '/') {
     return false;
   }
 
@@ -98,8 +97,8 @@ bool path_matches_template(std::string_view path_template, std::string_view requ
         template_position, template_end == std::string_view::npos ? path_template.size() - template_position
                                                                   : template_end - template_position);
     const std::string_view request_segment = request_path.substr(
-        request_position,
-        request_end == std::string_view::npos ? request_path.size() - request_position : request_end - request_position);
+        request_position, request_end == std::string_view::npos ? request_path.size() - request_position
+                                                                : request_end - request_position);
 
     if (is_parameter_segment(template_segment)) {
       if (request_segment.empty()) {

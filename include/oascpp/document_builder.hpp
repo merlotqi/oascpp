@@ -72,6 +72,8 @@ class DocumentBuilder {
    * @param parent Handle of an array node.
    * @param child Handle of a node not yet attached anywhere.
    * @note Throws for invalid IDs, a non-array parent, reattaching a node, or a cycle.
+   *       In `-fno-exceptions` builds these invalid links abort instead; use
+   *       try_append() for recoverable errors.
    */
   void append(NodeId parent, NodeId child);
 
@@ -81,6 +83,8 @@ class DocumentBuilder {
    * @param key Member name; empty names are legal JSON.
    * @param child Handle of a node not yet attached anywhere.
    * @note Throws for invalid IDs, a non-object parent, reattaching a node, or a cycle.
+   *       In `-fno-exceptions` builds these invalid links abort instead; use
+   *       try_append_member() for recoverable errors.
    */
   void append_member(NodeId parent, std::string_view key, NodeId child);
 

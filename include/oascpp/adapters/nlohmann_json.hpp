@@ -5,14 +5,17 @@
 
 #pragma once
 
+// Callers may predefine OASCPP_HAS_NLOHMANN_JSON to 0 or 1 to override detection.
+#if !defined(OASCPP_HAS_NLOHMANN_JSON)
 #if defined(__has_include)
 #if __has_include(<nlohmann/json.hpp>)
 #define OASCPP_HAS_NLOHMANN_JSON 1
-#endif
-#endif
-
-#if !defined(OASCPP_HAS_NLOHMANN_JSON)
+#else
 #define OASCPP_HAS_NLOHMANN_JSON 0
+#endif
+#else
+#define OASCPP_HAS_NLOHMANN_JSON 0
+#endif
 #endif
 
 #if OASCPP_HAS_NLOHMANN_JSON

@@ -12,6 +12,12 @@
 #include "allocation_counter.hpp"
 #include "json_dsl.hpp"
 
+// Binding headers must stay free of optional third-party integrations: the
+// extension headers are opt-in and only included explicitly.
+#if defined(OASCPP_HAS_EIGEN) || defined(OASCPP_HAS_GLM) || defined(OASCPP_HAS_COLORCPP)
+#error "binding headers must not include extension headers automatically"
+#endif
+
 using oascpp_test::Json;
 using oascpp_test::make_document;
 

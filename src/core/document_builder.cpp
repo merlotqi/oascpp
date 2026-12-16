@@ -11,13 +11,17 @@
  * This is the only place in the core that throws. A mis-built arena would not
  * fail at build time but would turn into out-of-bounds reads much later, so
  * validate_link() rejects bad links eagerly; the builder sits on the cold
- * adapter path, never on validation.
+ * adapter path, never on validation. In `-fno-exceptions` builds the throwing
+ * wrappers abort instead; callers use try_append() / try_append_member().
  */
 
 #include <algorithm>
 #include <cassert>
+#include <cstdlib>
 #include <oascpp/document_builder.hpp>
+#if defined(__cpp_exceptions) || defined(_CPPUNWIND)
 #include <stdexcept>
+#endif
 
 namespace oascpp {
 namespace {
@@ -229,21 +233,28 @@ Result<void> DocumentBuilder::check_link(NodeId parent, NodeId child, ValueType 
 
 void DocumentBuilder::validate_link(NodeId parent, NodeId child, ValueType parent_type) const {
   // A node may be attached once. The ancestor walk also rejects cycles that
-  // would otherwise make the finished tree impossible to traverse.
-  if (parent >= nodes_.size() || child >= nodes_.size()) {
-    throw std::out_of_range("DocumentBuilder node id is out of range");
+  // would otherwise make the finished tree impossible to traverse. The checks
+  // themselves live in check_link() so the throwing and Result-returning paths
+  // cannot drift apart.
+  const Result<void> check = check_link(parent, child, parent_type);
+  if (check) {
+    return;
   }
-  if (nodes_[parent].type != parent_type) {
-    throw std::invalid_argument("DocumentBuilder parent has the wrong container type");
+#if defined(__cpp_exceptions) || defined(_CPPUNWIND)
+  const std::error_code code = check.error().code;
+  if (code == CoreError::invalid_value) {
+    throw std::out_of_range(check.error().message);
   }
-  if (parent == child || parent_[child] != invalid_node) {
-    throw std::logic_error("DocumentBuilder nodes may be attached only once without cycles");
+  if (code == CoreError::invalid_type) {
+    throw std::invalid_argument(check.error().message);
   }
-  for (NodeId ancestor = parent; ancestor != invalid_node; ancestor = parent_[ancestor]) {
-    if (ancestor == child) {
-      throw std::logic_error("DocumentBuilder nodes may be attached only once without cycles");
-    }
-  }
+  throw std::logic_error(check.error().message);
+#else
+  // Without exceptions append()/append_member() cannot report a bad link.
+  // Abort loudly here so the bug surfaces immediately instead of corrupting
+  // the arena; use try_append()/try_append_member() for recoverable errors.
+  std::abort();
+#endif
 }
 
 void DocumentBuilder::link(NodeId parent, NodeId child) {

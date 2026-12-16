@@ -419,19 +419,56 @@ bool try_direct_item_schema(const CompiledSchema& schema, SchemaId id, std::size
 }
 
 ValueView default_value(const CompiledSchema& schema, SchemaId id) noexcept {
-  constexpr int kMaxRefHops = 32;
-  for (int hop = 0; hop < kMaxRefHops && schema.contains(id); ++hop) {
-    const ValueView def = schema.keyword_value(id, "default");
+  // Breadth-first walk over static references and composition applicators: a
+  // `default` annotation may sit on the schema itself, behind a $ref, or in an
+  // allOf / anyOf / oneOf branch. The node's own default wins over anything it
+  // points at, and branches are visited in declaration order. The walk uses
+  // fixed storage and is capped so a cyclic or pathological graph cannot turn
+  // an annotation lookup into an unbounded walk or an allocation.
+  constexpr std::size_t kMaxPending = 128;
+  constexpr std::size_t kMaxVisited = 64;
+  SchemaId pending[kMaxPending];
+  SchemaId visited[kMaxVisited];
+  std::size_t pending_count = 0;
+  std::size_t visited_count = 0;
+  const auto enqueue = [&](SchemaId next) noexcept {
+    if (next != no_schema && pending_count < kMaxPending) {
+      pending[pending_count++] = next;
+    }
+  };
+  enqueue(id);
+  for (std::size_t head = 0; head < pending_count && visited_count < kMaxVisited; ++head) {
+    const SchemaId current = pending[head];
+    if (!schema.contains(current)) {
+      continue;
+    }
+    bool seen = false;
+    for (std::size_t index = 0; index < visited_count; ++index) {
+      if (visited[index] == current) {
+        seen = true;
+        break;
+      }
+    }
+    if (seen) {
+      continue;
+    }
+    visited[visited_count++] = current;
+
+    const ValueView def = schema.keyword_value(current, "default");
     if (def.valid()) {
       return def;
     }
-    const SchemaNode& node = GraphAccess::node(schema, id);
-    if (node.ref != no_schema) {
-      id = node.ref;
-    } else if (node.dynamic_ref != no_schema) {
-      id = node.dynamic_ref;
-    } else {
-      break;
+    const SchemaNode& node = GraphAccess::node(schema, current);
+    enqueue(node.ref);
+    enqueue(node.dynamic_ref);
+    for (std::uint32_t at = 0; at < node.all_of.count; ++at) {
+      enqueue(GraphAccess::subschema_at(schema, node.all_of, at));
+    }
+    for (std::uint32_t at = 0; at < node.any_of.count; ++at) {
+      enqueue(GraphAccess::subschema_at(schema, node.any_of, at));
+    }
+    for (std::uint32_t at = 0; at < node.one_of.count; ++at) {
+      enqueue(GraphAccess::subschema_at(schema, node.one_of, at));
     }
   }
   return ValueView();

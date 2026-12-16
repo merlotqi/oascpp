@@ -4,6 +4,7 @@
 #include <Eigen/SparseCore>
 #include <cstddef>
 #include <oascpp/binding.hpp>
+#include <oascpp/binding/ext/eigen.hpp>
 #include <oascpp/schema/compiler.hpp>
 #include <optional>
 

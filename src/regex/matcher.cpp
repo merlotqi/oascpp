@@ -169,6 +169,56 @@ bool accepts(const RegexProgram& program, const RegexInsn& insn, std::uint32_t c
   }
 }
 
+// Simulation body. Kept separate from regex_search() so the noexcept wrapper
+// can catch allocation failures when exceptions are enabled and call the body
+// directly in `-fno-exceptions` builds.
+bool regex_search_impl(const RegexProgram& program, std::string_view candidate) {
+  Scratch& scratch_state = scratch();
+  scratch_state.code_points.clear();
+  for (std::size_t position = 0; position < candidate.size();) {
+    scratch_state.code_points.push_back(decode_utf8(candidate, position));
+  }
+  const std::size_t length = scratch_state.code_points.size();
+  if (length < program.min_length) {
+    return false;
+  }
+  scratch_state.seen.assign(program.code.size(), 0);
+  scratch_state.carried.clear();
+  std::uint32_t stamp = 0;
+  for (std::size_t position = 0; position <= length; ++position) {
+    if (stamp == 0xFFFFFFFFu) {
+      scratch_state.seen.assign(program.code.size(), 0);
+      stamp = 0;
+    }
+    ++stamp;
+    scratch_state.consuming.clear();
+    Expander expander(program, scratch_state, stamp, position);
+    for (const std::uint32_t index : scratch_state.carried) {
+      expander.add(index);
+    }
+    if (!program.start_anchored || position == 0) {
+      expander.add(0);
+    }
+    if (expander.matched()) {
+      return true;
+    }
+    if (position == length) {
+      break;
+    }
+    const std::uint32_t code_point = scratch_state.code_points[position];
+    scratch_state.carried.clear();
+    for (const std::uint32_t index : scratch_state.consuming) {
+      if (accepts(program, program.code[index], code_point)) {
+        scratch_state.carried.push_back(index + 1);
+      }
+    }
+    if (scratch_state.carried.empty() && program.start_anchored) {
+      return false;
+    }
+  }
+  return false;
+}
+
 }  // namespace
 
 bool RegexClass::contains(std::uint32_t code_point) const noexcept {
@@ -194,54 +244,16 @@ bool regex_search(const RegexProgram& program, std::string_view candidate) noexc
   if (!program.valid || program.code.empty()) {
     return false;
   }
+#if defined(__cpp_exceptions) || defined(_CPPUNWIND)
   try {
-    Scratch& scratch_state = scratch();
-    scratch_state.code_points.clear();
-    for (std::size_t position = 0; position < candidate.size();) {
-      scratch_state.code_points.push_back(decode_utf8(candidate, position));
-    }
-    const std::size_t length = scratch_state.code_points.size();
-    if (length < program.min_length) {
-      return false;
-    }
-    scratch_state.seen.assign(program.code.size(), 0);
-    scratch_state.carried.clear();
-    std::uint32_t stamp = 0;
-    for (std::size_t position = 0; position <= length; ++position) {
-      if (stamp == 0xFFFFFFFFu) {
-        scratch_state.seen.assign(program.code.size(), 0);
-        stamp = 0;
-      }
-      ++stamp;
-      scratch_state.consuming.clear();
-      Expander expander(program, scratch_state, stamp, position);
-      for (const std::uint32_t index : scratch_state.carried) {
-        expander.add(index);
-      }
-      if (!program.start_anchored || position == 0) {
-        expander.add(0);
-      }
-      if (expander.matched()) {
-        return true;
-      }
-      if (position == length) {
-        break;
-      }
-      const std::uint32_t code_point = scratch_state.code_points[position];
-      scratch_state.carried.clear();
-      for (const std::uint32_t index : scratch_state.consuming) {
-        if (accepts(program, program.code[index], code_point)) {
-          scratch_state.carried.push_back(index + 1);
-        }
-      }
-      if (scratch_state.carried.empty() && program.start_anchored) {
-        return false;
-      }
-    }
-    return false;
+    return regex_search_impl(program, candidate);
   } catch (...) {
+    // Matching is noexcept: a scratch allocation failure degrades to "no match".
     return false;
   }
+#else
+  return regex_search_impl(program, candidate);
+#endif
 }
 
 }  // namespace oascpp::regex::detail
