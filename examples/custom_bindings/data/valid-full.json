@@ -1,0 +1,7 @@
+{
+  "deviceId": "lamp-01",
+  "accent": "#3366CC",
+  "brightness": [0.2, 0.9],
+  "orientation": [1.0, 2.0, 3.0, 4.0],
+  "firmware": "1.4.2"
+}

@@ -1,6 +1,8 @@
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <cstdint>
+#include <filesystem>
 #include <limits>
 #include <map>
 #include <oascpp/binding.hpp>
@@ -10,6 +12,7 @@
 #include <unordered_map>
 #include <utility>
 #include <variant>
+#include <vector>
 
 #include "binding_fixture.hpp"
 #include "json_dsl.hpp"
@@ -129,6 +132,23 @@ struct CustomTag {
 struct TaggedItem {
   CustomTag primary;
   std::optional<CustomTag> secondary;
+};
+
+using SystemClock = std::chrono::system_clock;
+
+struct StandardTypesHolder {
+  std::filesystem::path config_path;
+  std::chrono::milliseconds timeout{0};
+  std::chrono::duration<double> scale{0.0};
+  SystemClock::time_point created_at;
+  std::optional<std::filesystem::path> fallback_path;
+  std::vector<std::chrono::seconds> intervals;
+};
+
+struct StandardErrorHolder {
+  std::filesystem::path config_path;
+  std::chrono::milliseconds timeout{0};
+  SystemClock::time_point when;
 };
 
 struct Cat {
@@ -907,4 +927,107 @@ TEST(Oascpp, binding_copies_temporary_field_and_variant_case_strings) {
   ASSERT_TRUE(var_b_res.has_value());
   ASSERT_TRUE(std::holds_alternative<LifetimeAltB>(var_b_res.value()));
   EXPECT_EQ(std::get<LifetimeAltB>(var_b_res.value()).b, "ok");
+}
+
+TEST(Oascpp, binding_decodes_filesystem_paths_and_chrono_values) {
+  oascpp::Bindings bindings;
+  ASSERT_TRUE(bindings
+                  .bind<StandardTypesHolder>(oascpp::field("config_path", &StandardTypesHolder::config_path),
+                                             oascpp::field("timeout_ms", &StandardTypesHolder::timeout),
+                                             oascpp::field("scale", &StandardTypesHolder::scale),
+                                             oascpp::field("created_at", &StandardTypesHolder::created_at),
+                                             oascpp::field("fallback_path", &StandardTypesHolder::fallback_path),
+                                             oascpp::field("intervals", &StandardTypesHolder::intervals))
+                  .has_value());
+  ASSERT_TRUE(bindings.verify<StandardTypesHolder>().has_value());
+
+  const auto document = make_document(Json::object({
+      {"config_path", "config/runtime.json"},
+      {"timeout_ms", 1500},
+      {"scale", 1.25},
+      {"created_at", "2024-01-02T03:04:05.123456789Z"},
+      {"fallback_path", "config/fallback.json"},
+      {"intervals", Json::array({2, 3})},
+  }));
+  const auto decoded = bindings.decode<StandardTypesHolder>(document.root());
+  ASSERT_TRUE(decoded.has_value());
+  EXPECT_EQ(decoded.value().config_path.generic_string(), "config/runtime.json");
+  EXPECT_EQ(decoded.value().timeout.count(), 1500);
+  EXPECT_DOUBLE_EQ(decoded.value().scale.count(), 1.25);
+  EXPECT_EQ(decoded.value().created_at.time_since_epoch(),
+            std::chrono::duration_cast<SystemClock::duration>(std::chrono::seconds(1704164645)) +
+                std::chrono::duration_cast<SystemClock::duration>(std::chrono::nanoseconds(123456789)));
+  ASSERT_TRUE(decoded.value().fallback_path.has_value());
+  EXPECT_EQ(decoded.value().fallback_path->generic_string(), "config/fallback.json");
+  ASSERT_EQ(decoded.value().intervals.size(), 2u);
+  EXPECT_EQ(decoded.value().intervals[0].count(), 2);
+  EXPECT_EQ(decoded.value().intervals[1].count(), 3);
+
+  EXPECT_EQ(bindings.decode<std::chrono::milliseconds>(make_document(Json(7.0)).root()).value().count(), 7);
+  EXPECT_FALSE(bindings.decode<std::chrono::milliseconds>(make_document(Json(1.5)).root()).has_value());
+}
+
+TEST(Oascpp, binding_decodes_system_clock_time_point_offsets_and_leap_seconds) {
+  oascpp::Bindings bindings;
+  const auto utc =
+      bindings.decode<SystemClock::time_point>(make_document(Json("2024-01-02T03:04:05.123456789Z")).root());
+  const auto offset =
+      bindings.decode<SystemClock::time_point>(make_document(Json("2024-01-02T11:04:05.123456789+08:00")).root());
+  ASSERT_TRUE(utc.has_value());
+  ASSERT_TRUE(offset.has_value());
+  EXPECT_EQ(utc.value(), offset.value());
+
+  const auto before_epoch =
+      bindings.decode<SystemClock::time_point>(make_document(Json("1969-12-31T23:59:59.500Z")).root());
+  ASSERT_TRUE(before_epoch.has_value());
+  EXPECT_EQ(before_epoch.value().time_since_epoch(),
+            std::chrono::duration_cast<SystemClock::duration>(std::chrono::milliseconds(-500)));
+
+  const auto leap_second = bindings.decode<SystemClock::time_point>(make_document(Json("2016-12-31T23:59:60Z")).root());
+  const auto next_second = bindings.decode<SystemClock::time_point>(make_document(Json("2017-01-01T00:00:00Z")).root());
+  ASSERT_TRUE(leap_second.has_value());
+  ASSERT_TRUE(next_second.has_value());
+  EXPECT_EQ(leap_second.value(), next_second.value());
+
+  const char* const invalid_date_times[] = {
+      "2024-02-30T00:00:00Z",      "2024-01-01T24:00:00Z", "2024-01-01T00:00:00",
+      "2024-01-01T00:00:00+24:00", "2023-12-31T12:00:60Z", "2024-01-01T00:00:00.Z",
+  };
+  for (const char* const invalid : invalid_date_times) {
+    const auto result = bindings.decode<SystemClock::time_point>(make_document(Json(invalid)).root());
+    ASSERT_FALSE(result.has_value()) << invalid;
+    EXPECT_EQ(result.diagnostics().first_error_code(), oascpp::CoreError::invalid_value) << invalid;
+  }
+}
+
+TEST(Oascpp, binding_reports_standard_value_errors_at_field_paths) {
+  oascpp::Bindings bindings;
+  ASSERT_TRUE(bindings
+                  .bind<StandardErrorHolder>(oascpp::field("path", &StandardErrorHolder::config_path),
+                                             oascpp::field("timeout", &StandardErrorHolder::timeout),
+                                             oascpp::field("when", &StandardErrorHolder::when))
+                  .has_value());
+
+  const auto invalid = make_document(Json::object({
+      {"path", 42},
+      {"timeout", "fast"},
+      {"when", "not-a-date-time"},
+  }));
+  const auto result = bindings.decode<StandardErrorHolder>(invalid.root());
+  ASSERT_FALSE(result.has_value());
+  const auto& errors = result.diagnostics().errors();
+  ASSERT_EQ(errors.size(), 3u);
+  EXPECT_EQ(errors[0].instance_path.to_string(), "/path");
+  EXPECT_EQ(errors[0].code, oascpp::schema::SchemaError::type_mismatch);
+  EXPECT_EQ(errors[1].instance_path.to_string(), "/timeout");
+  EXPECT_EQ(errors[1].code, oascpp::schema::SchemaError::type_mismatch);
+  EXPECT_EQ(errors[2].instance_path.to_string(), "/when");
+  EXPECT_EQ(errors[2].code, oascpp::CoreError::invalid_value);
+
+  std::string path_with_nul = "config";
+  path_with_nul.push_back('\0');
+  path_with_nul += "runtime.json";
+  const auto nul_result = bindings.decode<std::filesystem::path>(make_document(Json(path_with_nul)).root());
+  ASSERT_FALSE(nul_result.has_value());
+  EXPECT_EQ(nul_result.diagnostics().first_error_code(), oascpp::CoreError::invalid_value);
 }

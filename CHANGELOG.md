@@ -51,6 +51,12 @@ version headings mark development milestones rather than tagged releases.
   `Bindings::verify<T>()` rejecting a registry whose nested `Address` type was
   never registered, and a case that passes schema validation but fails in
   `bind_enum()`, which is the only failure layer a static binding cannot model.
+- **Built-in filesystem and chrono bindings** — runtime `Bindings` and static
+  `BindingTraits` decoders now support `std::filesystem::path` from UTF-8 JSON
+  strings, `std::chrono::duration` from numeric counts in the duration's native
+  period, and `std::chrono::system_clock::time_point` from RFC 3339 date-time
+  strings. Path decoding is lexical and performs no filesystem I/O, while time
+  points normalize offsets and leap seconds to the system clock epoch.
 - **Phase 1 ergonomic API** — `ValidationStatus` (`valid` / `invalid` /
   `incomplete`), `ValidationError::keyword` / `to_string()`,
   `ValidationResult::summary()`, `Result<T>` / `DecodeResult<T>` pointer and

@@ -100,7 +100,9 @@ namespace std_regex_detail {
     "Use make_ecma_262_evaluator() from oascpp/regex/ecma_262.hpp. "
     "std::regex is byte-oriented, backtracks, and lacks Unicode property support.")]]
 inline Evaluator make_std_evaluator() {
-  return [](std::string_view pattern, std::string_view candidate) { return std_regex_detail::match_std(pattern, candidate); };
+  return [](std::string_view pattern, std::string_view candidate) {
+    return std_regex_detail::match_std(pattern, candidate);
+  };
 }
 
 /**

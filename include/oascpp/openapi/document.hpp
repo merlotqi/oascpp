@@ -136,8 +136,7 @@ class Document {
   /** @brief Resolves an operation by HTTP method and path template into an OperationView handle. */
   [[nodiscard]] Result<OperationView> operation(std::string_view method, std::string_view path_template) const;
   /** @brief Resolves an operation by HTTP method and concrete request path. */
-  [[nodiscard]] Result<OperationView> operation_by_path(std::string_view method,
-                                                        std::string_view request_path) const;
+  [[nodiscard]] Result<OperationView> operation_by_path(std::string_view method, std::string_view request_path) const;
 
  private:
   friend class detail::OpenApiCompiler;

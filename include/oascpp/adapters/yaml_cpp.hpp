@@ -6,6 +6,19 @@
  */
 
 #pragma once
+#if defined(__has_include)
+#if __has_include(<yaml-cpp/yaml.h>)
+#define OASCPP_HAS_YAML_CPP 1
+#endif
+#endif
+
+#if !defined(OASCPP_HAS_YAML_CPP)
+#define OASCPP_HAS_YAML_CPP 0
+#endif
+
+#if OASCPP_HAS_YAML_CPP
+
+#include <yaml-cpp/yaml.h>
 
 #include <cerrno>
 #include <cmath>
@@ -22,25 +35,10 @@
 #include <string_view>
 #include <utility>
 
-#if defined(__has_include)
-#if __has_include(<yaml-cpp/yaml.h>)
-#define OASCPP_HAS_YAML_CPP 1
-#endif
-#endif
-
-#if !defined(OASCPP_HAS_YAML_CPP)
-#define OASCPP_HAS_YAML_CPP 0
-#endif
-
-#if OASCPP_HAS_YAML_CPP
-
-#include <yaml-cpp/yaml.h>
-
 #include "oascpp/openapi/document.hpp"
 #include "oascpp/schema/schema.hpp"
 
-namespace oascpp {
-namespace adapters {
+namespace oascpp::adapters {
 namespace yaml_cpp {
 
 namespace detail {
@@ -205,7 +203,6 @@ inline Result<ParsedDocument> try_parse(std::string_view input, std::size_t max_
 }
 
 }  // namespace yaml_cpp
-}  // namespace adapters
-}  // namespace oascpp
+}  // namespace oascpp::adapters
 
 #endif  // OASCPP_HAS_YAML_CPP
