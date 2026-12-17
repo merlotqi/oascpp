@@ -317,6 +317,12 @@ const Operation* Document::find_operation(std::string_view operation_id) const n
 const Operation* Document::find_operation(std::string_view method, std::string_view path_template) const noexcept {
   const PathItem* path = find_path(path_template);
   if (path == nullptr) {
+    const auto hook = webhook_by_name_.find(path_template);
+    if (hook != webhook_by_name_.end() && hook->second < webhooks_.size()) {
+      path = &webhooks_[hook->second];
+    }
+  }
+  if (path == nullptr) {
     return nullptr;
   }
   for (std::size_t index : path->operation_indices) {

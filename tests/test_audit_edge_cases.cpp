@@ -162,11 +162,22 @@ TEST(AuditPillar1OpenApi, webhooks_operations_are_compiled_and_discoverable) {
                              {"responses", Json::object({{"200", Json::object({{"description", "ok"}})}})},
                          })},
             })},
+           {"petRemoved",
+            Json::object({
+                {"delete", Json::object({
+                               {"responses", Json::object({{"200", Json::object({{"description", "ok"}})}})},
+                           })},
+            })},
        })},
   }));
   const auto doc = oas::Document::compile(std::move(spec));
   ASSERT_TRUE(doc.has_value());
   EXPECT_TRUE(doc->operation("onPetAdded").has_value());
+  // Every compiled operation stays reachable by (method, path template) too,
+  // including webhooks without an operationId; they are just not request paths.
+  EXPECT_TRUE(doc->operation("POST", "petAdded").has_value());
+  EXPECT_TRUE(doc->operation("DELETE", "petRemoved").has_value());
+  EXPECT_FALSE(doc->operation_by_path("POST", "/petAdded").has_value());
 }
 
 TEST(AuditPillar1OpenApi, dot_segment_base_uri_resolves_same_document_ref) {

@@ -150,8 +150,12 @@ class Document {
   std::map<std::string, schema::SchemaId, std::less<>> component_schemas_;
   std::vector<Operation> operations_;
   std::vector<PathItem> paths_;
+  // Webhook Path Items (OpenAPI 3.1+): their operations are discoverable by
+  // operationId or by (method, webhook name) but are not routable request paths.
+  std::vector<PathItem> webhooks_;
   std::map<std::string, std::size_t, std::less<>> operation_by_id_;
   std::map<std::string, std::size_t, std::less<>> path_by_template_;
+  std::map<std::string, std::size_t, std::less<>> webhook_by_name_;
   schema::ValidationOptions validation_none_;
   schema::ValidationOptions validation_request_;
   schema::ValidationOptions validation_response_;

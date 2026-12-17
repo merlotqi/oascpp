@@ -143,14 +143,14 @@ jobs:
       - name: Build concurrency tests
         run: >-
           cmake --build build-tsan --parallel 4 --target
-          oascpp_tests_binding oascpp_tests_concurrency
+          oascpp_tests_binding oascpp_tests_binding_codec oascpp_tests_concurrency
           oascpp_tests_ecma_262_regex_schema oascpp_tests_formats_regex
           oascpp_tests_schema_session
 
       - name: Test with ThreadSanitizer
         run: >-
           ctest --test-dir build-tsan
-          -R 'oascpp_tests_(binding|concurrency|ecma_262_regex_schema|formats_regex|schema_session)'
+          -R '^oascpp_tests_(binding|binding_codec|concurrency|ecma_262_regex_schema|formats_regex|schema_session)$'
           --output-on-failure
         env:
           TSAN_OPTIONS: halt_on_error=1

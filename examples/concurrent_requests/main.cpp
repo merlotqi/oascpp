@@ -307,7 +307,7 @@ int main(int argc, char** argv) {
 
   const unsigned hardware = std::thread::hardware_concurrency();
   const unsigned workers = std::max(2u, std::min(8u, hardware == 0 ? 4u : hardware));
-  constexpr int kIterations = 25;
+  const int kIterations = 25;
   std::cout << "\nrunning " << workers << " worker threads x " << kIterations << " iterations over " << cases.size()
             << " inputs...\n";
 

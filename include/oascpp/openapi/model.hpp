@@ -18,9 +18,11 @@
  *
  * For objects reached through $ref, `source` points at the resolved target,
  * not at the occurrence of the reference. Some version-specific root fields
- * are validated but have no AST struct: 3.1 webhooks, jsonSchemaDialect and
+ * are validated but have no dedicated AST struct: jsonSchemaDialect and
  * components.pathItems, and 3.2 $self and components.mediaTypes. Read them
- * from the root source view when needed.
+ * from the root source view when needed. Webhook operations are compiled into
+ * operations() and can be looked up by operationId or by (method, webhook name),
+ * but they are not routable request paths.
  */
 
 #pragma once

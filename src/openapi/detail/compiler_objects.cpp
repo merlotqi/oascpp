@@ -539,9 +539,13 @@ Result<void> OpenApiCompiler::compile_path_item(ValueView path_member, bool is_w
   // a failure part-way through leaves no half-built PathItem in the document.
   // A repeated template overwrites the lookup entry while paths_ keeps both
   // entries; JSON objects cannot legally repeat a key, so this is only reachable
-  // through an adapter that does not enforce uniqueness. Webhook entries are
-  // compiled for their operations only and are not routable request paths.
+  // through an adapter that does not enforce uniqueness. Webhook entries keep
+  // their PathItem in a separate table so operation(method, webhook name) works
+  // without exposing them as routable request paths.
   if (is_webhook) {
+    const std::size_t webhook_index = doc_.webhooks_.size();
+    doc_.webhook_by_name_[path_item.path_template] = webhook_index;
+    doc_.webhooks_.push_back(std::move(path_item));
     return Result<void>{};
   }
   const std::size_t path_index = doc_.paths_.size();
