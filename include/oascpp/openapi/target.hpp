@@ -27,6 +27,7 @@
 #include <oascpp/schema/compiled_schema.hpp>
 #include <oascpp/schema/validator.hpp>
 #include <oascpp/value.hpp>
+#include <optional>
 #include <string_view>
 #include <utility>
 
@@ -77,12 +78,13 @@ class Target {
 
   template <class T>
   [[nodiscard]] DecodeResult<T> decode(ValueView instance, const schema::ValidationOptions& validation_options,
-                                       DecodeOptions decode_options = {}) const {
+                                       std::optional<DecodeOptions> decode_options = std::nullopt) const {
     ValidationResult vr = validate(instance, validation_options);
     if (!vr.ok()) {
       return DecodeResult<T>::from_diagnostics(std::move(vr));
     }
-    return oascpp::decode<T>(instance, doc_->schemas(), schema_id_, decode_options);
+    return oascpp::decode<T>(instance, doc_->schemas(), schema_id_,
+                             decode_options ? *decode_options : doc_->default_decode_options());
   }
 
 #if OASCPP_OPENAPI_HAS_RUNTIME_BINDINGS
@@ -99,12 +101,13 @@ class Target {
   template <class T>
   [[nodiscard]] DecodeResult<T> decode(ValueView instance, const Bindings& bindings,
                                        const schema::ValidationOptions& validation_options,
-                                       DecodeOptions decode_options = {}) const {
+                                       std::optional<DecodeOptions> decode_options = std::nullopt) const {
     ValidationResult vr = validate(instance, validation_options);
     if (!vr.ok()) {
       return DecodeResult<T>::from_diagnostics(std::move(vr));
     }
-    return bindings.decode<T>(instance, doc_->schemas(), schema_id_, decode_options);
+    return bindings.decode<T>(instance, doc_->schemas(), schema_id_,
+                              decode_options ? *decode_options : doc_->default_decode_options());
   }
 #endif  // OASCPP_OPENAPI_HAS_RUNTIME_BINDINGS
 

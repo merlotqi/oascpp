@@ -5,7 +5,7 @@
 
 | Workflow | Trigger | Purpose |
 | --- | --- | --- |
-| [`ci.yml`](.github/workflows/ci.yml) | Push to `main` / `master`, pull request, manual | Cross-platform build and test, conformance, sanitizers, benchmarks, fuzzing, no-RTTI surface, formatting |
+| [`ci.yml`](.github/workflows/ci.yml) | Push to `main` / `master`, pull request, manual | Cross-platform build and test, conformance, sanitizers, ThreadSanitizer, benchmarks, fuzzing, no-RTTI / no-exceptions surface, formatting |
 | [`release.yml`](.github/workflows/release.yml) | Push a `v*` tag | Build install trees, package artifacts, publish a GitHub Release |
 
 No repository secrets are required. The release workflow uses the built-in
@@ -27,10 +27,10 @@ permissions for this repository.
 Example targets are `oascpp_example_quickstart`,
 `oascpp_example_quickstart_schema_only`, `oascpp_example_petstore`,
 `oascpp_example_user_registration`, `oascpp_example_runtime_bindings`,
-`oascpp_example_custom_bindings`, `oascpp_example_request_linear_algebra`, and
-`oascpp_example_colorcpp_theme`. The Eigen- and colorcpp-based examples are
-registered when their dependency is available; the `optional-dependencies` job
-always builds them.
+`oascpp_example_custom_bindings`, `oascpp_example_concurrent_requests`,
+`oascpp_example_request_linear_algebra`, and `oascpp_example_colorcpp_theme`.
+The Eigen- and colorcpp-based examples are registered when their dependency is
+available; the `optional-dependencies` job always builds them.
 
 Configure and test commands are deliberately close to the local workflow in
 [BUILD.md](BUILD.md):
@@ -66,11 +66,25 @@ Runs on `ubuntu-latest` with Clang and `OASCPP_ENABLE_SANITIZERS=ON`. The job
 runs `oascpp_tests` with ASan and UBSan enabled. MSVC sanitizer coverage is not
 included because it requires additional flags for every static library.
 
+### ThreadSanitizer
+
+Runs on `ubuntu-latest` with GCC and `-fsanitize=thread`, building only the
+concurrency tests: shared `Bindings` decoding (`oascpp_tests_binding`), the
+dedicated shared-fixture suite (`oascpp_tests_concurrency`: shared compiled
+schema and validation options, shared `Document`/`Target` decode through both
+binding paths, shared compiled regex table, and a high-concurrency mixed
+workload), and the three tests that validate compiled schemas and regex tables
+from several threads (`oascpp_tests_ecma_262_regex_schema`,
+`oascpp_tests_formats_regex`, `oascpp_tests_schema_session`). The job lowers
+`vm.mmap_rnd_bits` first so TSan can map its shadow memory on newer kernels.
+
 ### Benchmarks
 
-Builds `oascpp_benchmarks` in Release mode and runs a short smoke pass with
-`--benchmark_min_time=0.01s`. This verifies that benchmark code keeps compiling
-without making CI timing-sensitive.
+Builds `oascpp_benchmarks` (including the `BM_Concurrent*` 1/2/4/8-thread
+scaling rows from `bench_concurrent.cpp`) and `oascpp_regex_benchmarks` in
+Release mode and runs a short smoke pass with `--benchmark_min_time=0.01s`.
+This verifies that benchmark code keeps compiling without making CI
+timing-sensitive.
 
 ### Fuzzing
 
@@ -88,16 +102,27 @@ fuzz is worse than a red one, so it fails loudly instead. Crash artifacts go to
 Time budget per target is `-max_total_time=45`, so a full run adds roughly three
 minutes on top of the build.
 
-### No-RTTI surface
+### No-RTTI and no-exceptions surface
 
-Two independent checks on `ubuntu-latest`:
+Checks on `ubuntu-latest`:
 
 1. Build the library with `-DCMAKE_CXX_FLAGS=-fno-rtti` to prove the static
    library itself does not depend on RTTI.
 2. Compile a translation unit that includes
    `<oascpp/openapi/openapi.hpp>`, `<oascpp/binding/static_binding.hpp>`, and
-   `<oascpp/schema/presets.hpp>` with `-fno-rtti -Werror`, plus a second one with
-   `-fno-rtti -fno-exceptions`.
+   `<oascpp/schema/presets.hpp>` with `-fno-rtti -Werror`.
+3. Build the library with `-fno-exceptions -fno-rtti`, then compile, link, and
+   run a smoke program that exercises `DocumentBuilder::try_append()` /
+   `try_append_member()`, static binding decode, and schema compile +
+   validation with the ECMA-262 regex engine. This is what proves the library
+   actually builds without exceptions; a header-only syntax check cannot catch
+   `throw` or `try`/`catch` in `src/`.
+4. Compile `<oascpp/binding.hpp>` with `-fno-rtti` and require it to fail with
+   the `requires RTTI` `#error` rather than raw `typeid` diagnostics.
+5. Compile `<oascpp/binding/static_binding.hpp>` followed by
+   `<oascpp/binding/ext.hpp>` with no third-party include paths: the binding
+   headers must not define `OASCPP_HAS_*` extension macros, and each extension
+   must compile to nothing with `OASCPP_HAS_EIGEN == 0` and friends.
 
 The OpenAPI layer used to require RTTI through `<oascpp/binding.hpp>`; these
 checks are what keep that boundary from regressing.
@@ -150,6 +175,12 @@ cmake -S . -B build-no-rtti -DCMAKE_BUILD_TYPE=Release \
   -DOASCPP_BUILD_TESTS=OFF -DOASCPP_BUILD_EXAMPLES=OFF \
   -DCMAKE_CXX_FLAGS=-fno-rtti
 cmake --build build-no-rtti --parallel 4
+
+# No-exceptions library build (the smoke program lives in the no-rtti job).
+cmake -S . -B build-no-exceptions -DCMAKE_BUILD_TYPE=Release \
+  -DOASCPP_BUILD_TESTS=OFF -DOASCPP_BUILD_EXAMPLES=OFF \
+  -DCMAKE_CXX_FLAGS="-fno-exceptions -fno-rtti"
+cmake --build build-no-exceptions --parallel 4
 ```
 
 On a toolchain without a libFuzzer runtime (Apple clang, for example) the same

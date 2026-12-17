@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <oascpp/regex/detail/compiler.hpp>
 #include <oascpp/regex/detail/unicode_properties.hpp>
 #include <string_view>
@@ -263,14 +264,18 @@ class Parser {
   }
 
   bool fail(std::size_t offset, const char* reason) {
+    // A hard syntax error overrides any earlier soft "unsupported construct"
+    // marker: the pattern is invalid, not merely unsupported.
+    unsupported_ = false;
     error_offset_ = offset;
     error_reason_ = reason;
     return false;
   }
 
   bool fail_unsupported(std::size_t offset, const char* reason) {
+    static_cast<void>(fail(offset, reason));
     unsupported_ = true;
-    return fail(offset, reason);
+    return false;
   }
 
   bool make_node(NodeKind kind, std::uint32_t& out, std::vector<std::uint32_t> children = {}) {
@@ -422,10 +427,23 @@ class Parser {
       if (kind == ':') {
         ++position_;
       } else if (kind == '=' || kind == '!') {
-        return fail_unsupported(position_, "lookahead is not supported by the built-in engine");
+        // Valid ECMA-262 syntax the engine cannot execute. Keep parsing the
+        // group body so an unclosed `(?=` still reports invalid, not unsupported.
+        if (error_reason_[0] == '\0') {
+          error_offset_ = position_;
+          error_reason_ = "lookahead is not supported by the built-in engine";
+        }
+        unsupported_ = true;
+        ++position_;
       } else if (kind == '<') {
         if (peek(1) == '=' || peek(1) == '!') {
-          return fail_unsupported(position_, "lookbehind is not supported by the built-in engine");
+          if (error_reason_[0] == '\0') {
+            error_offset_ = position_;
+            error_reason_ = "lookbehind is not supported by the built-in engine";
+          }
+          unsupported_ = true;
+          position_ += 2;
+          goto parse_group_body;
         }
         position_ += 1;
         const std::size_t name_start = position_;
@@ -464,6 +482,7 @@ class Parser {
         return fail(position_, "unknown group kind");
       }
     }
+  parse_group_body:
     std::uint32_t inner = 0;
     if (!parse_alternation(inner)) {
       return false;
@@ -741,7 +760,35 @@ class Parser {
       case 'u':
         ++position_;
         if (!at_end() && peek() == '{') {
-          return fail_unsupported(position_, "code point escapes are not supported by the built-in engine");
+          const std::size_t open = position_++;
+          std::uint32_t code_point = 0;
+          std::size_t digits = 0;
+          while (!at_end() && peek() != '}') {
+            const int digit = hex_value(peek());
+            if (digit < 0) {
+              return fail(position_, "invalid hexadecimal escape");
+            }
+            code_point = code_point * 16u + static_cast<std::uint32_t>(digit);
+            if (code_point > max_code_point) {
+              return fail(position_, "unicode code point is out of range");
+            }
+            ++position_;
+            ++digits;
+          }
+          if (digits == 0) {
+            return fail(open, "empty unicode code point escape");
+          }
+          if (at_end()) {
+            return fail(open, "unterminated unicode code point escape");
+          }
+          ++position_;
+          if (error_reason_[0] == '\0') {
+            error_offset_ = open;
+            error_reason_ = "code point escapes are not supported by the built-in engine";
+          }
+          unsupported_ = true;
+          out = code_point;
+          return true;
         }
         {
           std::uint32_t first = 0;
@@ -775,11 +822,11 @@ class Parser {
       default:
         break;
     }
-    if (escape >= '1' && escape <= '9') {
-      return fail_unsupported(position_, "backreferences are not supported by the built-in engine");
-    }
     if (escape == '8' || escape == '9') {
       return fail(position_, "invalid escape");
+    }
+    if (escape >= '1' && escape <= '9') {
+      return fail_unsupported(position_, "backreferences are not supported by the built-in engine");
     }
     if (!is_identity_escape_character(escape) && !(in_class && escape == '-')) {
       return fail(position_, "invalid identity escape in unicode mode");
@@ -829,17 +876,21 @@ class Parser {
     } else if (character == '{') {
       std::size_t saved = position_;
       ++position_;
-      if (!read_decimal(minimum)) {
+      std::uint64_t minimum_wide = 0;
+      std::uint64_t maximum_wide = 0;
+      bool overflow = false;
+      if (!read_decimal(minimum_wide, overflow)) {
         position_ = saved;
         out = atom;
         return true;
       }
-      maximum = minimum;
+      maximum_wide = minimum_wide;
+      bool unbounded = false;
       if (peek() == ',') {
         ++position_;
         if (peek() == '}') {
-          maximum = k_unbounded;
-        } else if (!read_decimal(maximum)) {
+          unbounded = true;
+        } else if (!read_decimal(maximum_wide, overflow)) {
           position_ = saved;
           out = atom;
           return true;
@@ -851,9 +902,17 @@ class Parser {
         return true;
       }
       ++position_;
-      if (maximum != k_unbounded && minimum > maximum) {
+      if (overflow) {
+        return fail(saved, "quantifier value is too large");
+      }
+      if (!unbounded && minimum_wide > maximum_wide) {
         return fail(saved, "quantifier bounds are out of order");
       }
+      if (minimum_wide > 0xFFFFFFFEu || (!unbounded && maximum_wide > 0xFFFFFFFEu)) {
+        return fail_unsupported(saved, "quantifier value exceeds the built-in engine limit");
+      }
+      minimum = static_cast<std::uint32_t>(minimum_wide);
+      maximum = unbounded ? k_unbounded : static_cast<std::uint32_t>(maximum_wide);
     } else {
       out = atom;
       return true;
@@ -867,7 +926,8 @@ class Parser {
         return fail(position_ - 1, "possessive quantifiers are not part of ECMA-262");
       }
     }
-    if (!at_end() && (peek() == '*' || peek() == '+' || peek() == '?' || peek() == '{')) {
+    if (!at_end() && (peek() == '*' || peek() == '+' || peek() == '?' ||
+                      (peek() == '{' && looks_like_braced_quantifier()))) {
       return fail(position_, "nothing to repeat");
     }
     if (!make_node(NodeKind::repeat, out, {atom})) {
@@ -879,18 +939,22 @@ class Parser {
     return true;
   }
 
-  bool read_decimal(std::uint32_t& value) {
+  bool read_decimal(std::uint64_t& value, bool& overflow) {
     std::size_t digits = 0;
     std::uint64_t total = 0;
     while (!at_end() && is_ascii_digit(peek())) {
-      total = total * 10 + static_cast<std::uint64_t>(peek() - '0');
-      if (total > 0xFFFFu) {
-        total = 0xFFFFu;
+      if (!overflow) {
+        const std::uint64_t digit = static_cast<std::uint64_t>(peek() - '0');
+        if (total > (std::numeric_limits<std::uint64_t>::max() - digit) / 10u) {
+          overflow = true;
+        } else {
+          total = total * 10u + digit;
+        }
       }
       ++position_;
       ++digits;
     }
-    value = static_cast<std::uint32_t>(total);
+    value = total;
     return digits > 0;
   }
 
@@ -1115,6 +1179,10 @@ bool Emitter::emit_alternate(std::uint32_t index, Fragment& out) {
   Fragment result;
   result.empty = false;
   result.start = split;
+  // The left branch always leaves through `jump`, so its target is an exit
+  // slot just like the right branch's pending patches. Keeping it in `patches`
+  // lets an enclosing repetition redirect both branches back to its split.
+  result.patches.push_back(Patch{jump, false});
   for (const Patch& slot : right.patches) {
     result.patches.push_back(slot);
   }
@@ -1304,6 +1372,12 @@ RegexCompileResult compile_regex(std::string_view pattern) {
   std::uint32_t root = 0;
   if (!parser.parse(root)) {
     result.status = parser.unsupported() ? RegexCompileStatus::unsupported : RegexCompileStatus::invalid;
+    result.error_offset = parser.error_offset();
+    result.reason = parser.error_reason();
+    return result;
+  }
+  if (parser.unsupported()) {
+    result.status = RegexCompileStatus::unsupported;
     result.error_offset = parser.error_offset();
     result.reason = parser.error_reason();
     return result;

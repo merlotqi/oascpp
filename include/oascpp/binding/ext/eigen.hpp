@@ -13,21 +13,25 @@
  * templates are deliberately excluded because they do not describe a small
  * inline destination value.
  *
- * This header only contributes the value codec. Include
- * `<oascpp/binding.hpp>` or `<oascpp/binding/static_binding.hpp>` for the
- * decode entry points.
+ * This header only contributes the value codec. Include it explicitly after
+ * `<oascpp/binding.hpp>` or `<oascpp/binding/static_binding.hpp>`; those
+ * headers do not include extension headers. Predefine `OASCPP_HAS_EIGEN` to 0
+ * or 1 to override dependency detection.
  */
 
 #pragma once
 
+// Callers may predefine OASCPP_HAS_EIGEN to 0 or 1 to override detection.
+#if !defined(OASCPP_HAS_EIGEN)
 #if defined(__has_include)
 #if __has_include(<Eigen/Core>)
 #define OASCPP_HAS_EIGEN 1
-#endif
-#endif
-
-#if !defined(OASCPP_HAS_EIGEN)
+#else
 #define OASCPP_HAS_EIGEN 0
+#endif
+#else
+#define OASCPP_HAS_EIGEN 0
+#endif
 #endif
 
 #if OASCPP_HAS_EIGEN

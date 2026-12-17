@@ -1,0 +1,6 @@
+{
+  "orderId": "ORD-104217",
+  "customer": { "name": "Ada Lovelace", "email": "ada@example.com" },
+  "items": [],
+  "shipping": { "country": "GB", "postalCode": "12345" }
+}

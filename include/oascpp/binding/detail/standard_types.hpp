@@ -23,6 +23,58 @@
 
 namespace oascpp::detail {
 
+namespace filesystem_path_detail {
+
+// Rejects malformed UTF-8 (overlong forms, surrogates, code points above
+// U+10FFFF, truncated sequences). Windows path construction converts UTF-8 to
+// UTF-16 and may throw on invalid input, so validation here keeps the decode
+// path total and gives the same result on every platform.
+[[nodiscard]] inline bool is_valid_utf8(std::string_view text) noexcept {
+  std::size_t index = 0;
+  while (index < text.size()) {
+    const auto lead = static_cast<unsigned char>(text[index]);
+    if (lead < 0x80) {
+      ++index;
+      continue;
+    }
+    std::size_t trailing = 0;
+    std::uint32_t code_point = 0;
+    std::uint32_t minimum = 0;
+    if ((lead & 0xE0) == 0xC0) {
+      trailing = 1;
+      minimum = 0x80;
+      code_point = lead & 0x1F;
+    } else if ((lead & 0xF0) == 0xE0) {
+      trailing = 2;
+      minimum = 0x800;
+      code_point = lead & 0x0F;
+    } else if ((lead & 0xF8) == 0xF0) {
+      trailing = 3;
+      minimum = 0x10000;
+      code_point = lead & 0x07;
+    } else {
+      return false;
+    }
+    if (index + trailing >= text.size()) {
+      return false;
+    }
+    for (std::size_t offset = 1; offset <= trailing; ++offset) {
+      const auto next = static_cast<unsigned char>(text[index + offset]);
+      if ((next & 0xC0) != 0x80) {
+        return false;
+      }
+      code_point = (code_point << 6) | (next & 0x3F);
+    }
+    if (code_point < minimum || code_point > 0x10FFFF || (code_point >= 0xD800 && code_point <= 0xDFFF)) {
+      return false;
+    }
+    index += trailing + 1;
+  }
+  return true;
+}
+
+}  // namespace filesystem_path_detail
+
 [[nodiscard]] inline std::filesystem::path filesystem_path_from_utf8(std::string_view value) {
 #if defined(__cpp_char8_t)
   std::u8string utf8;
@@ -46,6 +98,9 @@ namespace oascpp::detail {
   if (value.find('\0') != std::string_view::npos) {
     return context.report(CoreError::invalid_value, "filesystem path contains a NUL character", input,
                           "path without NUL");
+  }
+  if (!filesystem_path_detail::is_valid_utf8(value)) {
+    return context.report(CoreError::invalid_value, "filesystem path is not valid UTF-8", input, "UTF-8 string");
   }
   output = filesystem_path_from_utf8(value);
   return true;

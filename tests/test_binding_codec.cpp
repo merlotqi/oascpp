@@ -3,14 +3,22 @@
 #include <array>
 #include <cstddef>
 #include <oascpp/binding.hpp>
+#include <oascpp/detail/small_vector.hpp>
 #include <oascpp/schema/compiler.hpp>
 #include <optional>
 #include <string>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 #include "allocation_counter.hpp"
 #include "json_dsl.hpp"
+
+// Binding headers must stay free of optional third-party integrations: the
+// extension headers are opt-in and only included explicitly.
+#if defined(OASCPP_HAS_EIGEN) || defined(OASCPP_HAS_GLM) || defined(OASCPP_HAS_COLORCPP)
+#error "binding headers must not include extension headers automatically"
+#endif
 
 using oascpp_test::Json;
 using oascpp_test::make_document;
@@ -197,6 +205,10 @@ namespace {
 
 using namespace binding_codec_test;
 
+// DecodeContext construction itself can allocate under debug standard libraries
+// (for example MSVC iterator-debugging container proxies). Measuring that cost
+// separately keeps the assertion below equivalent to "a successful decode adds
+// no allocations of its own".
 std::size_t decode_context_allocation_baseline() {
   oascpp_test::AllocationTrackingScope scope;
   oascpp::detail::DecodeContext context;
@@ -530,6 +542,56 @@ TEST(BindingCodec, successful_codec_decodes_do_not_allocate) {
   EXPECT_EQ(static_allocations, context_baseline);
   ASSERT_TRUE(decoded.has_value());
   ASSERT_TRUE(decoded->has_value()) << decoded->diagnostics().summary();
+}
+
+TEST(BindingCodec, small_vector_copy_and_move_preserve_inline_and_heap_storage) {
+  oascpp::detail::SmallVector<int, 2> inline_source;
+  inline_source.push_back(1);
+  inline_source.push_back(2);
+  oascpp::detail::SmallVector<int, 2> inline_copy(inline_source);
+  ASSERT_EQ(inline_copy.size(), 2u);
+  EXPECT_EQ(inline_copy[0], 1);
+  EXPECT_EQ(inline_copy[1], 2);
+
+  oascpp::detail::SmallVector<int, 2> heap_source;
+  for (int value = 0; value < 5; ++value) {
+    heap_source.push_back(value);
+  }
+  oascpp::detail::SmallVector<int, 2> heap_copy(heap_source);
+  ASSERT_EQ(heap_copy.size(), 5u);
+  for (std::size_t index = 0; index < heap_copy.size(); ++index) {
+    EXPECT_EQ(heap_copy[index], static_cast<int>(index));
+  }
+
+  // Copy assignment must work in both directions: heap -> inline and inline -> heap.
+  oascpp::detail::SmallVector<int, 2> target;
+  target = heap_copy;
+  ASSERT_EQ(target.size(), 5u);
+  EXPECT_EQ(target[4], 4);
+  target = inline_source;
+  ASSERT_EQ(target.size(), 2u);
+  EXPECT_EQ(target[1], 2);
+  auto& self_alias = target;
+  target = self_alias;
+  ASSERT_EQ(target.size(), 2u);
+
+  oascpp::detail::SmallVector<int, 2> moved(std::move(heap_copy));
+  ASSERT_EQ(moved.size(), 5u);
+  EXPECT_EQ(moved[3], 3);
+  EXPECT_TRUE(heap_copy.empty());
+
+  oascpp::detail::SmallVector<int, 2> move_target;
+  move_target.push_back(9);
+  move_target.push_back(9);
+  move_target.push_back(9);
+  move_target = std::move(moved);
+  ASSERT_EQ(move_target.size(), 5u);
+  EXPECT_EQ(move_target[0], 0);
+  EXPECT_TRUE(moved.empty());
+
+  move_target.pop_back();
+  EXPECT_EQ(move_target.size(), 4u);
+  EXPECT_EQ(move_target.back(), 3);
 }
 
 }  // namespace

@@ -90,9 +90,7 @@ struct Mat2 {
   std::array<double, 4> coefficients{};
 };
 
-bool operator==(const Mat2& lhs, const Mat2& rhs) noexcept {
-  return lhs.coefficients == rhs.coefficients;
-}
+bool operator==(const Mat2& lhs, const Mat2& rhs) noexcept { return lhs.coefficients == rhs.coefficients; }
 
 struct FirmwareVersion {
   int major = 0;
@@ -129,8 +127,8 @@ struct BrightnessRangeCodec {
       return false;
     }
     if (output.low > output.high) {
-      return decoder.context().report(oascpp::CoreError::invalid_value,
-                                      "brightness low must not exceed high", input, "[low, high]");
+      return decoder.context().report(oascpp::CoreError::invalid_value, "brightness low must not exceed high", input,
+                                      "[low, high]");
     }
     return true;
   }
@@ -188,8 +186,7 @@ struct BindingValueCodec<custom_bindings_example::RgbColor> {
       return false;
     }
     if (text.size() != 7 || text[0] != '#') {
-      return decoder.context().report(CoreError::invalid_value, "color must use the #RRGGBB form", input,
-                                      "#RRGGBB");
+      return decoder.context().report(CoreError::invalid_value, "color must use the #RRGGBB form", input, "#RRGGBB");
     }
     const int red_high = custom_bindings_example::detail::hex_value(text[1]);
     const int red_low = custom_bindings_example::detail::hex_value(text[2]);
@@ -198,8 +195,7 @@ struct BindingValueCodec<custom_bindings_example::RgbColor> {
     const int blue_high = custom_bindings_example::detail::hex_value(text[5]);
     const int blue_low = custom_bindings_example::detail::hex_value(text[6]);
     if (red_high < 0 || red_low < 0 || green_high < 0 || green_low < 0 || blue_high < 0 || blue_low < 0) {
-      return decoder.context().report(CoreError::invalid_value, "color digits must be hexadecimal", input,
-                                      "#RRGGBB");
+      return decoder.context().report(CoreError::invalid_value, "color digits must be hexadecimal", input, "#RRGGBB");
     }
     output = custom_bindings_example::RgbColor{static_cast<std::uint8_t>(red_high * 16 + red_low),
                                                static_cast<std::uint8_t>(green_high * 16 + green_low),
@@ -288,18 +284,18 @@ bool starts_with(std::string_view text, std::string_view prefix) {
 std::string format_color(const RgbColor& color) {
   std::ostringstream stream;
   stream << '#' << std::hex << std::uppercase << std::setfill('0');
-  stream << std::setw(2) << static_cast<int>(color.red) << std::setw(2) << static_cast<int>(color.green)
-         << std::setw(2) << static_cast<int>(color.blue);
+  stream << std::setw(2) << static_cast<int>(color.red) << std::setw(2) << static_cast<int>(color.green) << std::setw(2)
+         << static_cast<int>(color.blue);
   return stream.str();
 }
 
 void print_theme(const ThemeRequest& theme) {
-  std::cout << "     device " << theme.device_id << ", accent " << format_color(theme.accent)
-            << ", brightness [" << theme.brightness.low << ", " << theme.brightness.high << "]\n";
+  std::cout << "     device " << theme.device_id << ", accent " << format_color(theme.accent) << ", brightness ["
+            << theme.brightness.low << ", " << theme.brightness.high << "]\n";
   if (theme.orientation.has_value()) {
     const std::array<double, 4>& matrix = theme.orientation->coefficients;
-    std::cout << "     2x2 orientation (row-major) = [" << matrix[0] << ", " << matrix[1] << "; "
-              << matrix[2] << ", " << matrix[3] << "]\n";
+    std::cout << "     2x2 orientation (row-major) = [" << matrix[0] << ", " << matrix[1] << "; " << matrix[2] << ", "
+              << matrix[3] << "]\n";
   }
   if (theme.firmware.has_value()) {
     std::cout << "     firmware " << theme.firmware->major << '.' << theme.firmware->minor << '.'
@@ -341,8 +337,7 @@ int main(int argc, char** argv) {
   if (!api) {
     return report("load openapi document: " + api.error().message);
   }
-  std::cout << "loaded OpenAPI " << api->openapi_version() << " from "
-            << document_path.filename().string() << "\n\n";
+  std::cout << "loaded OpenAPI " << api->openapi_version() << " from " << document_path.filename().string() << "\n\n";
 
   auto operation = api->operation("configureTheme");
   if (!operation) {
@@ -358,10 +353,8 @@ int main(int argc, char** argv) {
   // them for this registry so the same request can be decoded both ways.
   Bindings bindings;
   auto bound = bindings.bind<ThemeRequest>(
-      oascpp::field("deviceId", &ThemeRequest::device_id),
-      oascpp::field("accent", &ThemeRequest::accent),
-      oascpp::field("brightness", &ThemeRequest::brightness),
-      oascpp::field("orientation", &ThemeRequest::orientation),
+      oascpp::field("deviceId", &ThemeRequest::device_id), oascpp::field("accent", &ThemeRequest::accent),
+      oascpp::field("brightness", &ThemeRequest::brightness), oascpp::field("orientation", &ThemeRequest::orientation),
       oascpp::field("firmware", &ThemeRequest::firmware));
   if (!bound) {
     return report("register ThemeRequest: " + bound.error().message);
@@ -405,8 +398,7 @@ int main(int argc, char** argv) {
     const bool expect_schema_error = starts_with(name, "invalid-schema-");
     const bool expect_binding_error = starts_with(name, "invalid-binding-");
     if (!expect_valid && !expect_schema_error && !expect_binding_error) {
-      return report("input must start with valid, invalid-schema-, or invalid-binding-: " +
-                    path.filename().string());
+      return report("input must start with valid, invalid-schema-, or invalid-binding-: " + path.filename().string());
     }
 
     const std::string text = read_file(path, error);
@@ -431,8 +423,8 @@ int main(int argc, char** argv) {
       }
       if (!static_decoded) {
         ++failures;
-        std::cout << "FAIL (compile-time decode rejected a valid input)\n  "
-                  << static_decoded.error().summary(1) << '\n';
+        std::cout << "FAIL (compile-time decode rejected a valid input)\n  " << static_decoded.error().summary(1)
+                  << '\n';
         continue;
       }
       if (!(static_decoded.value() == decoded.value())) {
@@ -447,8 +439,7 @@ int main(int argc, char** argv) {
 
     if (decoded || static_decoded) {
       ++failures;
-      std::cout << "FAIL (expected " << (expect_schema_error ? "schema rejection" : "binding rejection")
-                << ")\n";
+      std::cout << "FAIL (expected " << (expect_schema_error ? "schema rejection" : "binding rejection") << ")\n";
       continue;
     }
     const std::error_code actual = decoded.error().first_error_code();

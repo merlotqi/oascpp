@@ -27,7 +27,9 @@ function(oascpp_add_unit_test target)
   target_link_libraries(${target} PRIVATE oascpp::oascpp GTest::gtest_main)
 
   if(MSVC)
-    target_compile_options(${target} PRIVATE /W4)
+    # Test sources contain UTF-8 string literals; compile them as UTF-8 on every
+    # locale so narrow literals match the UTF-8 input the library decodes.
+    target_compile_options(${target} PRIVATE /W4 /utf-8)
   else()
     target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)
   endif()
@@ -50,6 +52,7 @@ endfunction()
 set(OASCPP_UNIT_TEST_TARGETS)
 
 oascpp_add_unit_test(oascpp_tests_binding test_binding.cpp binding_fixture.cpp)
+oascpp_add_unit_test(oascpp_tests_concurrency test_concurrency.cpp)
 oascpp_add_unit_test(oascpp_tests_static_binding test_static_binding.cpp)
 oascpp_add_unit_test(oascpp_tests_binding_codec test_binding_codec.cpp allocation_counter.cpp)
 if(OASCPP_EIGEN_TARGET)
@@ -89,6 +92,27 @@ oascpp_add_unit_test(oascpp_tests_openapi_3_2 test_openapi_3_2.cpp)
 # working, and `ctest -R oascpp_tests` selects every unit test executable.
 add_custom_target(oascpp_tests DEPENDS ${OASCPP_UNIT_TEST_TARGETS})
 
+# Standalone audit edge-case reproduction runner (`oascpp_audit_edge_cases`).
+# Built alongside tests so findings can be reproduced and tracked as fixes land;
+# opt into CTest via -DOASCPP_ENABLE_AUDIT_CTEST=ON once cases are resolved.
+option(OASCPP_ENABLE_AUDIT_CTEST "Register oascpp_audit_edge_cases in CTest" ON)
+add_executable(oascpp_audit_edge_cases test_audit_edge_cases.cpp)
+target_link_libraries(oascpp_audit_edge_cases PRIVATE oascpp::oascpp GTest::gtest_main)
+if(MSVC)
+  target_compile_options(oascpp_audit_edge_cases PRIVATE /W4 /utf-8)
+else()
+  target_compile_options(oascpp_audit_edge_cases PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+if(OASCPP_NLOHMANN_JSON_TARGET)
+  target_link_libraries(oascpp_audit_edge_cases PRIVATE ${OASCPP_NLOHMANN_JSON_TARGET})
+endif()
+if(OASCPP_YAML_CPP_TARGET)
+  target_link_libraries(oascpp_audit_edge_cases PRIVATE ${OASCPP_YAML_CPP_TARGET})
+endif()
+if(OASCPP_ENABLE_AUDIT_CTEST)
+  add_test(NAME oascpp_audit_edge_cases COMMAND oascpp_audit_edge_cases)
+endif()
+
 if(OASCPP_BUILD_CONFORMANCE_TESTS)
   if(NOT OASCPP_NLOHMANN_JSON_TARGET)
     message(FATAL_ERROR "OASCPP_BUILD_CONFORMANCE_TESTS requires nlohmann/json")
@@ -119,7 +143,7 @@ if(OASCPP_BUILD_CONFORMANCE_TESTS)
     OASCPP_METASCHEMA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data/metaschema")
 
   if(MSVC)
-    target_compile_options(oascpp_conformance_tests PRIVATE /W4)
+    target_compile_options(oascpp_conformance_tests PRIVATE /W4 /utf-8)
   else()
     target_compile_options(oascpp_conformance_tests PRIVATE -Wall -Wextra -Wpedantic)
   endif()

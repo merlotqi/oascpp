@@ -24,6 +24,7 @@ OUTPUT = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else DEFAULT_OUTPUT
 # Cn (unassigned) and Cs (surrogates) are absent on purpose: an unassigned code point
 # has no category to match, and a surrogate can never come out of the UTF-8 decoder.
 SINGLETONS = [
+    "Cc",
     "Lu", "Ll", "Lt", "Lm", "Lo",
     "Mn", "Mc", "Me",
     "Nd", "Nl", "No",
@@ -42,6 +43,7 @@ AGGREGATES = {
 }
 
 ALIASES = {
+    "Cc": ["Cc", "Control"],
     "L": ["L", "Letter"],
     "Lu": ["Lu", "Uppercase_Letter"],
     "Ll": ["Ll", "Lowercase_Letter"],

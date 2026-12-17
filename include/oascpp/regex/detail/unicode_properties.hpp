@@ -719,6 +719,12 @@ inline constexpr RegexRange kAlphabetic[] = {
     {0x31350, 0x323AF},
 };
 
+/** @brief General_Category Cc (2 intervals). */
+inline constexpr RegexRange kCc[] = {
+    {0x0, 0x1F},
+    {0x7F, 0x9F},
+};
+
 /** @brief General_Category L (677 intervals). */
 inline constexpr RegexRange kL[] = {
     {0x41, 0x5A},
@@ -5779,9 +5785,11 @@ struct Entry {
 inline constexpr Entry kEntries[] = {
     {"ASCII", {kASCII, sizeof(kASCII) / sizeof(RegexRange)}},
     {"Alphabetic", {kAlphabetic, sizeof(kAlphabetic) / sizeof(RegexRange)}},
+    {"Cc", {kCc, sizeof(kCc) / sizeof(RegexRange)}},
     {"Close_Punctuation", {kPe, sizeof(kPe) / sizeof(RegexRange)}},
     {"Combining_Mark", {kM, sizeof(kM) / sizeof(RegexRange)}},
     {"Connector_Punctuation", {kPc, sizeof(kPc) / sizeof(RegexRange)}},
+    {"Control", {kCc, sizeof(kCc) / sizeof(RegexRange)}},
     {"Currency_Symbol", {kSc, sizeof(kSc) / sizeof(RegexRange)}},
     {"Dash_Punctuation", {kPd, sizeof(kPd) / sizeof(RegexRange)}},
     {"Decimal_Number", {kNd, sizeof(kNd) / sizeof(RegexRange)}},

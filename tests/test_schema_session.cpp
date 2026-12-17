@@ -253,4 +253,42 @@ TEST(OascppSchemaSession, compiled_schema_owns_document_after_source_destroyed) 
   EXPECT_FALSE(js::validate(surviving, make_document(Json::object({})).root()).ok());
 }
 
+TEST(OascppSchemaSession, default_value_looks_through_composition_and_refs) {
+  const auto child_ref = Json::object({{"$ref", "#/$defs/Recursive"}});
+  const auto recursive_def = Json::object({{"type", "object"}, {"properties", Json::object({{"child", child_ref}})}});
+  const auto doc = make_document(Json::object({
+      {"$defs", Json::object({
+                    {"Port", Json::object({{"type", "integer"}, {"default", 8080}})},
+                    {"Recursive", recursive_def},
+                })},
+      {"type", "object"},
+      {"properties", Json::object({
+                         {"host", Json::object({{"allOf", Json::array({
+                                                              Json::object({{"type", "string"}}),
+                                                              Json::object({{"default", "localhost"}}),
+                                                          })}})},
+                         {"port", Json::object({{"$ref", "#/$defs/Port"}})},
+                         {"retries", Json::object({{"anyOf", Json::array({
+                                                                 Json::object({{"type", "integer"}, {"default", 3}}),
+                                                                 Json::object({{"type", "null"}}),
+                                                             })}})},
+                         {"mode", Json::object({{"oneOf", Json::array({
+                                                              Json::object({{"type", "string"}, {"default", "auto"}}),
+                                                              Json::object({{"type", "integer"}}),
+                                                          })}})},
+                         {"child", Json::object({{"$ref", "#/$defs/Recursive"}})},
+                     })},
+  }));
+  const auto compiled = js::compile_schema(doc);
+  ASSERT_TRUE(compiled.has_value()) << compiled.error().message;
+  const js::SchemaView root = compiled.value().root_view();
+  ASSERT_TRUE(root.valid());
+  EXPECT_EQ(root.property("host").default_value().as_string(), std::string_view("localhost"));
+  EXPECT_EQ(root.property("port").default_value().as_integer(), 8080);
+  EXPECT_EQ(root.property("retries").default_value().as_integer(), 3);
+  EXPECT_EQ(root.property("mode").default_value().as_string(), std::string_view("auto"));
+  // A recursive schema with no default terminates and reports none.
+  EXPECT_FALSE(root.property("child").default_value().valid());
+}
+
 }  // namespace

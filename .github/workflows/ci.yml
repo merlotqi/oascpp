@@ -119,6 +119,42 @@ jobs:
         env:
           ASAN_OPTIONS: detect_leaks=1
 
+  tsan:
+    name: tsan
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Relax ASLR entropy for ThreadSanitizer
+        run: sudo sysctl -w vm.mmap_rnd_bits=28
+
+      - name: Configure
+        run: >-
+          cmake -S . -B build-tsan
+          -DCMAKE_C_COMPILER=gcc
+          -DCMAKE_CXX_COMPILER=g++
+          -DCMAKE_BUILD_TYPE=Debug
+          -DOASCPP_BUILD_TESTS=ON
+          -DOASCPP_BUILD_EXAMPLES=OFF
+          -DCMAKE_CXX_FLAGS="-fsanitize=thread -fno-omit-frame-pointer"
+          -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=thread"
+
+      - name: Build concurrency tests
+        run: >-
+          cmake --build build-tsan --parallel 4 --target
+          oascpp_tests_binding oascpp_tests_binding_codec oascpp_tests_concurrency
+          oascpp_tests_ecma_262_regex_schema oascpp_tests_formats_regex
+          oascpp_tests_schema_session
+
+      - name: Test with ThreadSanitizer
+        run: >-
+          ctest --test-dir build-tsan
+          -R '^oascpp_tests_(binding|binding_codec|concurrency|ecma_262_regex_schema|formats_regex|schema_session)$'
+          --output-on-failure
+        env:
+          TSAN_OPTIONS: halt_on_error=1
+
   benchmarks:
     name: benchmarks-build-and-smoke-run
     runs-on: ubuntu-latest
@@ -250,25 +286,137 @@ jobs:
           clang++ -std=c++17 -Iinclude -fno-rtti \
             -Wall -Wextra -Wpedantic -Werror -fsyntax-only "${RUNNER_TEMP}/no_rtti.cpp"
 
-      - name: Compile the public surface without exceptions
+      - name: Build the library without exceptions
+        run: |
+          cmake -S . -B build-no-exceptions \
+            -DCMAKE_C_COMPILER=clang \
+            -DCMAKE_CXX_COMPILER=clang++ \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DOASCPP_BUILD_TESTS=OFF \
+            -DOASCPP_BUILD_EXAMPLES=OFF \
+            -DCMAKE_CXX_FLAGS="-fno-exceptions -fno-rtti"
+          cmake --build build-no-exceptions --parallel 4
+
+      - name: Link and run the public surface without exceptions or RTTI
         run: |
           cat > "${RUNNER_TEMP}/no_exceptions.cpp" <<'EOF'
+          #include <string_view>
           #include <oascpp/binding/static_binding.hpp>
           #include <oascpp/document_builder.hpp>
           #include <oascpp/openapi/openapi.hpp>
+          #include <oascpp/schema/presets.hpp>
+          #include <oascpp/schema/validator.hpp>
 
-          int main() {
+          struct Smoke {
+            int value = 0;
+          };
+
+          OASCPP_STATIC_BIND(Smoke, oascpp::static_field("value", &Smoke::value));
+
+          oascpp::ParsedDocument make_schema() {
             oascpp::DocumentBuilder builder;
             const auto root = builder.make_object();
-            if (!builder.try_append_member(root, "value", builder.make_integer(1))) {
+            const auto properties = builder.make_object();
+            const auto name_schema = builder.make_object();
+            const auto required = builder.make_array();
+            static_cast<void>(builder.try_append_member(name_schema, "type", builder.make_string("string")));
+            static_cast<void>(builder.try_append_member(name_schema, "pattern", builder.make_string("^[a-z]+$")));
+            static_cast<void>(builder.try_append_member(properties, "name", name_schema));
+            static_cast<void>(builder.try_append(root, builder.make_string("object")));
+            static_cast<void>(builder.try_append_member(root, "properties", properties));
+            static_cast<void>(builder.try_append(required, builder.make_string("name")));
+            static_cast<void>(builder.try_append_member(root, "required", required));
+            return builder.finish();
+          }
+
+          oascpp::ParsedDocument make_instance(std::string_view name) {
+            oascpp::DocumentBuilder builder;
+            const auto root = builder.make_object();
+            static_cast<void>(builder.try_append_member(root, "name", builder.make_string(name)));
+            return builder.finish();
+          }
+
+          int main() {
+            oascpp::DocumentBuilder instance;
+            const auto object = instance.make_object();
+            if (!instance.try_append_member(object, "value", instance.make_integer(41)).has_value()) {
               return 1;
             }
-            const oascpp::ParsedDocument document = builder.finish();
-            return document.root().find("value").is_integer() ? 0 : 1;
+            const auto shared = instance.make_integer(1);
+            if (!instance.try_append_member(object, "other", shared).has_value()) {
+              return 2;
+            }
+            // Reattaching a node must fail through the Result path, not abort.
+            if (instance.try_append_member(object, "again", shared).has_value()) {
+              return 3;
+            }
+            const oascpp::ParsedDocument document = instance.finish();
+            const auto decoded = oascpp::decode<Smoke>(document.root());
+            if (!decoded.has_value() || decoded.value().value != 41) {
+              return 4;
+            }
+            const auto compiled = oascpp::schema::compile_schema(make_schema());
+            if (!compiled.has_value()) {
+              return 5;
+            }
+            const auto options = oascpp::schema::make_strict_validation_options(compiled.value());
+            const oascpp::ParsedDocument valid = make_instance("abc");
+            const oascpp::ParsedDocument invalid = make_instance("ABC");
+            if (!oascpp::schema::validate(compiled.value(), valid.root(), options).ok()) {
+              return 6;
+            }
+            if (oascpp::schema::validate(compiled.value(), invalid.root(), options).ok()) {
+              return 7;
+            }
+            oascpp::openapi::Target target;
+            return target.valid() ? 8 : 0;
           }
           EOF
           clang++ -std=c++17 -Iinclude -fno-rtti -fno-exceptions \
-            -Wall -Wextra -Wpedantic -Werror -fsyntax-only "${RUNNER_TEMP}/no_exceptions.cpp"
+            -Wall -Wextra -Wpedantic -Werror \
+            "${RUNNER_TEMP}/no_exceptions.cpp" build-no-exceptions/liboascpp.a \
+            -o "${RUNNER_TEMP}/no_exceptions"
+          "${RUNNER_TEMP}/no_exceptions"
+
+      - name: Reject the runtime registry under -fno-rtti with a clear diagnostic
+        run: |
+          cat > "${RUNNER_TEMP}/needs_rtti.cpp" <<'EOF'
+          #include <oascpp/binding.hpp>
+          EOF
+          if clang++ -std=c++17 -Iinclude -fno-rtti -fsyntax-only "${RUNNER_TEMP}/needs_rtti.cpp" \
+              2> "${RUNNER_TEMP}/needs_rtti.err"; then
+            echo "::error::<oascpp/binding.hpp> compiled under -fno-rtti; the RTTI guard is missing."
+            exit 1
+          fi
+          if ! grep -q "requires RTTI" "${RUNNER_TEMP}/needs_rtti.err"; then
+            echo "::error::<oascpp/binding.hpp> failed under -fno-rtti without the expected #error message."
+            cat "${RUNNER_TEMP}/needs_rtti.err"
+            exit 1
+          fi
+
+      - name: Compile the opt-in extension surface without third-party headers
+        run: |
+          cat > "${RUNNER_TEMP}/ext_opt_in.cpp" <<'EOF'
+          #include <oascpp/binding/static_binding.hpp>
+
+          // The binding headers must not pull in extension headers or their macros.
+          #if defined(OASCPP_HAS_EIGEN) || defined(OASCPP_HAS_GLM) || defined(OASCPP_HAS_COLORCPP)
+          #error "binding headers must not include extension headers automatically"
+          #endif
+
+          #include <oascpp/binding/ext.hpp>
+
+          // With no third-party include paths every extension compiles to nothing.
+          static_assert(OASCPP_HAS_EIGEN == 0);
+          static_assert(OASCPP_HAS_GLM == 0);
+          static_assert(OASCPP_HAS_COLORCPP == 0);
+
+          int main() {
+            return 0;
+          }
+          EOF
+          clang++ -std=c++17 -Iinclude -fno-rtti -fno-exceptions \
+            -Wall -Wextra -Wpedantic -Werror -fsyntax-only "${RUNNER_TEMP}/ext_opt_in.cpp"
 
   format:
     name: json-format

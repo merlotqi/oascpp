@@ -825,7 +825,8 @@ TEST(OascppOpenApiDocument, decode_request_body_validates_and_decodes_with_defau
   ASSERT_NE(ro_res.diagnostics().first_error(), nullptr);
   EXPECT_EQ(ro_res.diagnostics().first_error_code(), oascpp::schema::SchemaError::object_read_only_property);
   EXPECT_EQ(ro_res.diagnostics().first_error()->instance_path.to_string(), "/id");
-  EXPECT_EQ(ro_res.diagnostics().first_error()->schema_path.to_string(), "/components/schemas/Pet/readOnly");
+  EXPECT_EQ(ro_res.diagnostics().first_error()->schema_path.to_string(),
+            "/components/schemas/Pet/properties/id/readOnly");
 
   // Unknown operation -> route_not_found.
   const auto unknown_op = doc.operation("missingOp");

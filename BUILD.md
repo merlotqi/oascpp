@@ -76,8 +76,9 @@ different option sets.
 | `oascpp_example_custom_bindings` | Compile-time and runtime custom value decoders (`BindingValueCodec`, `bind_inline_codec`, `bind_fixed_matrix`, `bind_custom`) |
 | `oascpp_example_request_linear_algebra` | JSON arrays decoded into Eigen matrices and vectors, then transformed with Eigen (built when Eigen3 is found) |
 | `oascpp_example_colorcpp_theme` | CSS color strings and channel arrays decoded into colorcpp values, then blended/converted with colorcpp (built when colorcpp is found) |
+| `oascpp_example_concurrent_requests` | Worker pool validating and decoding the same request stream against one shared `Document`, `Target`, and `const Bindings` registry |
 | `oascpp_conformance_tests` | Optional official `draft2020-12` runner |
-| `oascpp_benchmarks` | Optional validation/decode micro-benchmark executable |
+| `oascpp_benchmarks` | Optional validation/decode micro-benchmark executable (includes `BM_Concurrent*` thread-scaling rows) |
 | `oascpp_regex_benchmarks` | Optional regex-engine benchmark executable |
 
 Example tests are registered only when both `OASCPP_BUILD_EXAMPLES=ON` and
@@ -121,6 +122,10 @@ Or run one example directly from the repository root:
 ./build/examples/oascpp_example_colorcpp_theme \
   examples/colorcpp_theme/openapi.json \
   examples/colorcpp_theme/data
+
+./build/examples/oascpp_example_concurrent_requests \
+  examples/concurrent_requests/openapi.json \
+  examples/concurrent_requests/data
 ```
 
 Each example directory contains an `openapi.json`, a `data/` directory, and a
@@ -154,6 +159,15 @@ uses colorcpp's blend, conversion, and accessibility helpers to report a blended
 color, HSL channels, and a WCAG contrast ratio. The example is only configured
 when a colorcpp target is available, or when `OASCPP_REQUIRE_OPTIONAL_DEPS=ON`
 fetches it.
+
+`oascpp_example_concurrent_requests` builds one `Target` and one `const
+Bindings` registry, computes a single-threaded reference for every input, then
+runs a worker pool (2-8 threads, sized from `std::thread::hardware_concurrency()`)
+that validates and decodes the same request stream through both
+`Target::decode<OrderRequest>(input)` and
+`Target::decode<OrderRequest>(input, bindings)`. Every worker must match the
+reference and report identical error codes for rejected inputs; the runner
+exits non-zero on any mismatch.
 
 ## Conformance tests
 
@@ -195,6 +209,11 @@ Two optional Google Benchmark executables are built when
 `OASCPP_BUILD_BENCHMARKS=ON`. `oascpp_benchmarks` measures validation and decode
 hot paths, including flag-mode validation, large-object property lookup, runtime
 `Bindings` vs. compile-time `oascpp::decode<T>`, and OpenAPI validate-and-decode.
+Its `bench_concurrent.cpp` rows (`BM_Concurrent*`) build every fixture once and
+run it on 1, 2, 4, and 8 threads, covering validation (valid and invalid
+instances), static and runtime decode, OpenAPI target decode, and direct
+compiled-regex matching; compare `items/s` across the thread counts to read the
+scaling of the shared, lock-free read paths.
 `oascpp_regex_benchmarks` isolates regex costs — table construction, direct
 matching, whole-schema validation, threaded validation, Unicode property
 classes, and pathological patterns — and pairs `BM_Ecma262*` rows with `BM_Std*`
@@ -218,6 +237,7 @@ example:
 
 ```sh
 ./build-release/benchmarks/oascpp_benchmarks --benchmark_filter=BM_Decode
+./build-release/benchmarks/oascpp_benchmarks --benchmark_filter=BM_Concurrent
 ./build-release/benchmarks/oascpp_regex_benchmarks --benchmark_filter=BM_Ecma262PrecompiledThreads
 ./build-release/benchmarks/oascpp_regex_benchmarks --benchmark_format=json
 ```

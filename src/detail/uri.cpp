@@ -282,8 +282,7 @@ std::string canonical_uri(std::string_view uri) {
     for (char& character : host) {
       character = tolower_ascii(character);
     }
-    const bool default_port = (parsed.scheme == "http" && port == "80") ||
-                              (parsed.scheme == "https" && port == "443");
+    const bool default_port = (parsed.scheme == "http" && port == "80") || (parsed.scheme == "https" && port == "443");
     parsed.authority = std::move(userinfo);
     parsed.authority += host;
     if (has_port && !default_port) {
@@ -291,6 +290,9 @@ std::string canonical_uri(std::string_view uri) {
       parsed.authority += port;
     }
   }
+  // Dot segments are removed so a base URI and the same-document reference it
+  // resolves against compare equal (resolve_uri already removes them).
+  parsed.path = remove_dot_segments(parsed.path);
   return recompose(parsed);
 }
 

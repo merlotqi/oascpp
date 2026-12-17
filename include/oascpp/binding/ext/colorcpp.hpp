@@ -15,21 +15,26 @@
  *    order (for example `[51, 102, 204]` for rgba8, or `[0.2, 0.4, 0.8]` for
  *    rgbf).
  *
- * Dynamic or non-core colorcpp types are not registered here. Include
- * `<oascpp/binding.hpp>` or `<oascpp/binding/static_binding.hpp>` for the
- * decode entry points.
+ * Dynamic or non-core colorcpp types are not registered here. Include this
+ * header explicitly after `<oascpp/binding.hpp>` or
+ * `<oascpp/binding/static_binding.hpp>`; those headers do not include
+ * extension headers. Predefine `OASCPP_HAS_COLORCPP` to 0 or 1 to override
+ * dependency detection.
  */
 
 #pragma once
 
+// Callers may predefine OASCPP_HAS_COLORCPP to 0 or 1 to override detection.
+#if !defined(OASCPP_HAS_COLORCPP)
 #if defined(__has_include)
 #if __has_include(<colorcpp/core/core.hpp>)
 #define OASCPP_HAS_COLORCPP 1
-#endif
-#endif
-
-#if !defined(OASCPP_HAS_COLORCPP)
+#else
 #define OASCPP_HAS_COLORCPP 0
+#endif
+#else
+#define OASCPP_HAS_COLORCPP 0
+#endif
 #endif
 
 #if OASCPP_HAS_COLORCPP

@@ -18,6 +18,7 @@
 #include <iostream>
 #include <oascpp/adapters/nlohmann_json.hpp>
 #include <oascpp/binding.hpp>
+#include <oascpp/binding/ext/eigen.hpp>
 #include <oascpp/error.hpp>
 #include <oascpp/openapi/openapi.hpp>
 #include <oascpp/value.hpp>

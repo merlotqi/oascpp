@@ -62,24 +62,36 @@ std::string_view keyword_for_error(std::error_code code) noexcept {
       return "uniqueItems";
     case SchemaError::array_contains:
       return "contains";
+    case SchemaError::array_unevaluated_item:
+      return "unevaluatedItems";
     case SchemaError::object_min_properties:
       return "minProperties";
     case SchemaError::object_max_properties:
       return "maxProperties";
     case SchemaError::object_required:
       return "required";
+    case SchemaError::object_additional_property:
+      return "additionalProperties";
+    case SchemaError::object_property_names:
+      return "propertyNames";
     case SchemaError::object_dependent_required:
       return "dependentRequired";
+    case SchemaError::object_unevaluated_property:
+      return "unevaluatedProperties";
     case SchemaError::object_read_only_property:
       return "readOnly";
     case SchemaError::object_write_only_property:
       return "writeOnly";
+    case SchemaError::composition_all_of:
+      return "allOf";
     case SchemaError::composition_any_of:
       return "anyOf";
     case SchemaError::composition_one_of:
       return "oneOf";
     case SchemaError::composition_not:
       return "not";
+    case SchemaError::composition_if_then_else:
+      return "if";
     default:
       return {};
   }
@@ -188,11 +200,16 @@ bool ValidationRun::check_member(SchemaId id, ValueView value, std::string_view 
       if (!marker.is_boolean() || !marker.as_boolean()) {
         continue;
       }
+      // The member's schema has already been popped by check(); push it back so
+      // the diagnostic's schema path points at the property's readOnly/writeOnly
+      // keyword rather than the parent object.
+      schema_stack_.push_back(id);
       add(record_errors,
           request ? oascpp::schema::SchemaError::object_read_only_property
                   : oascpp::schema::SchemaError::object_write_only_property,
           request ? "read-only property is not allowed in a request"
                   : "write-only property is not allowed in a response");
+      schema_stack_.pop_back();
       ok = false;
       break;
     }
@@ -301,7 +318,7 @@ bool ValidationRun::check_element(SchemaId id, ValueView value, std::size_t inde
 }
 
 void ValidationRun::add(bool record_errors, std::error_code code, const char* message, std::string expected,
-                        std::string actual) {
+                        std::string actual, std::string_view keyword_override) {
   if (!record_errors) {
     return;
   }
@@ -313,7 +330,7 @@ void ValidationRun::add(bool record_errors, std::error_code code, const char* me
   }
   ValidationError error;
   error.code = code;
-  const std::string_view keyword = keyword_for_error(code);
+  const std::string_view keyword = keyword_override.empty() ? keyword_for_error(code) : keyword_override;
   if (!keyword.empty()) {
     error.keyword.assign(keyword.data(), keyword.size());
   }

@@ -18,8 +18,12 @@
  */
 
 #include <algorithm>
+#include <memory>
 #include <oascpp/detail/small_vector.hpp>
+#include <oascpp/regex/detail/compiled_table.hpp>
+#include <oascpp/regex/detail/matcher.hpp>
 #include <oascpp/schema/inspect.hpp>
+#include <oascpp/schema/validator.hpp>
 
 namespace oascpp::schema {
 
@@ -42,6 +46,9 @@ struct GraphAccess {
     return s.value_at(r, i);
   }
   static ValueView const_value(const CompiledSchema& s, const SchemaNode& n) noexcept { return s.const_value(n); }
+  static std::shared_ptr<const regex::detail::CompiledTable> compiled_regex_table(const CompiledSchema& s) noexcept {
+    return s.compiled_regex_table();
+  }
 };
 
 }  // namespace detail
@@ -223,8 +230,14 @@ class HintWalker {
 class MemberWalker {
  public:
   MemberWalker(const CompiledSchema& schema, std::vector<SchemaId>& out, std::string_view name, bool by_index,
-               std::size_t index)
-      : schema_(schema), out_(out), name_(name), by_index_(by_index), index_(index) {}
+               std::size_t index, bool filter_patterns)
+      : schema_(schema),
+        out_(out),
+        name_(name),
+        by_index_(by_index),
+        index_(index),
+        filter_patterns_(filter_patterns),
+        regex_table_(GraphAccess::compiled_regex_table(schema)) {}
 
   void walk(SchemaId id) {
     if (!schema_.contains(id)) {
@@ -269,11 +282,30 @@ class MemberWalker {
         matched = true;
       }
     }
-    // Without a caller-supplied matcher every patternProperties entry may apply,
-    // and any name not declared in `properties` might still miss every pattern
-    // at runtime and fall through to `additionalProperties`.
-    for (std::uint32_t at = 0; at < node.pattern_properties.count; ++at) {
-      add(GraphAccess::member_at(schema_, node.pattern_properties, at).schema);
+    if (!filter_patterns_) {
+      // Without a caller-supplied matcher every patternProperties entry may
+      // apply, and any name not declared in `properties` might still miss every
+      // pattern at runtime and fall through to `additionalProperties`.
+      for (std::uint32_t at = 0; at < node.pattern_properties.count; ++at) {
+        add(GraphAccess::member_at(schema_, node.pattern_properties, at).schema);
+      }
+    } else {
+      // Decode-time lookup: match patterns against the compiled table so a
+      // non-matching pattern cannot contribute defaults or child schemas. A
+      // pattern the table could not compile stays conservative: its schema is
+      // included and the name is not considered covered.
+      for (std::uint32_t at = 0; at < node.pattern_properties.count; ++at) {
+        const MemberEntry& entry = GraphAccess::member_at(schema_, node.pattern_properties, at);
+        const auto* program = regex_table_ ? regex_table_->program(entry.regex_id) : nullptr;
+        if (program == nullptr) {
+          add(entry.schema);
+          continue;
+        }
+        if (regex::detail::regex_search(*program, name_)) {
+          matched = true;
+          add(entry.schema);
+        }
+      }
     }
     if (!matched && node.additional_properties != no_schema) {
       add(node.additional_properties);
@@ -296,6 +328,8 @@ class MemberWalker {
   bool by_index_;
   std::size_t index_;
   oascpp::detail::SmallVector<SchemaId, 32> visited_;
+  bool filter_patterns_ = false;
+  std::shared_ptr<const regex::detail::CompiledTable> regex_table_;
 };
 
 }  // namespace
@@ -307,14 +341,21 @@ TypeHint type_hint(const CompiledSchema& schema, SchemaId id) {
 
 std::vector<SchemaId> property_schemas(const CompiledSchema& schema, SchemaId id, std::string_view name) {
   std::vector<SchemaId> out;
-  MemberWalker walker(schema, out, name, false, 0);
+  MemberWalker walker(schema, out, name, false, 0, false);
+  walker.walk(id);
+  return out;
+}
+
+std::vector<SchemaId> matching_property_schemas(const CompiledSchema& schema, SchemaId id, std::string_view name) {
+  std::vector<SchemaId> out;
+  MemberWalker walker(schema, out, name, false, 0, true);
   walker.walk(id);
   return out;
 }
 
 std::vector<SchemaId> item_schemas(const CompiledSchema& schema, SchemaId id, std::size_t index) {
   std::vector<SchemaId> out;
-  MemberWalker walker(schema, out, std::string_view(), true, index);
+  MemberWalker walker(schema, out, std::string_view(), true, index, false);
   walker.walk(id);
   return out;
 }
@@ -419,22 +460,98 @@ bool try_direct_item_schema(const CompiledSchema& schema, SchemaId id, std::size
 }
 
 ValueView default_value(const CompiledSchema& schema, SchemaId id) noexcept {
-  constexpr int kMaxRefHops = 32;
-  for (int hop = 0; hop < kMaxRefHops && schema.contains(id); ++hop) {
-    const ValueView def = schema.keyword_value(id, "default");
+  // Breadth-first walk over static references and composition applicators: a
+  // `default` annotation may sit on the schema itself, behind a $ref, or in an
+  // allOf / anyOf / oneOf branch. The node's own default wins over anything it
+  // points at, and branches are visited in declaration order. The walk uses
+  // fixed storage and is capped so a cyclic or pathological graph cannot turn
+  // an annotation lookup into an unbounded walk or an allocation.
+  constexpr std::size_t kMaxPending = 128;
+  constexpr std::size_t kMaxVisited = 64;
+  SchemaId pending[kMaxPending];
+  SchemaId visited[kMaxVisited];
+  std::size_t pending_count = 0;
+  std::size_t visited_count = 0;
+  const auto enqueue = [&](SchemaId next) noexcept {
+    if (next != no_schema && pending_count < kMaxPending) {
+      pending[pending_count++] = next;
+    }
+  };
+  enqueue(id);
+  for (std::size_t head = 0; head < pending_count && visited_count < kMaxVisited; ++head) {
+    const SchemaId current = pending[head];
+    if (!schema.contains(current)) {
+      continue;
+    }
+    bool seen = false;
+    for (std::size_t index = 0; index < visited_count; ++index) {
+      if (visited[index] == current) {
+        seen = true;
+        break;
+      }
+    }
+    if (seen) {
+      continue;
+    }
+    visited[visited_count++] = current;
+
+    const ValueView def = schema.keyword_value(current, "default");
     if (def.valid()) {
       return def;
     }
-    const SchemaNode& node = GraphAccess::node(schema, id);
-    if (node.ref != no_schema) {
-      id = node.ref;
-    } else if (node.dynamic_ref != no_schema) {
-      id = node.dynamic_ref;
-    } else {
-      break;
+    const SchemaNode& node = GraphAccess::node(schema, current);
+    enqueue(node.ref);
+    enqueue(node.dynamic_ref);
+    for (std::uint32_t at = 0; at < node.all_of.count; ++at) {
+      enqueue(GraphAccess::subschema_at(schema, node.all_of, at));
+    }
+    for (std::uint32_t at = 0; at < node.any_of.count; ++at) {
+      enqueue(GraphAccess::subschema_at(schema, node.any_of, at));
+    }
+    for (std::uint32_t at = 0; at < node.one_of.count; ++at) {
+      enqueue(GraphAccess::subschema_at(schema, node.one_of, at));
     }
   }
   return ValueView();
+}
+
+CompositionBranchMatch matching_composition_branch(const CompiledSchema& schema, SchemaId id, ValueView instance) {
+  CompositionBranchMatch result;
+  if (!instance.valid()) {
+    return result;
+  }
+  constexpr std::size_t kMaxRefHops = 32;
+  for (std::size_t hop = 0; hop < kMaxRefHops && schema.contains(id); ++hop) {
+    const SchemaNode& node = GraphAccess::node(schema, id);
+    const SchemaRun* run = nullptr;
+    if (node.one_of.count != 0) {
+      run = &node.one_of;
+    } else if (node.any_of.count != 0) {
+      run = &node.any_of;
+    }
+    if (run != nullptr) {
+      result.branch_count = run->count;
+      std::size_t matches = 0;
+      for (std::uint32_t index = 0; index < run->count; ++index) {
+        const SchemaId branch = GraphAccess::subschema_at(schema, *run, index);
+        const ValidationResult verdict = validate(schema, branch, instance);
+        if (verdict.ok()) {
+          ++matches;
+          result.schema = branch;
+          result.index = index;
+        }
+      }
+      if (matches != 1) {
+        result.schema = no_schema;
+      }
+      return result;
+    }
+    if (node.ref == no_schema) {
+      break;
+    }
+    id = node.ref;
+  }
+  return result;
 }
 
 bool SchemaView::valid() const noexcept { return schema_ != nullptr && schema_->contains(id_); }

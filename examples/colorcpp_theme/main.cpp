@@ -17,6 +17,7 @@
 #include <iostream>
 #include <oascpp/adapters/nlohmann_json.hpp>
 #include <oascpp/binding.hpp>
+#include <oascpp/binding/ext/colorcpp.hpp>
 #include <oascpp/error.hpp>
 #include <oascpp/openapi/openapi.hpp>
 #include <oascpp/schema/error.hpp>

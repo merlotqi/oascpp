@@ -1,0 +1,9 @@
+{
+  "orderId": "ORD-104217",
+  "customer": { "name": "Ada Lovelace", "email": "ada@example.com" },
+  "items": [
+    { "sku": "SKU-A1B2", "quantity": 2, "unitPrice": 19.5 },
+    { "sku": "SKU-C3D4", "quantity": 1, "unitPrice": 4.25 }
+  ],
+  "shipping": { "country": "GB", "postalCode": "12345" }
+}

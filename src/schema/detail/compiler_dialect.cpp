@@ -44,6 +44,10 @@ void SchemaCompiler::resolve_resource_dialect(ResourceId id, ValueView resource_
       dialect = Dialect::draft2019_09;
     } else if (meta == "http://json-schema.org/draft-07/schema#") {
       dialect = Dialect::draft7;
+    } else if (meta.rfind("https://spec.openapis.org/oas/", 0) == 0 && meta.find("/schema/") != std::string_view::npos) {
+      // An OpenAPI document root may carry `$schema` pointing at the OpenAPI
+      // meta-schema (for editor validation). That is not a JSON Schema dialect
+      // declaration, so ignore it and fall through to default_dialect.
     } else {
       custom_meta = true;
     }

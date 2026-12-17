@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -9,6 +10,7 @@
 #include <oascpp/schema/compiler.hpp>
 #include <optional>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <utility>
 #include <variant>
@@ -240,6 +242,36 @@ TEST(Oascpp, binding_decodes_enums_and_reports_errors) {
   EXPECT_EQ(unreg.diagnostics().first_error_code(), oascpp::BindingError::not_registered);
 }
 
+TEST(Oascpp, shared_bindings_decode_concurrently) {
+  oascpp::Bindings bindings;
+  ASSERT_TRUE(bindings
+                  .bind_enum<PetStatus>(
+                      {{"available", PetStatus::available}, {"pending", PetStatus::pending}, {"sold", PetStatus::sold}})
+                  .has_value());
+  ASSERT_TRUE(bindings.bind<Pet>(oascpp::field("name", &Pet::name), oascpp::field("status", &Pet::status)).has_value());
+  ASSERT_TRUE(bindings.verify<Pet>().has_value());
+
+  const auto document = make_document(Json::object({{"name", "Fido"}, {"status", "pending"}}));
+  const oascpp::Bindings& shared = bindings;
+  std::atomic<int> failures{0};
+  std::vector<std::thread> threads;
+  threads.reserve(8);
+  for (int worker = 0; worker < 8; ++worker) {
+    threads.emplace_back([&shared, &document, &failures]() {
+      for (int iteration = 0; iteration < 200; ++iteration) {
+        const auto decoded = shared.decode<Pet>(document.root());
+        if (!decoded.has_value() || decoded.value().name != "Fido" || decoded.value().status != PetStatus::pending) {
+          ++failures;
+        }
+      }
+    });
+  }
+  for (std::thread& thread : threads) {
+    thread.join();
+  }
+  EXPECT_EQ(failures.load(), 0);
+}
+
 TEST(Oascpp, binding_decodes_custom_types_including_optional) {
   oascpp::Bindings bindings;
   const auto custom_reg = bindings.bind_custom<CustomTag>([](oascpp::ValueView input) -> oascpp::Result<CustomTag> {
@@ -306,6 +338,17 @@ TEST(Oascpp, binding_returns_error_on_duplicate_registration) {
   const auto dup_enum = bindings.bind_enum<PetStatus>({{"sold", PetStatus::sold}});
   EXPECT_FALSE(dup_enum.has_value());
   EXPECT_EQ(dup_enum.error().code, oascpp::CoreError::invalid_value);
+
+  oascpp::Bindings enum_bindings;
+  const auto empty_enum_name = enum_bindings.bind_enum<PetStatus>({{"", PetStatus::available}});
+  EXPECT_FALSE(empty_enum_name.has_value());
+  EXPECT_EQ(empty_enum_name.error().code, oascpp::CoreError::invalid_value);
+  const auto duplicate_enum_name =
+      enum_bindings.bind_enum<PetStatus>({{"available", PetStatus::available}, {"available", PetStatus::pending}});
+  EXPECT_FALSE(duplicate_enum_name.has_value());
+  EXPECT_EQ(duplicate_enum_name.error().code, oascpp::CoreError::invalid_value);
+  // A rejected registration must not leave a partial binding behind.
+  EXPECT_TRUE(enum_bindings.bind_enum<PetStatus>({{"available", PetStatus::available}}).has_value());
 
   EXPECT_TRUE(
       bindings.bind_custom<CustomTag>([](oascpp::ValueView) -> oascpp::Result<CustomTag> { return CustomTag{}; })
@@ -617,6 +660,46 @@ TEST(Oascpp, binding_applies_schema_default_from_ref_target) {
   EXPECT_EQ(decoded.value().host, "127.0.0.1");
   EXPECT_EQ(decoded.value().port, 8080);
   EXPECT_EQ(decoded.value().nested.retries, 5);
+}
+
+TEST(Oascpp, binding_applies_schema_default_from_property_composition) {
+  const auto nested_default = Json::object({
+      {"type", "object"},
+      {"default", Json::object({})},
+      {"properties", Json::object({{"retries", Json::object({{"type", "integer"}, {"default", 4}})}})},
+  });
+  const auto schema_doc = make_document(Json::object({
+      {"type", "object"},
+      {"properties",
+       Json::object({
+           {"host", Json::object({{"allOf", Json::array({
+                                                Json::object({{"type", "string"}}),
+                                                Json::object({{"default", "composed.local"}}),
+                                            })}})},
+           {"port", Json::object({{"anyOf", Json::array({
+                                                Json::object({{"type", "integer"}, {"default", 9090}}),
+                                                Json::object({{"type", "null"}}),
+                                            })}})},
+           {"nested", Json::object({{"oneOf", Json::array({nested_default, Json::object({{"type", "null"}})})}})},
+       })},
+  }));
+  const auto compiled = oascpp::schema::compile_schema(schema_doc);
+  ASSERT_TRUE(compiled.has_value()) << compiled.error().message;
+
+  oascpp::Bindings bindings;
+  ASSERT_TRUE(bindings.bind<NestedRetryConfig>(oascpp::field("retries", &NestedRetryConfig::retries)).has_value());
+  ASSERT_TRUE(bindings
+                  .bind<ConfigDefaults>(oascpp::field("host", &ConfigDefaults::host),
+                                        oascpp::field("port", &ConfigDefaults::port),
+                                        oascpp::field("nested", &ConfigDefaults::nested))
+                  .has_value());
+
+  const auto empty_input = make_document(Json::object({}));
+  const auto decoded = bindings.decode<ConfigDefaults>(empty_input.root(), compiled.value(), compiled.value().root());
+  ASSERT_TRUE(decoded.has_value()) << decoded.diagnostics().summary();
+  EXPECT_EQ(decoded.value().host, "composed.local");
+  EXPECT_EQ(decoded.value().port, 9090);
+  EXPECT_EQ(decoded.value().nested.retries, 4);
 }
 
 TEST(Oascpp, binding_applies_schema_default_to_optional_only_when_missing) {
@@ -1030,4 +1113,29 @@ TEST(Oascpp, binding_reports_standard_value_errors_at_field_paths) {
   const auto nul_result = bindings.decode<std::filesystem::path>(make_document(Json(path_with_nul)).root());
   ASSERT_FALSE(nul_result.has_value());
   EXPECT_EQ(nul_result.diagnostics().first_error_code(), oascpp::CoreError::invalid_value);
+
+  // Malformed UTF-8 is rejected before path construction so the result is the
+  // same on POSIX and on Windows, where UTF-8 conversion may throw.
+  const std::string invalid_utf8 = std::string("bad") + '\xFF' + "path";
+  const auto invalid_utf8_result = bindings.decode<std::filesystem::path>(make_document(Json(invalid_utf8)).root());
+  ASSERT_FALSE(invalid_utf8_result.has_value());
+  EXPECT_EQ(invalid_utf8_result.diagnostics().first_error_code(), oascpp::CoreError::invalid_value);
+
+  const std::string overlong_utf8 = "\xC0\xAF";
+  const auto overlong_result = bindings.decode<std::filesystem::path>(make_document(Json(overlong_utf8)).root());
+  ASSERT_FALSE(overlong_result.has_value());
+  EXPECT_EQ(overlong_result.diagnostics().first_error_code(), oascpp::CoreError::invalid_value);
+
+  const std::string surrogate_utf8 = "\xED\xA0\x80";
+  const auto surrogate_result = bindings.decode<std::filesystem::path>(make_document(Json(surrogate_utf8)).root());
+  ASSERT_FALSE(surrogate_result.has_value());
+  EXPECT_EQ(surrogate_result.diagnostics().first_error_code(), oascpp::CoreError::invalid_value);
+
+  // Valid multi-byte UTF-8 still decodes. Compare against explicit UTF-8 bytes:
+  // std::filesystem::path(const char*) interprets narrow input as the native
+  // code page on Windows, independent of the source character set.
+  const std::string expected_utf8 = "\xE9\x85\x8D\xE7\xBD\xAE/\xE8\xB7\xAF\xE5\xBE\x84.json";
+  const auto utf8_result = bindings.decode<std::filesystem::path>(make_document(Json(expected_utf8)).root());
+  ASSERT_TRUE(utf8_result.has_value());
+  EXPECT_EQ(utf8_result.value().generic_u8string(), expected_utf8);
 }

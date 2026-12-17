@@ -404,7 +404,9 @@ namespace oascpp::schema::detail {
     }
     has_scheme = true;
     hier.remove_prefix(colon + 1);
-  } else if (colon != std::string_view::npos) {
+  } else if (colon != std::string_view::npos && (hier.empty() || hier.front() != '/')) {
+    // Only a relative-part path-noscheme forbids ':' in its first segment;
+    // path-absolute ("/items:batchGet") is allowed by RFC 3986 section 3.3.
     const std::size_t segment_end = hier.find('/', 1);
     if (segment_end == std::string_view::npos || colon < segment_end) {
       return false;

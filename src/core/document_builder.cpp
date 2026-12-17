@@ -11,13 +11,18 @@
  * This is the only place in the core that throws. A mis-built arena would not
  * fail at build time but would turn into out-of-bounds reads much later, so
  * validate_link() rejects bad links eagerly; the builder sits on the cold
- * adapter path, never on validation.
+ * adapter path, never on validation. In `-fno-exceptions` builds the throwing
+ * wrappers abort instead; callers use try_append() / try_append_member().
  */
 
 #include <algorithm>
 #include <cassert>
+#include <cstdlib>
+#include <limits>
 #include <oascpp/document_builder.hpp>
+#if defined(__cpp_exceptions) || defined(_CPPUNWIND)
 #include <stdexcept>
+#endif
 
 namespace oascpp {
 namespace {
@@ -31,6 +36,20 @@ constexpr std::uint32_t kObjectIndexThreshold = 8;
                                           std::uint32_t id) {
   const detail::Node& node = nodes[id];
   return std::string_view(chars.data() + node.key_off, node.key_len);
+}
+
+[[noreturn]] void builder_limit_exceeded(const char* message) {
+#if defined(__cpp_exceptions) || defined(_CPPUNWIND)
+  throw std::length_error(message);
+#else
+  (void)message;
+  std::abort();
+#endif
+}
+
+[[nodiscard]] bool char_storage_fits(std::size_t current, std::size_t extra) noexcept {
+  constexpr std::size_t limit = std::numeric_limits<std::uint32_t>::max();
+  return current <= limit && extra <= limit - current;
 }
 
 }  // namespace
@@ -99,6 +118,9 @@ Result<void> DocumentBuilder::try_append_member(NodeId parent, std::string_view 
   if (!ok) {
     return ok;
   }
+  if (!char_storage_fits(chars_.size(), key.size())) {
+    return Error{CoreError::invalid_value, "DocumentBuilder string storage exceeds the 32-bit offset limit"};
+  }
   const std::uint32_t key_off = static_cast<std::uint32_t>(chars_.size());
   const std::uint32_t key_len = static_cast<std::uint32_t>(key.size());
   chars_.insert(chars_.end(), key.begin(), key.end());
@@ -119,6 +141,9 @@ void DocumentBuilder::append(NodeId parent, NodeId child) {
 
 void DocumentBuilder::append_member(NodeId parent, std::string_view key, NodeId child) {
   validate_link(parent, child, ValueType::object);
+  if (!char_storage_fits(chars_.size(), key.size())) {
+    builder_limit_exceeded("DocumentBuilder string storage exceeds the 32-bit offset limit");
+  }
   // The member name lives on the child node, so iteration can yield key()
   // directly without a separate entry array.
   const std::uint32_t key_off = static_cast<std::uint32_t>(chars_.size());
@@ -191,7 +216,9 @@ ParsedDocument DocumentBuilder::finish() {
 }
 
 DocumentBuilder::NodeId DocumentBuilder::push(ValueType type) {
-  assert(nodes_.size() < static_cast<std::size_t>(invalid_node));
+  if (nodes_.size() >= static_cast<std::size_t>(invalid_node)) {
+    builder_limit_exceeded("DocumentBuilder node limit exceeded");
+  }
   const NodeId id = static_cast<NodeId>(nodes_.size());
   detail::Node node;
   node.type = type;
@@ -204,6 +231,9 @@ DocumentBuilder::NodeId DocumentBuilder::push(ValueType type) {
 }
 
 void DocumentBuilder::store_text(detail::Node& node, std::string_view text) {
+  if (!char_storage_fits(chars_.size(), text.size())) {
+    builder_limit_exceeded("DocumentBuilder string storage exceeds the 32-bit offset limit");
+  }
   node.text_off = static_cast<std::uint32_t>(chars_.size());
   node.text_len = static_cast<std::uint32_t>(text.size());
   chars_.insert(chars_.end(), text.begin(), text.end());
@@ -216,8 +246,9 @@ Result<void> DocumentBuilder::check_link(NodeId parent, NodeId child, ValueType 
   if (nodes_[parent].type != parent_type) {
     return Error{CoreError::invalid_type, "DocumentBuilder parent has the wrong container type"};
   }
-  if (parent == child || parent_[child] != invalid_node) {
-    return Error{CoreError::circular_reference, "DocumentBuilder nodes may be attached only once without cycles"};
+  if (child == 0 || parent == child || parent_[child] != invalid_node) {
+    return Error{CoreError::circular_reference,
+                 "DocumentBuilder root node cannot be attached and nodes may be attached only once without cycles"};
   }
   for (NodeId ancestor = parent; ancestor != invalid_node; ancestor = parent_[ancestor]) {
     if (ancestor == child) {
@@ -229,21 +260,28 @@ Result<void> DocumentBuilder::check_link(NodeId parent, NodeId child, ValueType 
 
 void DocumentBuilder::validate_link(NodeId parent, NodeId child, ValueType parent_type) const {
   // A node may be attached once. The ancestor walk also rejects cycles that
-  // would otherwise make the finished tree impossible to traverse.
-  if (parent >= nodes_.size() || child >= nodes_.size()) {
-    throw std::out_of_range("DocumentBuilder node id is out of range");
+  // would otherwise make the finished tree impossible to traverse. The checks
+  // themselves live in check_link() so the throwing and Result-returning paths
+  // cannot drift apart.
+  const Result<void> check = check_link(parent, child, parent_type);
+  if (check) {
+    return;
   }
-  if (nodes_[parent].type != parent_type) {
-    throw std::invalid_argument("DocumentBuilder parent has the wrong container type");
+#if defined(__cpp_exceptions) || defined(_CPPUNWIND)
+  const std::error_code code = check.error().code;
+  if (code == CoreError::invalid_value) {
+    throw std::out_of_range(check.error().message);
   }
-  if (parent == child || parent_[child] != invalid_node) {
-    throw std::logic_error("DocumentBuilder nodes may be attached only once without cycles");
+  if (code == CoreError::invalid_type) {
+    throw std::invalid_argument(check.error().message);
   }
-  for (NodeId ancestor = parent; ancestor != invalid_node; ancestor = parent_[ancestor]) {
-    if (ancestor == child) {
-      throw std::logic_error("DocumentBuilder nodes may be attached only once without cycles");
-    }
-  }
+  throw std::logic_error(check.error().message);
+#else
+  // Without exceptions append()/append_member() cannot report a bad link.
+  // Abort loudly here so the bug surfaces immediately instead of corrupting
+  // the arena; use try_append()/try_append_member() for recoverable errors.
+  std::abort();
+#endif
 }
 
 void DocumentBuilder::link(NodeId parent, NodeId child) {

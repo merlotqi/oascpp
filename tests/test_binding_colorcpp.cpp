@@ -2,6 +2,7 @@
 
 #include <colorcpp/core/core.hpp>
 #include <oascpp/binding.hpp>
+#include <oascpp/binding/ext/colorcpp.hpp>
 #include <oascpp/schema/compiler.hpp>
 #include <optional>
 

@@ -124,15 +124,25 @@ Pre-alpha, library version **0.9.0**.
   `bind_fixed_array()`, and `bind_fixed_matrix()`. The structural guard bounds
   target and scratch storage and rejects types with non-trivial destruction.
 - Optional Eigen, GLM, and colorcpp integrations in
-  [`oascpp/binding/ext.hpp`](include/oascpp/binding/ext.hpp). They are enabled
-  automatically when `<Eigen/Core>`, `<glm/glm.hpp>`, or
-  `<colorcpp/core/core.hpp>` is on the include path. They decode fixed-size
-  vectors, matrices, and Eigen arrays without an intermediate heap container,
-  and colorcpp color values from CSS Color 4 strings or channel arrays.
+  [`oascpp/binding/ext.hpp`](include/oascpp/binding/ext.hpp). They are opt-in:
+  include `ext.hpp` (or an individual `ext/<library>.hpp` header) explicitly
+  after `<oascpp/binding.hpp>` or `<oascpp/binding/static_binding.hpp>`; the
+  binding headers never include them. Each extension header compiles to nothing
+  when its dependency is not on the include path, and `OASCPP_HAS_EIGEN`,
+  `OASCPP_HAS_GLM`, and `OASCPP_HAS_COLORCPP` can be predefined to 0 or 1 to
+  override detection. They decode fixed-size vectors, matrices, and Eigen
+  arrays without an intermediate heap container, and colorcpp color values
+  from CSS Color 4 strings or channel arrays.
 - Schema-aware missing-property fallback from compiled `default` annotations.
 - `DecodeResult<T>` carries either the decoded value or `ValidationResult`
   diagnostics (`error()` / `diagnostics()`), with `operator->`, `operator*`,
   `value_or`, and `map`.
+- Concurrency: once built, a `const CompiledSchema`, `ValidationOptions` (with
+  its precompiled regex table), `openapi::Document` / `Target`, and a fully
+  populated `const Bindings` registry are read-only and safe to share across
+  threads; per-call state lives in per-call `DecodeContext`s, so validation and
+  decode need no locks. See [examples/concurrent_requests](examples/concurrent_requests)
+  and the `BM_Concurrent*` thread-scaling benchmark rows.
 
 ### Adapters
 
@@ -280,6 +290,13 @@ a batch of 3D points. The C++ struct stores them as `Eigen::Matrix3d`,
 `Eigen::Vector3d`, and `std::vector<Eigen::Vector3d>`, and the endpoint computes
 the transformed points with Eigen.
 
+For a thread pool sharing one compiled document, see
+[examples/concurrent_requests](examples/concurrent_requests). It resolves the
+`submitOrder` request `Target` and builds one `const Bindings` registry at
+startup, then runs a worker pool that validates and decodes the same request
+stream through both the compile-time and runtime decode paths, checking every
+result against a single-threaded reference.
+
 ### Pattern validation
 
 `pattern` and `patternProperties` work with no extra setup: the compiled schema
@@ -336,7 +353,8 @@ include [`oascpp/binding.hpp`](include/oascpp/binding.hpp) or
 - Macros: `OASCPP_` prefix; file names: `snake_case`
 - Namespaces: `oascpp`; implementation details in `oascpp::detail`
 - Validation hot paths do not throw; failures accumulate in `ValidationResult`
-- `-fno-rtti` is supported for the whole library, including `<oascpp/openapi/openapi.hpp>`: only the runtime `Bindings` registry and its `Target::decode<T>(..., bindings)` overloads need RTTI, and they are simply absent from a `-fno-rtti` build; for `-fno-exceptions` builds, use `DocumentBuilder::try_append()` / `try_append_member()` instead of the throwing `append()` / `append_member()` wrappers
+- `-fno-rtti` is supported for the whole library, including `<oascpp/openapi/openapi.hpp>`: only the runtime `Bindings` registry and its `Target::decode<T>(..., bindings)` overloads need RTTI. `<oascpp/binding/bindings.hpp>` (and therefore the umbrella `<oascpp/binding.hpp>`) stops at an `#error` under `-fno-rtti`; include `<oascpp/binding/static_binding.hpp>` directly instead
+- `-fno-exceptions` is supported for the whole library: use `DocumentBuilder::try_append()` / `try_append_member()` for recoverable errors; the throwing `append()` / `append_member()` wrappers abort on invalid links when exceptions are disabled
 
 ## Roadmap
 
