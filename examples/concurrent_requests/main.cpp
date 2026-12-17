@@ -316,8 +316,9 @@ int main(int argc, char** argv) {
   std::vector<std::thread> threads;
   threads.reserve(workers);
   for (unsigned worker = 0; worker < workers; ++worker) {
-    threads.emplace_back([&target, &bindings, &cases, &expected, &operations, &failures, worker]() {
-      for (int iteration = 0; iteration < kIterations; ++iteration) {
+    threads.emplace_back(
+        [&target, &bindings, &cases, &expected, &operations, &failures, worker, iterations = kIterations]() {
+      for (int iteration = 0; iteration < iterations; ++iteration) {
         for (std::size_t offset = 0; offset < cases.size(); ++offset) {
           // Stagger the starting input per worker so threads do not walk the
           // same fixture in lockstep.
