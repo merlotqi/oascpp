@@ -1131,8 +1131,11 @@ TEST(Oascpp, binding_reports_standard_value_errors_at_field_paths) {
   ASSERT_FALSE(surrogate_result.has_value());
   EXPECT_EQ(surrogate_result.diagnostics().first_error_code(), oascpp::CoreError::invalid_value);
 
-  // Valid multi-byte UTF-8 still decodes.
-  const auto utf8_result = bindings.decode<std::filesystem::path>(make_document(Json("配置/路径.json")).root());
+  // Valid multi-byte UTF-8 still decodes. Compare against explicit UTF-8 bytes:
+  // std::filesystem::path(const char*) interprets narrow input as the native
+  // code page on Windows, independent of the source character set.
+  const std::string expected_utf8 = "\xE9\x85\x8D\xE7\xBD\xAE/\xE8\xB7\xAF\xE5\xBE\x84.json";
+  const auto utf8_result = bindings.decode<std::filesystem::path>(make_document(Json(expected_utf8)).root());
   ASSERT_TRUE(utf8_result.has_value());
-  EXPECT_EQ(utf8_result.value().generic_u8string(), std::filesystem::path("配置/路径.json").generic_u8string());
+  EXPECT_EQ(utf8_result.value().generic_u8string(), expected_utf8);
 }

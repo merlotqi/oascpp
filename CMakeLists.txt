@@ -47,6 +47,11 @@ add_library(oascpp STATIC
 add_library(oascpp::oascpp ALIAS oascpp)
 
 target_compile_features(oascpp PUBLIC cxx_std_17)
+if(MSVC)
+  # Library sources contain UTF-8 comments; keep the source charset explicit so
+  # MSVC never warns about non-ASCII characters on non-UTF-8 locales.
+  target_compile_options(oascpp PRIVATE /utf-8)
+endif()
 target_include_directories(oascpp PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)

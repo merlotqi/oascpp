@@ -16,6 +16,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <oascpp/binding/codec.hpp>
 #include <oascpp/binding/detail/decode_helpers.hpp>
 #include <oascpp/binding/detail/standard_types.hpp>
@@ -133,7 +134,9 @@ bool decode_bound_field(const Policy& policy, DecodeContext& context, ValueView 
                         std::string_view name, Member Owner::* member) {
   context.push_key(name);
   const schema::SchemaId saved_schema = context.current_schema;
-  const auto saved_overlay = context.schema_overlay;
+  // Only pay for saving the overlay when a schema scope is actually attached:
+  // the schema-less decode fast path must stay free of container construction.
+  std::optional<oascpp::detail::SmallVector<schema::SchemaId, 4>> saved_overlay;
   ValueView member_view = input.find(name);
   const bool want_default = !member_view.valid() && context.options.apply_defaults;
   schema::SchemaId injected_schema = schema::no_schema;
@@ -141,6 +144,7 @@ bool decode_bound_field(const Policy& policy, DecodeContext& context, ValueView 
   bool recursive_default = false;
 
   if (context.schema != nullptr && saved_schema != schema::no_schema && (want_default || needs_child_schema<Member>)) {
+    saved_overlay.emplace(context.schema_overlay);
     // Gather every schema that can describe this member: the primary scope and
     // any allOf sibling schemas in the overlay. Looking across the whole scope
     // lets a nested object declared in several allOf branches merge its fields
@@ -193,7 +197,9 @@ bool decode_bound_field(const Policy& policy, DecodeContext& context, ValueView 
 
     if (recursive_default) {
       context.current_schema = saved_schema;
-      context.schema_overlay = saved_overlay;
+      if (saved_overlay.has_value()) {
+        context.schema_overlay = std::move(*saved_overlay);
+      }
       context.report(CoreError::circular_reference, "recursive schema default cannot be applied", input,
                      "non-recursive default");
       context.pop_back();
@@ -229,7 +235,9 @@ bool decode_bound_field(const Policy& policy, DecodeContext& context, ValueView 
     context.active_defaults.pop_back();
   }
   context.current_schema = saved_schema;
-  context.schema_overlay = saved_overlay;
+  if (saved_overlay.has_value()) {
+    context.schema_overlay = std::move(*saved_overlay);
+  }
   context.pop_back();
   return ok;
 }
@@ -390,8 +398,8 @@ bool decode_core(const Policy& policy, DecodeContext& context, ValueView input, 
     ~DepthScope() { --depth; }
   };
   if (context.depth >= DecodeContext::max_decode_depth) {
-    return context.report(CoreError::max_depth_exceeded, "decode nesting is too deep", input,
-                          "depth <= " + std::to_string(DecodeContext::max_decode_depth));
+    const std::string expected = "depth <= " + std::to_string(DecodeContext::max_decode_depth);
+    return context.report(CoreError::max_depth_exceeded, "decode nesting is too deep", input, expected);
   }
   const DepthScope depth_scope(context.depth);
   if (!input.valid() && !is_bound_optional<T>) {

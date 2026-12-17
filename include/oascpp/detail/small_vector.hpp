@@ -22,6 +22,70 @@ namespace oascpp::detail {
 template <class T, std::size_t N>
 class SmallVector {
  public:
+  SmallVector() = default;
+
+  // Copies never touch heap_ unless the source actually spilled to the heap.
+  // This matters for debug standard libraries (notably MSVC's iterator
+  // debugging) that allocate bookkeeping even for an empty std::vector copy;
+  // copying an inline-only SmallVector must stay allocation-free.
+  SmallVector(const SmallVector& other) : size_(other.size_), on_heap_(other.on_heap_) {
+    if (on_heap_) {
+      heap_ = other.heap_;
+    } else {
+      for (std::size_t i = 0; i < size_; ++i) {
+        inline_[i] = other.inline_[i];
+      }
+    }
+  }
+
+  SmallVector(SmallVector&& other) noexcept : size_(other.size_), on_heap_(other.on_heap_) {
+    if (on_heap_) {
+      heap_ = std::move(other.heap_);
+    } else {
+      for (std::size_t i = 0; i < size_; ++i) {
+        inline_[i] = std::move(other.inline_[i]);
+      }
+    }
+    other.size_ = 0;
+    other.on_heap_ = false;
+  }
+
+  SmallVector& operator=(const SmallVector& other) {
+    if (this == &other) {
+      return *this;
+    }
+    size_ = other.size_;
+    on_heap_ = other.on_heap_;
+    if (on_heap_) {
+      heap_ = other.heap_;
+    } else {
+      heap_.clear();
+      for (std::size_t i = 0; i < size_; ++i) {
+        inline_[i] = other.inline_[i];
+      }
+    }
+    return *this;
+  }
+
+  SmallVector& operator=(SmallVector&& other) noexcept {
+    if (this == &other) {
+      return *this;
+    }
+    size_ = other.size_;
+    on_heap_ = other.on_heap_;
+    if (on_heap_) {
+      heap_ = std::move(other.heap_);
+    } else {
+      heap_.clear();
+      for (std::size_t i = 0; i < size_; ++i) {
+        inline_[i] = std::move(other.inline_[i]);
+      }
+    }
+    other.size_ = 0;
+    other.on_heap_ = false;
+    return *this;
+  }
+
   void push_back(const T& value) {
     if (!on_heap_ && size_ < N) {
       inline_[size_++] = value;
