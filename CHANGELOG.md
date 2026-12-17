@@ -1,9 +1,17 @@
 # Changelog
 
-All notable changes to `oascpp` are documented here. The project is pre-alpha, so
-version headings mark development milestones rather than tagged releases.
+All notable changes to `oascpp` are documented here. Starting with `1.0.0`,
+releases follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
+
+## [1.0.0] - 2026-12-17
+
+First stable release of `oascpp` under the MIT license: a zero-dependency C++17
+OpenAPI 3.0 / 3.1 / 3.2 → JSON Schema 2020-12 → C++ struct decoding pipeline
+with a built-in linear-time ECMA-262 regex engine, domain-specific
+`std::error_code` diagnostics, thread-safe lock-free request execution, and
+optional adapters/extensions.
 
 ### Added
 
@@ -244,8 +252,28 @@ version headings mark development milestones rather than tagged releases.
   stays on the stack for up to 256 names, so a wide object validates in linear
   time: a 128-property object dropped from 34 µs to 19 µs per call in a Release
   build, and doubling 64 → 128 properties now costs 2.2x instead of 4.0x.
+- **Audit edge cases across adapters, regex, validation, OpenAPI, and decoding** —
+  bounded nesting depth in `nlohmann_json` adapter and node/merge budgets in
+  `yaml_cpp` (plus explicit `!!str`/`!!null`/`!!bool` tags and `<<:` merge key
+  flattening); enforced `DocumentBuilder` root-node attachment and 32-bit storage
+  limits; restored symmetric `deep_equal` on duplicate keys; fixed ECMA-262
+  `emit_alternate` loop patches, wide quantifier validation, literal `{` after
+  quantifiers, and `\p{Cc}`/`\p{Control}`; made `ValidationRun` snapshot/roll back
+  `incomplete` state across speculative composition branches; emitted specific
+  `SchemaError` codes for `additionalProperties`/`unevaluatedProperties`/`unevaluatedItems: false`,
+  accurate `readOnly`/`dependentRequired` diagnostic paths, and `allOf`/`oneOf`
+  `readOnly` exemptions; added OpenAPI `webhooks` compilation, `x-*` extensions in
+  `paths`/`responses`, root `$schema` handling, intra-segment path templates,
+  media-type wildcard ranges, and normalized `canonical_uri` dot-segments; added
+  `DecodeContext` depth & recursive-default cycle guards, `allOf` schema overlays,
+  branch-narrowed `std::variant` decoding, `std::monostate` null support,
+  `OASCPP_STATIC_BIND_EMPTY`, and `Target::decode()` default-option preservation.
 
 ### Tests
+
+- Added `oascpp_audit_edge_cases` (`tests/test_audit_edge_cases.cpp`) covering
+  end-to-end OpenAPI, YAML/JSON adapter, ECMA-262 regex, tri-state validation,
+  diagnostic path, and validate-to-decode edge cases.
 
 - Added `OascppRegexEngine` (`tests/test_regex_engine.cpp`) covering compilation,
   malformed patterns, unsupported constructs, quantifiers, Unicode properties,

@@ -26,15 +26,18 @@ into another CMake project, start with [INSTALL.md](INSTALL.md).
 
 ## Status
 
-Pre-alpha, library version **0.9.0**.
+Stable release, library version **1.0.0**.
 
-- The JSON Schema 2020-12 engine passes the official `draft2020-12` suite in full;
-  the optional `ecmascript-regex` and `non-bmp-regex` suites are now enabled.
-- The OpenAPI 3.0 / 3.1 / 3.2 semantic model, shared schema graph, validation, and
+- The JSON Schema 2020-12 engine passes the official `draft2020-12` suite in full,
+  including the optional `ecmascript-regex` and `non-bmp-regex` suites.
+- The OpenAPI 3.0 / 3.1 / 3.2 semantic model (including `webhooks`, intra-segment
+  path templates, and media-type ranges), shared schema graph, validation, and
   validate-and-decode pipeline work end to end.
-- Runtime bindings and compile-time static bindings are both available.
+- Runtime bindings (`Bindings`) and `-fno-rtti` compile-time static bindings
+  (`BindingTraits<T>`) are both available, with optional Eigen, GLM, and colorcpp
+  codecs.
 - `pattern` and `patternProperties` use a built-in linear-time ECMA-262 engine by
-  default; the core has no `<regex>` dependency.
+  default; the core has zero third-party dependencies and no `<regex>` dependency.
 
 ## Feature map
 

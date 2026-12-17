@@ -5,10 +5,10 @@
 
 #pragma once
 
-#define OASCPP_VERSION_MAJOR 0
-#define OASCPP_VERSION_MINOR 9
+#define OASCPP_VERSION_MAJOR 1
+#define OASCPP_VERSION_MINOR 0
 #define OASCPP_VERSION_PATCH 0
-#define OASCPP_VERSION_STRING "0.9.0"
+#define OASCPP_VERSION_STRING "1.0.0"
 
 #include <string_view>
 
