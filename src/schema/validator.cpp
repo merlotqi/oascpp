@@ -76,6 +76,9 @@ ValidationResult ValidationRun::execute(SchemaId entry, ValueView instance) {
     return std::move(result_);
   }
   check(entry, instance, true);
+  if (incomplete_count_ != 0) {
+    oascpp::detail::ValidationResultAccess::mark_incomplete(result_);
+  }
   return std::move(result_);
 }
 

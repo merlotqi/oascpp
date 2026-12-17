@@ -429,8 +429,35 @@ bool deep_equal(const ValueView& lhs, const ValueView& rhs) noexcept {
           return false;
         }
         // Match by name, not position: member order is not significant in JSON.
+        // Duplicate member names are matched by occurrence rank so equality stays
+        // symmetric and distinguishes `{x:1,x:1}` from `{x:1,y:999}`.
         for (const ValueView member : a) {
-          const ValueView other = b.find(member.key());
+          const std::string_view key = member.key();
+          const ValueView first_in_a = a.find(key);
+          ValueView other;
+          if (first_in_a.valid() && first_in_a.index() == member.index()) {
+            other = b.find(key);
+          } else {
+            std::size_t occurrence = 0;
+            for (const ValueView earlier : a) {
+              if (earlier.index() == member.index()) {
+                break;
+              }
+              if (earlier.key() == key) {
+                ++occurrence;
+              }
+            }
+            std::size_t seen = 0;
+            for (const ValueView candidate : b) {
+              if (candidate.key() == key) {
+                if (seen == occurrence) {
+                  other = candidate;
+                  break;
+                }
+                ++seen;
+              }
+            }
+          }
           if (!other.valid()) {
             return false;
           }

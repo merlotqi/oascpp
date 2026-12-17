@@ -422,6 +422,21 @@ class Bindings {
       if (!input.is_object()) {
         return context.report(oascpp::schema::SchemaError::type_mismatch, "expected an object", input, "object");
       }
+      // Decode one alternative with the schema scope narrowed to the oneOf/anyOf
+      // branch validation selected, so defaults come from the chosen branch.
+      const auto decode_alt = [&](auto& alt) -> bool {
+        const schema::SchemaId saved_schema = context.current_schema;
+        const auto saved_overlay = context.schema_overlay;
+        const schema::SchemaId branch_schema = detail::narrow_variant_schema(context, input);
+        if (branch_schema != schema::no_schema) {
+          context.current_schema = branch_schema;
+          detail::clear_schema_overlay(context);
+        }
+        const bool decoded = bindings.decode_value(context, input, alt);
+        context.current_schema = saved_schema;
+        context.schema_overlay = saved_overlay;
+        return decoded;
+      };
       [[maybe_unused]] const auto try_default = [&]() -> bool {
         bool ok = false;
         std::apply(
@@ -431,7 +446,7 @@ class Bindings {
                 if constexpr (detail::is_variant_default<CaseType>) {
                   using Alt = typename CaseType::type;
                   Alt alt{};
-                  ok = bindings.decode_value(context, input, alt);
+                  ok = decode_alt(alt);
                   if (ok) {
                     static_cast<Variant*>(destination)->template emplace<Alt>(std::move(alt));
                   }
@@ -443,8 +458,14 @@ class Bindings {
         return ok;
       };
       const ValueView disc = input.find(prop);
+      std::string_view tag;
       if (!disc.valid()) {
-        if constexpr (has_default) {
+        // A discriminator omitted from the instance may still be resolved from
+        // its schema-level `default` annotation.
+        const ValueView default_disc = detail::discriminator_default_value(context, prop);
+        if (default_disc.valid() && default_disc.is_string()) {
+          tag = default_disc.as_string();
+        } else if constexpr (has_default) {
           return try_default();
         } else {
           context.push_key(prop);
@@ -452,15 +473,15 @@ class Bindings {
           context.pop_back();
           return false;
         }
-      }
-      if (!disc.is_string()) {
+      } else if (!disc.is_string()) {
         context.push_key(prop);
         context.report(oascpp::schema::SchemaError::type_mismatch, "discriminator property must be a string", disc,
                        "string");
         context.pop_back();
         return false;
+      } else {
+        tag = disc.as_string();
       }
-      const std::string_view tag = disc.as_string();
       bool ok = false;
       const bool matched = std::apply(
           [&](const auto&... c) -> bool {
@@ -472,7 +493,7 @@ class Bindings {
                 }
                 using Alt = typename CaseType::type;
                 Alt alt{};
-                ok = bindings.decode_value(context, input, alt);
+                ok = decode_alt(alt);
                 if (ok) {
                   static_cast<Variant*>(destination)->template emplace<Alt>(std::move(alt));
                 }
@@ -735,7 +756,10 @@ class Bindings {
       trial.tokens = context.tokens;
       trial.schema = context.schema;
       trial.current_schema = context.current_schema;
+      trial.schema_overlay = context.schema_overlay;
       trial.options = context.options;
+      trial.depth = context.depth;
+      trial.active_defaults = context.active_defaults;
       std::variant_alternative_t<I, Variant> candidate{};
       if (decode_value(trial, input, candidate)) {
         ++matches;
@@ -747,15 +771,69 @@ class Bindings {
     }
   }
 
+  template <std::size_t I, class Variant>
+  bool decode_variant_index_step(detail::DecodeContext& trial, ValueView input, std::size_t target,
+                                 std::optional<Variant>& matched_value) const {
+    if constexpr (I < std::variant_size_v<Variant>) {
+      if (I == target) {
+        std::variant_alternative_t<I, Variant> candidate{};
+        if (!decode_value(trial, input, candidate)) {
+          return false;
+        }
+        matched_value.emplace(std::in_place_index<I>, std::move(candidate));
+        return true;
+      }
+      return decode_variant_index_step<I + 1>(trial, input, target, matched_value);
+    } else {
+      return false;
+    }
+  }
+
   template <class Variant>
   bool decode_variant_one_of(detail::DecodeContext& context, ValueView input, Variant& output) const {
+    const schema::SchemaId saved_schema = context.current_schema;
+    const auto saved_overlay = context.schema_overlay;
+    const schema::CompositionBranchMatch branch_match =
+        (context.schema != nullptr && context.current_schema != schema::no_schema)
+            ? schema::matching_composition_branch(*context.schema, context.current_schema, input)
+            : schema::CompositionBranchMatch{};
+    if (branch_match.schema != schema::no_schema) {
+      // Restrict every trial to the branch validation selected; defaults and
+      // child schemas from other branches must not leak into the alternative.
+      context.current_schema = branch_match.schema;
+      detail::clear_schema_overlay(context);
+    }
     std::size_t matches = 0;
     std::optional<Variant> matched_value;
     decode_variant_one_of_step<0>(context, input, matches, matched_value);
     if (matches == 1) {
+      context.current_schema = saved_schema;
+      context.schema_overlay = saved_overlay;
       output = std::move(*matched_value);
       return true;
     }
+    // When multiple C++ alternatives decode the same object (for example a
+    // struct whose extra fields are optional), break the tie with the schema
+    // branch index if the variant's arity matches the oneOf/anyOf run.
+    if (matches > 1 && branch_match.schema != schema::no_schema &&
+        branch_match.branch_count == std::variant_size_v<Variant>) {
+      detail::DecodeContext trial;
+      trial.tokens = context.tokens;
+      trial.schema = context.schema;
+      trial.current_schema = context.current_schema;
+      trial.options = context.options;
+      trial.depth = context.depth;
+      trial.active_defaults = context.active_defaults;
+      std::optional<Variant> tie_value;
+      if (decode_variant_index_step<0>(trial, input, branch_match.index, tie_value)) {
+        context.current_schema = saved_schema;
+        context.schema_overlay = saved_overlay;
+        output = std::move(*tie_value);
+        return true;
+      }
+    }
+    context.current_schema = saved_schema;
+    context.schema_overlay = saved_overlay;
     return context.report(
         oascpp::schema::SchemaError::composition_one_of,
         matches == 0 ? "value did not match any variant alternative" : "value matched multiple variant alternatives",

@@ -46,7 +46,7 @@ class OpenApiCompiler {
   Result<std::vector<MediaType>> parse_content(std::uint32_t doc_index, ValueView content_val);
   Result<RequestBody> parse_request_body(std::uint32_t doc_index, ValueView raw);
   Result<Response> parse_response(std::uint32_t doc_index, std::string_view status, ValueView raw);
-  Result<void> compile_path_item(ValueView path_member);
+  Result<void> compile_path_item(ValueView path_member, bool is_webhook = false);
 
   std::shared_ptr<const ParsedDocument> root_doc_;
   CompileOptions options_;

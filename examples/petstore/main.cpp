@@ -26,7 +26,6 @@
 #include <string_view>
 #include <utility>
 
-
 namespace js = oascpp::schema;
 namespace jadapter = oascpp::adapters::nlohmann_json;
 using nlohmann::json;

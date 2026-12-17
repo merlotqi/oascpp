@@ -320,7 +320,28 @@ Result<Document> OpenApiCompiler::compile() {
       return Error{CoreError::invalid_type, "paths must be an object"};
     }
     for (const ValueView path_member : paths_val) {
+      // Specification extensions (x-*) are allowed on the Paths Object.
+      if (path_member.key().size() >= 2 && path_member.key()[0] == 'x' && path_member.key()[1] == '-') {
+        continue;
+      }
       const Result<void> status = compile_path_item(path_member);
+      if (!status) {
+        return status.error();
+      }
+    }
+  }
+
+  // Compile webhooks (OpenAPI 3.1+): each entry is a Path Item whose operations
+  // are discoverable by operationId and whose schemas join the shared graph.
+  if (webhooks_val.valid()) {
+    if (!webhooks_val.is_object()) {
+      return Error{CoreError::invalid_type, "webhooks must be an object"};
+    }
+    for (const ValueView hook_member : webhooks_val) {
+      if (hook_member.key().size() >= 2 && hook_member.key()[0] == 'x' && hook_member.key()[1] == '-') {
+        continue;
+      }
+      const Result<void> status = compile_path_item(hook_member, true);
       if (!status) {
         return status.error();
       }

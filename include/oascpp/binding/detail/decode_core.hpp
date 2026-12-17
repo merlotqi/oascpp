@@ -25,6 +25,7 @@
 #include <string_view>
 #include <type_traits>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace oascpp::detail {
@@ -68,12 +69,28 @@ class DecodeAccess {
   if (context.schema == nullptr || parent == schema::no_schema) {
     return schema::no_schema;
   }
-  schema::SchemaId direct = schema::no_schema;
-  if (schema::try_direct_item_schema(*context.schema, parent, index, direct)) {
-    return direct;
+  const auto lookup = [&](schema::SchemaId scope) -> schema::SchemaId {
+    if (scope == schema::no_schema) {
+      return schema::no_schema;
+    }
+    schema::SchemaId direct = schema::no_schema;
+    if (schema::try_direct_item_schema(*context.schema, scope, index, direct)) {
+      return direct;
+    }
+    const std::vector<schema::SchemaId> candidates = schema::item_schemas(*context.schema, scope, index);
+    return candidates.empty() ? schema::no_schema : candidates.front();
+  };
+  const schema::SchemaId primary = lookup(parent);
+  if (primary != schema::no_schema) {
+    return primary;
   }
-  const std::vector<schema::SchemaId> candidates = schema::item_schemas(*context.schema, parent, index);
-  return candidates.empty() ? schema::no_schema : candidates.front();
+  for (const schema::SchemaId extra : context.schema_overlay) {
+    const schema::SchemaId found = lookup(extra);
+    if (found != schema::no_schema) {
+      return found;
+    }
+  }
+  return schema::no_schema;
 }
 
 [[nodiscard]] inline schema::SchemaId child_property_schema(const DecodeContext& context, schema::SchemaId parent,
@@ -81,12 +98,34 @@ class DecodeAccess {
   if (context.schema == nullptr || parent == schema::no_schema) {
     return schema::no_schema;
   }
-  schema::SchemaId direct = schema::no_schema;
-  if (schema::try_direct_property_schema(*context.schema, parent, name, direct)) {
-    return direct;
+  const auto lookup = [&](schema::SchemaId scope) -> schema::SchemaId {
+    if (scope == schema::no_schema) {
+      return schema::no_schema;
+    }
+    schema::SchemaId direct = schema::no_schema;
+    if (schema::try_direct_property_schema(*context.schema, scope, name, direct)) {
+      return direct;
+    }
+    const std::vector<schema::SchemaId> candidates = schema::matching_property_schemas(*context.schema, scope, name);
+    return candidates.empty() ? schema::no_schema : candidates.front();
+  };
+  const schema::SchemaId primary = lookup(parent);
+  if (primary != schema::no_schema) {
+    return primary;
   }
-  const std::vector<schema::SchemaId> candidates = schema::property_schemas(*context.schema, parent, name);
-  return candidates.empty() ? schema::no_schema : candidates.front();
+  for (const schema::SchemaId extra : context.schema_overlay) {
+    const schema::SchemaId found = lookup(extra);
+    if (found != schema::no_schema) {
+      return found;
+    }
+  }
+  return schema::no_schema;
+}
+
+inline void clear_schema_overlay(DecodeContext& context) noexcept {
+  while (!context.schema_overlay.empty()) {
+    context.schema_overlay.pop_back();
+  }
 }
 
 template <class Policy, class Owner, class Member>
@@ -94,38 +133,103 @@ bool decode_bound_field(const Policy& policy, DecodeContext& context, ValueView 
                         std::string_view name, Member Owner::* member) {
   context.push_key(name);
   const schema::SchemaId saved_schema = context.current_schema;
+  const auto saved_overlay = context.schema_overlay;
   ValueView member_view = input.find(name);
   const bool want_default = !member_view.valid() && context.options.apply_defaults;
+  schema::SchemaId injected_schema = schema::no_schema;
+  std::uint32_t injected_index = 0;
+  bool recursive_default = false;
+
   if (context.schema != nullptr && saved_schema != schema::no_schema && (want_default || needs_child_schema<Member>)) {
-    schema::SchemaId direct = schema::no_schema;
-    if (schema::try_direct_property_schema(*context.schema, saved_schema, name, direct)) {
-      context.current_schema = direct;
-      if (want_default && direct != schema::no_schema) {
-        const ValueView def = lookup_schema_default(*context.schema, direct);
-        if (def.valid()) {
-          member_view = def;
+    // Gather every schema that can describe this member: the primary scope and
+    // any allOf sibling schemas in the overlay. Looking across the whole scope
+    // lets a nested object declared in several allOf branches merge its fields
+    // and defaults instead of losing all but the first branch.
+    oascpp::detail::SmallVector<schema::SchemaId, 8> candidates;
+    const auto collect_from = [&](schema::SchemaId scope_id) {
+      if (scope_id == schema::no_schema) {
+        return;
+      }
+      schema::SchemaId direct = schema::no_schema;
+      if (schema::try_direct_property_schema(*context.schema, scope_id, name, direct)) {
+        add_unique_schema(candidates, direct);
+      } else {
+        for (const schema::SchemaId candidate : schema::matching_property_schemas(*context.schema, scope_id, name)) {
+          add_unique_schema(candidates, candidate);
         }
       }
-    } else {
-      const std::vector<schema::SchemaId> candidates = schema::property_schemas(*context.schema, saved_schema, name);
-      context.current_schema = candidates.empty() ? schema::no_schema : candidates.front();
-      if (want_default) {
-        for (const schema::SchemaId candidate : candidates) {
-          const ValueView def = lookup_schema_default(*context.schema, candidate);
-          if (def.valid()) {
-            member_view = def;
-            // Decode the default against the candidate that declared it so
-            // nested defaults inside the injected value resolve as well.
-            context.current_schema = candidate;
+    };
+    collect_from(saved_schema);
+    for (const schema::SchemaId extra : context.schema_overlay) {
+      collect_from(extra);
+    }
+
+    if (want_default) {
+      // The first candidate that declares a default wins. A default already
+      // being expanded further up the path would recurse forever, so report it
+      // as a circular reference instead of injecting it again.
+      for (const schema::SchemaId candidate : candidates) {
+        const ValueView def = lookup_schema_default(*context.schema, candidate);
+        if (!def.valid()) {
+          continue;
+        }
+        bool active = false;
+        for (const typename DecodeContext::ActiveDefault& entry : context.active_defaults) {
+          if (entry.schema == candidate && entry.value_index == def.index()) {
+            active = true;
             break;
           }
         }
+        if (active) {
+          recursive_default = true;
+          break;
+        }
+        member_view = def;
+        injected_schema = candidate;
+        injected_index = def.index();
+        break;
       }
+    }
+
+    if (recursive_default) {
+      context.current_schema = saved_schema;
+      context.schema_overlay = saved_overlay;
+      context.report(CoreError::circular_reference, "recursive schema default cannot be applied", input,
+                     "non-recursive default");
+      context.pop_back();
+      return false;
+    }
+
+    if (injected_schema != schema::no_schema) {
+      context.current_schema = injected_schema;
+      clear_schema_overlay(context);
+      for (const schema::SchemaId candidate : candidates) {
+        if (candidate != injected_schema) {
+          context.schema_overlay.push_back(candidate);
+        }
+      }
+    } else if (!candidates.empty()) {
+      context.current_schema = candidates[0];
+      clear_schema_overlay(context);
+      for (std::size_t index = 1; index < candidates.size(); ++index) {
+        context.schema_overlay.push_back(candidates[index]);
+      }
+    } else {
+      context.current_schema = schema::no_schema;
+      clear_schema_overlay(context);
     }
   }
 
+  const bool pushed_default = injected_schema != schema::no_schema;
+  if (pushed_default) {
+    context.active_defaults.push_back({injected_schema, injected_index});
+  }
   const bool ok = decode_core<Member>(policy, context, member_view, output.*member);
+  if (pushed_default) {
+    context.active_defaults.pop_back();
+  }
   context.current_schema = saved_schema;
+  context.schema_overlay = saved_overlay;
   context.pop_back();
   return ok;
 }
@@ -280,6 +384,16 @@ template <class T, class Policy>
 bool decode_core(const Policy& policy, DecodeContext& context, ValueView input, T& output) {
   static_assert(!std::is_const_v<T> && !std::is_volatile_v<T> && !std::is_reference_v<T>,
                 "bound type must be an unqualified non-reference type");
+  struct DepthScope {
+    std::size_t& depth;
+    explicit DepthScope(std::size_t& slot) noexcept : depth(slot) { ++depth; }
+    ~DepthScope() { --depth; }
+  };
+  if (context.depth >= DecodeContext::max_decode_depth) {
+    return context.report(CoreError::max_depth_exceeded, "decode nesting is too deep", input,
+                          "depth <= " + std::to_string(DecodeContext::max_decode_depth));
+  }
+  const DepthScope depth_scope(context.depth);
   if (!input.valid() && !is_bound_optional<T>) {
     return context.report(CoreError::missing_field, "value needed by the C++ binding is missing", input);
   }
@@ -333,12 +447,30 @@ bool decode_core(const Policy& policy, DecodeContext& context, ValueView input, 
       if (!input.is_number()) {
         return context.report(schema::SchemaError::type_mismatch, "expected a number", input, "number");
       }
+      if (input.is_integer()) {
+        // Convert integer nodes directly into T so long double keeps all 64
+        // bits instead of rounding through double first.
+        const NumberView number = input.as_number();
+        output = number.is_unsigned ? static_cast<T>(number.as_unsigned) : static_cast<T>(number.as_signed);
+        return true;
+      }
       const double value = input.as_double();
       if (!std::isfinite(value) || value < std::numeric_limits<T>::lowest() || value > std::numeric_limits<T>::max()) {
         return context.report(CoreError::invalid_value, "value is outside the C++ floating-point range", input,
                               "finite number in range");
       }
       output = static_cast<T>(value);
+      return true;
+    } else if constexpr (std::is_same_v<T, std::nullptr_t>) {
+      if (!input.is_null()) {
+        return context.report(schema::SchemaError::type_mismatch, "expected null", input, "null");
+      }
+      output = nullptr;
+      return true;
+    } else if constexpr (std::is_same_v<T, std::monostate>) {
+      if (!input.is_null()) {
+        return context.report(schema::SchemaError::type_mismatch, "expected null", input, "null");
+      }
       return true;
     } else if constexpr (std::is_same_v<T, std::string>) {
       if (!input.is_string()) {

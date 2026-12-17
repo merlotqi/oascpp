@@ -87,7 +87,7 @@
       "name": "StrictPet rejects an unevaluated property",
       "schema": "#/components/schemas/StrictPet",
       "access": "response",
-      "expect": "invalid_value",
+      "expect": "object_unevaluated_property",
       "instance": {
         "id": 7,
         "name": "Rex",
@@ -113,7 +113,7 @@
       "name": "Cat rejects properties outside its composition",
       "schema": "#/components/schemas/Cat",
       "access": "response",
-      "expect": "invalid_value",
+      "expect": "object_unevaluated_property",
       "instance": {
         "id": 7,
         "name": "Mia",

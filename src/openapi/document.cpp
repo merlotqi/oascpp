@@ -54,24 +54,114 @@ std::string_view strip_media_type(std::string_view mt) noexcept {
   return mt;
 }
 
-const MediaType* find_media_type_in(const std::vector<MediaType>& content, std::string_view media_type) noexcept {
-  // Media type names are case-insensitive and parameters such as "; charset"
-  // do not change which schema applies.
-  const std::string_view needle = strip_media_type(media_type);
-  for (const MediaType& entry : content) {
-    if (ascii_iequals(strip_media_type(entry.media_type), needle)) {
-      return &entry;
+// Match score for a content key against a concrete media type: 3 exact,
+// 2 type wildcard (application/*), 1 full wildcard (*/*), 0 no match.
+int media_type_match_score(std::string_view pattern, std::string_view candidate) noexcept {
+  const std::size_t pattern_slash = pattern.find('/');
+  const std::size_t candidate_slash = candidate.find('/');
+  if (pattern_slash == std::string_view::npos || candidate_slash == std::string_view::npos) {
+    return ascii_iequals(pattern, candidate) ? 3 : 0;
+  }
+  const std::string_view pattern_type = pattern.substr(0, pattern_slash);
+  const std::string_view pattern_subtype = pattern.substr(pattern_slash + 1);
+  const std::string_view candidate_type = candidate.substr(0, candidate_slash);
+  const std::string_view candidate_subtype = candidate.substr(candidate_slash + 1);
+  if (pattern_type == "*") {
+    if (pattern_subtype == "*") {
+      return 1;
+    }
+    return ascii_iequals(pattern_subtype, candidate_subtype) ? 1 : 0;
+  }
+  if (!ascii_iequals(pattern_type, candidate_type)) {
+    return 0;
+  }
+  if (pattern_subtype == "*") {
+    return 2;
+  }
+  if (ascii_iequals(pattern_subtype, candidate_subtype)) {
+    return 3;
+  }
+  // Structured-syntax suffix ranges such as application/*+json.
+  if (pattern_subtype.size() > 1 && pattern_subtype.front() == '*' && pattern_subtype[1] == '+') {
+    const std::string_view suffix = pattern_subtype.substr(1);
+    if (candidate_subtype.size() >= suffix.size() &&
+        ascii_iequals(candidate_subtype.substr(candidate_subtype.size() - suffix.size()), suffix)) {
+      return 2;
     }
   }
-  return nullptr;
+  return 0;
 }
 
-bool is_parameter_segment(std::string_view segment) noexcept {
-  if (segment.size() < 3 || segment.front() != '{' || segment.back() != '}') {
-    return false;
+const MediaType* find_media_type_in(const std::vector<MediaType>& content, std::string_view media_type) noexcept {
+  // Media type names are case-insensitive and parameters such as "; charset"
+  // do not change which schema applies. A concrete request media type matches
+  // an exact entry first, then a type range (application/*), then */*.
+  const std::string_view needle = strip_media_type(media_type);
+  const MediaType* best = nullptr;
+  int best_score = 0;
+  for (const MediaType& entry : content) {
+    const int score = media_type_match_score(strip_media_type(entry.media_type), needle);
+    if (score > best_score) {
+      best = &entry;
+      best_score = score;
+    }
   }
-  const std::string_view name = segment.substr(1, segment.size() - 2);
-  return name.find_first_of("{}") == std::string_view::npos;
+  return best;
+}
+
+// Matches one path segment template against a concrete segment. Template
+// segments may mix literal text and `{param}` placeholders (`/orders/{id}:cancel`,
+// `/files/{name}.json`); each placeholder consumes at least one character.
+bool match_segment_from(std::string_view segment_template, std::size_t template_position,
+                        std::string_view request_segment, std::size_t request_position, bool& has_parameter) noexcept {
+  while (template_position < segment_template.size()) {
+    if (segment_template[template_position] == '{') {
+      const std::size_t close = segment_template.find('}', template_position + 1);
+      if (close == std::string_view::npos || close == template_position + 1) {
+        return false;
+      }
+      const std::string_view param_name =
+          segment_template.substr(template_position + 1, close - template_position - 1);
+      if (param_name.find('{') != std::string_view::npos) {
+        return false;
+      }
+      has_parameter = true;
+      const std::size_t literal_start = close + 1;
+      std::size_t literal_end = literal_start;
+      while (literal_end < segment_template.size() && segment_template[literal_end] != '{') {
+        ++literal_end;
+      }
+      const std::string_view literal = segment_template.substr(literal_start, literal_end - literal_start);
+      if (literal.empty()) {
+        if (literal_end == segment_template.size()) {
+          // Trailing parameter consumes the rest of the request segment.
+          return request_position < request_segment.size();
+        }
+        // Consecutive parameters: split the remaining text at least one char each.
+        for (std::size_t split = request_position + 1; split <= request_segment.size(); ++split) {
+          if (match_segment_from(segment_template, literal_end, request_segment, split, has_parameter)) {
+            return true;
+          }
+        }
+        return false;
+      }
+      for (std::size_t pos = request_position + 1; pos + literal.size() <= request_segment.size(); ++pos) {
+        if (request_segment.substr(pos, literal.size()) == literal &&
+            match_segment_from(segment_template, literal_end, request_segment, pos + literal.size(),
+                               has_parameter)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (request_position >= request_segment.size() ||
+        segment_template[template_position] != request_segment[request_position]) {
+      return false;
+    }
+    ++template_position;
+    ++request_position;
+  }
+  return request_position == request_segment.size();
 }
 
 bool path_matches_template(std::string_view path_template, std::string_view request_path,
@@ -100,14 +190,11 @@ bool path_matches_template(std::string_view path_template, std::string_view requ
         request_position, request_end == std::string_view::npos ? request_path.size() - request_position
                                                                 : request_end - request_position);
 
-    if (is_parameter_segment(template_segment)) {
-      if (request_segment.empty()) {
-        return false;
-      }
-    } else {
-      if (template_segment != request_segment) {
-        return false;
-      }
+    bool has_parameter = false;
+    if (!match_segment_from(template_segment, 0, request_segment, 0, has_parameter)) {
+      return false;
+    }
+    if (!has_parameter) {
       ++literal_segments;
     }
 

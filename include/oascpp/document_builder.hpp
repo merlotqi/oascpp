@@ -7,8 +7,9 @@
  *
  * Usage contract:
  * - the first node created becomes the document root;
- * - nodes may be created in any order, so a child's subtree can be built before
- *   the child is attached to its parent;
+ * - later nodes may be created in any order, so a child's subtree can be built
+ *   before the child is attached to its parent (the root must still be created
+ *   first);
  * - every node may be attached at most once;
  * - finish() consumes the builder.
  */

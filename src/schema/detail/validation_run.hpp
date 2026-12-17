@@ -78,12 +78,15 @@ class ValidationRun {
                                                          std::string_view key) noexcept;
   [[nodiscard]] bool property_has_access_flag(const SchemaNode& node, std::string_view prop_name,
                                               std::string_view access_keyword) const noexcept;
+  [[nodiscard]] bool schema_has_access_flag(SchemaId id, std::string_view access_keyword,
+                                            std::size_t depth) const noexcept;
   bool check_member(SchemaId id, ValueView value, std::string_view name, bool record_errors);
   bool check_element(SchemaId id, ValueView value, std::size_t index, bool record_errors);
+  void mark_incomplete() noexcept { ++incomplete_count_; }
   [[nodiscard]] ValueView make_string_view(std::string_view text);
   [[nodiscard]] bool is_multiple_of(NumberView value, NumberView divisor) const;
   void add(bool record_errors, std::error_code code, const char* message, std::string expected = {},
-           std::string actual = {});
+           std::string actual = {}, std::string_view keyword_override = {});
 
   // $dynamicRef dispatch: outermost resource first, then inward.
   [[nodiscard]] SchemaId resolve_dynamic_ref(const SchemaNode& node) const;
@@ -110,6 +113,10 @@ class ValidationRun {
   const CompiledSchema& schema_;
   const ValidationOptions& options_;
   ValidationResult result_;
+  // Number of unavailable evaluations encountered so far. Counted (not a flag)
+  // so speculative composition branches can snapshot and roll back the count
+  // without losing an enclosing incompleteness.
+  std::size_t incomplete_count_ = 0;
   // (schema, instance) pairs on the current path only; popped on the way out.
   // A repeat is a recursive cycle and short-circuits to true.
   oascpp::detail::SmallVector<std::pair<SchemaId, std::uint32_t>, 32> active_;

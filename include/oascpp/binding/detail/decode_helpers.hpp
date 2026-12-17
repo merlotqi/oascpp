@@ -50,6 +50,7 @@
 #include <string_view>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 namespace oascpp::detail {
 
@@ -82,8 +83,27 @@ struct DecodeContext {
   // way out.
   schema::SchemaId current_schema = schema::no_schema;
 
+  // Additional schema nodes that also describe the current value. allOf branches
+  // that both declare the same nested object contribute one schema each; the
+  // primary `current_schema` plus this overlay are consulted together when
+  // looking up properties, items and defaults.
+  oascpp::detail::SmallVector<schema::SchemaId, 4> schema_overlay;
+
   // Per-call options, currently only whether schema defaults may be applied.
   DecodeOptions options;
+
+  // Guards against stack exhaustion and self-referential schema defaults.
+  // `depth` mirrors the recursive decode_core calls on the current path;
+  // `active_defaults` records (schema, default value) pairs currently being
+  // decoded so a default that expands back into itself reports a diagnostic
+  // instead of recursing forever.
+  static constexpr std::size_t max_decode_depth = 256;
+  std::size_t depth = 0;
+  struct ActiveDefault {
+    schema::SchemaId schema = schema::no_schema;
+    std::uint32_t value_index = 0;
+  };
+  oascpp::detail::SmallVector<ActiveDefault, 16> active_defaults;
 
   // Entering an object member or array element pushes one path token. The key
   // view usually points into the input arena, or into a static descriptor name,
@@ -180,6 +200,53 @@ bool assign_integer(NumberView number, T& output) {
 // default annotation is present.
 inline ValueView lookup_schema_default(const schema::CompiledSchema& schema, schema::SchemaId id) noexcept {
   return schema::default_value(schema, id);
+}
+
+// Appends @p id to @p out when it is valid and not already present.
+inline void add_unique_schema(oascpp::detail::SmallVector<schema::SchemaId, 8>& out,
+                              schema::SchemaId id) noexcept {
+  if (id == schema::no_schema) {
+    return;
+  }
+  for (const schema::SchemaId existing : out) {
+    if (existing == id) {
+      return;
+    }
+  }
+  out.push_back(id);
+}
+
+// Narrows the current schema scope to the unique oneOf/anyOf branch that
+// validates @p input. Returns no_schema when the schema has no composition or
+// the match is absent/ambiguous, in which case the caller keeps its scope.
+inline schema::SchemaId narrow_variant_schema(const DecodeContext& context, ValueView input) {
+  if (context.schema == nullptr || context.current_schema == schema::no_schema || !input.valid()) {
+    return schema::no_schema;
+  }
+  const schema::CompositionBranchMatch match =
+      schema::matching_composition_branch(*context.schema, context.current_schema, input);
+  return match.schema;
+}
+
+// Looks up the schema default declared for the discriminator property, used
+// when the instance omits a discriminator that has a schema-level default.
+inline ValueView discriminator_default_value(const DecodeContext& context, std::string_view prop) {
+  if (context.schema == nullptr || context.current_schema == schema::no_schema) {
+    return ValueView();
+  }
+  schema::SchemaId direct = schema::no_schema;
+  if (schema::try_direct_property_schema(*context.schema, context.current_schema, prop, direct)) {
+    return direct == schema::no_schema ? ValueView() : lookup_schema_default(*context.schema, direct);
+  }
+  const std::vector<schema::SchemaId> candidates =
+      schema::matching_property_schemas(*context.schema, context.current_schema, prop);
+  for (const schema::SchemaId candidate : candidates) {
+    const ValueView def = lookup_schema_default(*context.schema, candidate);
+    if (def.valid()) {
+      return def;
+    }
+  }
+  return ValueView();
 }
 
 }  // namespace oascpp::detail

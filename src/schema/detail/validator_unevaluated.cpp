@@ -50,7 +50,7 @@ bool ValidationRun::check_unevaluated_properties(const SchemaNode& node, ValueVi
   // Without complete pattern results we cannot tell which properties
   // patternProperties covered, so claiming they are unevaluated would be a false failure.
   if (has_keyword(node.present, Keyword::pattern_properties) && pattern_properties_unavailable) {
-    oascpp::detail::ValidationResultAccess::mark_incomplete(result_);
+    mark_incomplete();
     return true;
   }
 
@@ -84,7 +84,19 @@ bool ValidationRun::check_unevaluated_properties(const SchemaNode& node, ValueVi
     if (covered) {
       continue;
     }
-    ok = check_member(node.unevaluated_properties, member, name, record_errors) && ok;
+    if ((schema_.node(node.unevaluated_properties).flags & schema_flag_false) != 0) {
+      if (record_errors) {
+        LocationToken token;
+        token.key = name;
+        instance_tokens_.push_back(token);
+        add(true, oascpp::schema::SchemaError::object_unevaluated_property, "unevaluated property is not allowed",
+            "no unevaluated properties", "present");
+        instance_tokens_.pop_back();
+      }
+      ok = false;
+    } else {
+      ok = check_member(node.unevaluated_properties, member, name, record_errors) && ok;
+    }
     newly_evaluated.push_back(name);
   }
 
@@ -147,7 +159,20 @@ bool ValidationRun::check_unevaluated_items(const SchemaNode& node, ValueView in
     if (covered) {
       continue;
     }
-    ok = check_element(node.unevaluated_items, instance.at(index), index, record_errors) && ok;
+    if ((schema_.node(node.unevaluated_items).flags & schema_flag_false) != 0) {
+      if (record_errors) {
+        LocationToken token;
+        token.index = index;
+        token.is_index = true;
+        instance_tokens_.push_back(token);
+        add(true, oascpp::schema::SchemaError::array_unevaluated_item, "unevaluated item is not allowed",
+            "no unevaluated items", "present");
+        instance_tokens_.pop_back();
+      }
+      ok = false;
+    } else {
+      ok = check_element(node.unevaluated_items, instance.at(index), index, record_errors) && ok;
+    }
   }
 
   if (collect_annotations()) {

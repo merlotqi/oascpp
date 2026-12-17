@@ -149,7 +149,7 @@ bool ValidationRun::check_format(const SchemaNode& node, ValueView instance, boo
   } else if (options_.format_checker && instance.is_string()) {
     result = options_.format_checker(format, instance.as_string()) ? FormatResult::valid : FormatResult::invalid;
   } else {
-    oascpp::detail::ValidationResultAccess::mark_incomplete(result_);
+    mark_incomplete();
     return true;
   }
 
@@ -158,7 +158,7 @@ bool ValidationRun::check_format(const SchemaNode& node, ValueView instance, boo
     return false;
   }
   if (result == FormatResult::unsupported) {
-    oascpp::detail::ValidationResultAccess::mark_incomplete(result_);
+    mark_incomplete();
   }
   return true;
 }
@@ -244,7 +244,7 @@ bool ValidationRun::check_string(const SchemaNode& node, ValueView instance, boo
       add(record_errors, oascpp::schema::SchemaError::string_pattern, "string does not match the pattern");
       ok = false;
     } else if (result == PatternMatchResult::unavailable) {
-      oascpp::detail::ValidationResultAccess::mark_incomplete(result_);
+      mark_incomplete();
     }
   }
   if (has_keyword(node.present, Keyword::format) && collect_annotations()) {
@@ -321,28 +321,49 @@ bool ValidationRun::check_array(const SchemaNode& node, ValueView instance, bool
     }
   }
   if (has_keyword(node.present, Keyword::contains)) {
+    const std::size_t incomplete_before = incomplete_count_;
     std::size_t matches = 0;
+    std::size_t indeterminate = 0;
     std::vector<std::size_t> matched_indices;
     for (std::size_t index = 0; index < size; ++index) {
       // Annotations produced inside `contains` are not visible to
       // unevaluatedItems; only the matched indices are.
       const std::size_t contains_checkpoint = annotations_.size();
-      if (check(node.contains, instance.at(index), false)) {
+      const std::size_t branch_incomplete_before = incomplete_count_;
+      const bool matched = check(node.contains, instance.at(index), false);
+      const bool branch_incomplete = incomplete_count_ != branch_incomplete_before;
+      annotations_.resize(contains_checkpoint);
+      if (matched && !branch_incomplete) {
         ++matches;
         matched_indices.push_back(index);
+      } else if (matched) {
+        ++indeterminate;
+      } else {
+        incomplete_count_ = branch_incomplete_before;
       }
-      annotations_.resize(contains_checkpoint);
     }
+    incomplete_count_ = incomplete_before;
     // `contains` requires at least one match unless minContains overrides it;
     // minContains alone does not imply a contains keyword exists.
     const std::size_t minimum = has_keyword(node.present, Keyword::min_contains) ? node.min_contains : 1;
     if (matches < minimum) {
-      add(record_errors, oascpp::schema::SchemaError::array_contains, "array contains too few matching items");
-      ok = false;
+      if (matches + indeterminate >= minimum) {
+        incomplete_count_ = incomplete_before + 1;
+      } else {
+        add(record_errors, oascpp::schema::SchemaError::array_contains, "array contains too few matching items", {},
+            {}, has_keyword(node.present, Keyword::min_contains) ? std::string_view("minContains")
+                                                                 : std::string_view("contains"));
+        ok = false;
+      }
     }
-    if (has_keyword(node.present, Keyword::max_contains) && matches > node.max_contains) {
-      add(record_errors, oascpp::schema::SchemaError::array_contains, "array contains too many matching items");
-      ok = false;
+    if (has_keyword(node.present, Keyword::max_contains)) {
+      if (matches > node.max_contains) {
+        add(record_errors, oascpp::schema::SchemaError::array_contains, "array contains too many matching items", {},
+            {}, "maxContains");
+        ok = false;
+      } else if (matches + indeterminate > node.max_contains) {
+        incomplete_count_ = incomplete_before + 1;
+      }
     }
     if (collecting && !matched_indices.empty()) {
       emit("contains", instance, AnnotationValue(std::move(matched_indices)));

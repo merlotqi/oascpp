@@ -290,6 +290,9 @@ std::string canonical_uri(std::string_view uri) {
       parsed.authority += port;
     }
   }
+  // Dot segments are removed so a base URI and the same-document reference it
+  // resolves against compare equal (resolve_uri already removes them).
+  parsed.path = remove_dot_segments(parsed.path);
   return recompose(parsed);
 }
 

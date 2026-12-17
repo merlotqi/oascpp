@@ -314,9 +314,12 @@ Result<Response> OpenApiCompiler::parse_response(std::uint32_t doc_index, std::s
  * paths and must report the one it was mounted at. Resolution starts in document
  * 0 because the paths map itself always lives in the root document.
  */
-Result<void> OpenApiCompiler::compile_path_item(ValueView path_member) {
+Result<void> OpenApiCompiler::compile_path_item(ValueView path_member, bool is_webhook) {
   const std::string_view path_template = path_member.key();
-  if (path_template.empty() || path_template.front() != '/') {
+  if (path_template.empty()) {
+    return Error{CoreError::invalid_value, "path template must not be empty"};
+  }
+  if (!is_webhook && path_template.front() != '/') {
     return Error{CoreError::invalid_value, "path template must start with '/': " + std::string(path_template)};
   }
 
@@ -455,6 +458,10 @@ Result<void> OpenApiCompiler::compile_path_item(ValueView path_member) {
       // the key is carried on Response::status even after a $ref resolution.
       op.responses.reserve(responses_val.size());
       for (const ValueView resp_member : responses_val) {
+        // Specification extensions (x-*) are allowed on the Responses Object.
+        if (resp_member.key().size() >= 2 && resp_member.key()[0] == 'x' && resp_member.key()[1] == '-') {
+          continue;
+        }
         Result<Response> resp = parse_response(path_doc, resp_member.key(), resp_member);
         if (!resp) {
           return resp.error();
@@ -532,7 +539,11 @@ Result<void> OpenApiCompiler::compile_path_item(ValueView path_member) {
   // a failure part-way through leaves no half-built PathItem in the document.
   // A repeated template overwrites the lookup entry while paths_ keeps both
   // entries; JSON objects cannot legally repeat a key, so this is only reachable
-  // through an adapter that does not enforce uniqueness.
+  // through an adapter that does not enforce uniqueness. Webhook entries are
+  // compiled for their operations only and are not routable request paths.
+  if (is_webhook) {
+    return Result<void>{};
+  }
   const std::size_t path_index = doc_.paths_.size();
   doc_.path_by_template_[path_item.path_template] = path_index;
   doc_.paths_.push_back(std::move(path_item));

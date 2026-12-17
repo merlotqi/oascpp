@@ -9,6 +9,7 @@
 
 #pragma once
 
+#include <cmath>
 #include <cstdint>
 #include <functional>
 #include <limits>
@@ -54,10 +55,20 @@ namespace detail {
 }
 
 [[nodiscard]] inline bool is_int32(ValueView value) noexcept {
-  if (!value.is_integer()) {
+  if (!value.is_number()) {
     return false;
   }
   const NumberView number = value.as_number();
+  if (!number.is_integer) {
+    // JSON Schema treats an integral real (42.0) as an integer, so int32 must
+    // agree instead of rejecting every real-typed node.
+    const double real = number.as_real;
+    if (!std::isfinite(real) || std::floor(real) != real) {
+      return false;
+    }
+    return real >= static_cast<double>(std::numeric_limits<std::int32_t>::min()) &&
+           real <= static_cast<double>(std::numeric_limits<std::int32_t>::max());
+  }
   if (number.is_unsigned) {
     return number.as_unsigned <= static_cast<std::uint64_t>(std::numeric_limits<std::int32_t>::max());
   }
@@ -66,10 +77,18 @@ namespace detail {
 }
 
 [[nodiscard]] inline bool is_int64(ValueView value) noexcept {
-  if (!value.is_integer()) {
+  if (!value.is_number()) {
     return false;
   }
   const NumberView number = value.as_number();
+  if (!number.is_integer) {
+    const double real = number.as_real;
+    if (!std::isfinite(real) || std::floor(real) != real) {
+      return false;
+    }
+    // 2^63 is exactly representable in binary64; int64_max is not.
+    return real >= -9223372036854775808.0 && real < 9223372036854775808.0;
+  }
   return !number.is_unsigned ||
          number.as_unsigned <= static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max());
 }
@@ -130,7 +149,9 @@ namespace detail {
     return FormatResult::unsupported;
   }
   if (format == "int32" || format == "int64" || format == "float" || format == "double") {
-    return FormatResult::invalid;
+    // Numeric OpenAPI formats do not constrain string instances (for example a
+    // union type ["integer", "string"] carrying format int32).
+    return FormatResult::valid;
   }
   return FormatResult::invalid;
 }

@@ -56,25 +56,60 @@ std::uint32_t ValidationRun::find_required_index(const CompiledSchema& schema, c
   return run.count;
 }
 
+bool ValidationRun::schema_has_access_flag(SchemaId id, std::string_view access_keyword,
+                                           std::size_t depth) const noexcept {
+  if (depth > 32 || !schema_.contains(id)) {
+    return false;
+  }
+  const ValueView flag = schema_.keyword_value(id, access_keyword);
+  if (flag.valid() && flag.is_boolean() && flag.as_boolean()) {
+    return true;
+  }
+  const SchemaNode& node = schema_.node(id);
+  if (node.ref != no_schema && schema_has_access_flag(node.ref, access_keyword, depth + 1)) {
+    return true;
+  }
+  // OpenAPI commonly wraps a $ref in allOf to attach a description; the access
+  // marker on the referenced schema still applies to the wrapper.
+  for (std::uint32_t index = 0; index < node.all_of.count; ++index) {
+    if (schema_has_access_flag(schema_.subschema_at(node.all_of, index), access_keyword, depth + 1)) {
+      return true;
+    }
+  }
+  if (node.any_of.count > 0) {
+    bool all_marked = true;
+    for (std::uint32_t index = 0; index < node.any_of.count; ++index) {
+      if (!schema_has_access_flag(schema_.subschema_at(node.any_of, index), access_keyword, depth + 1)) {
+        all_marked = false;
+        break;
+      }
+    }
+    if (all_marked) {
+      return true;
+    }
+  }
+  if (node.one_of.count > 0) {
+    bool all_marked = true;
+    for (std::uint32_t index = 0; index < node.one_of.count; ++index) {
+      if (!schema_has_access_flag(schema_.subschema_at(node.one_of, index), access_keyword, depth + 1)) {
+        all_marked = false;
+        break;
+      }
+    }
+    if (all_marked) {
+      return true;
+    }
+  }
+  return false;
+}
+
 bool ValidationRun::property_has_access_flag(const SchemaNode& node, std::string_view prop_name,
                                              std::string_view access_keyword) const noexcept {
   if (!has_keyword(node.present, Keyword::properties)) {
     return false;
   }
-  SchemaId id = find_property(node.properties, prop_name);
-  constexpr std::size_t kMaxRefHops = 32;
-  for (std::size_t hop = 0; hop < kMaxRefHops && schema_.contains(id); ++hop) {
-    const ValueView flag = schema_.keyword_value(id, access_keyword);
-    if (flag.valid() && flag.is_boolean() && flag.as_boolean()) {
-      return true;
-    }
-    const SchemaNode& prop_node = schema_.node(id);
-    if (prop_node.ref == no_schema) {
-      break;
-    }
-    id = prop_node.ref;
-  }
-  return false;
+  const SchemaId id = find_property(node.properties, prop_name);
+  return id != no_schema && schema_has_access_flag(id, access_keyword, 0);
 }
 
 bool ValidationRun::check_object(const SchemaNode& node, ValueView instance, bool record_errors,
@@ -158,7 +193,7 @@ bool ValidationRun::check_object(const SchemaNode& node, ValueView instance, boo
         if (result == PatternMatchResult::unavailable) {
           member_patterns_unavailable = true;
           pattern_properties_unavailable = true;
-          oascpp::detail::ValidationResultAccess::mark_incomplete(result_);
+          mark_incomplete();
           continue;
         }
         if (result == PatternMatchResult::matched) {
@@ -174,7 +209,19 @@ bool ValidationRun::check_object(const SchemaNode& node, ValueView instance, boo
       if (collecting) {
         additional_names.push_back(name);
       }
-      ok = check_member(node.additional_properties, member, name, record_errors) && ok;
+      if ((schema_.node(node.additional_properties).flags & schema_flag_false) != 0) {
+        if (record_errors) {
+          LocationToken token;
+          token.key = name;
+          instance_tokens_.push_back(token);
+          add(true, oascpp::schema::SchemaError::object_additional_property, "additional property is not allowed",
+              "no additional properties", "present");
+          instance_tokens_.pop_back();
+        }
+        ok = false;
+      } else {
+        ok = check_member(node.additional_properties, member, name, record_errors) && ok;
+      }
     }
   }
 
@@ -238,8 +285,14 @@ bool ValidationRun::check_object(const SchemaNode& node, ValueView instance, boo
       for (std::uint32_t name_index = 0; name_index < entry.run.count; ++name_index) {
         const std::string_view name = schema_.name(schema_.name_at(entry.run, name_index));
         if (!instance.contains(name)) {
-          add(record_errors, oascpp::schema::SchemaError::object_dependent_required,
-              "property required by dependentRequired is missing");
+          if (record_errors) {
+            LocationToken token;
+            token.key = name;
+            instance_tokens_.push_back(token);
+            add(true, oascpp::schema::SchemaError::object_dependent_required,
+                "property required by dependentRequired is missing", "present", "missing");
+            instance_tokens_.pop_back();
+          }
           ok = false;
         }
       }
